@@ -2757,6 +2757,26 @@ class BiosEmulator:
 
         self._shadow_change(shadow_on)
 
+    def _m6117_shadow(self) -> None:
+        """The M6117's shadow RAM (DM&P M6117D datasheet): 14h C0000-DFFFF, 15h E0000-FFFFF,
+        two bits per 32 KB from bit 0 (read from RAM, write to RAM). From its first use on
+        these decide, as PAM bits; F0000-FFFFF, one PAM block, reads RAM when both halves do
+        and takes writes when either does (a1320v15, w1380 and other M6117 boards: the POST
+        module chain's head written into the F000 shadow was lost)."""
+        bits = self.ali_regs[0x14] | self.ali_regs[0x15] << 8
+        pam = [0] * 7
+        for k in range(6):  # C0000-EFFFF: each 32 KB two 16 KB PAM blocks
+            pair = bits >> 2 * k & 3
+            pam[1 + k] = pair * 0x11
+        f_read = bits >> 8 & 0x50 == 0x50
+        f_write = bool(bits >> 8 & 0xA0)
+        pam[0] = ((1 if f_read else 0) | (2 if f_write else 0)) << 4
+        if not self.pam_valid or self.pam_base != 0x100:
+            self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
+        self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+        if not self.pci_used:
+            self._shadow_change(lambda: setattr(self, "pci_used", True))
+
     def _ali_write(self, value: int) -> None:
         if self.scat:
             self.scat_regs[self.ali_index] = value
@@ -2771,6 +2791,10 @@ class BiosEmulator:
         # back, m6117_unlocked)
         if self.ali_index == 0x13:
             self.m6117_unlocked = value == 0xC5
+        if self.m6117_unlocked and self.ali_index in (0x14, 0x15):
+            self.ali_regs[self.ali_index] = value
+            self._m6117_shadow()
+            return
         if self.ali_index == 0x03:
             self.ali_unlocked = value == 0xC5
             if self.ali_unlocked and not self.ali:

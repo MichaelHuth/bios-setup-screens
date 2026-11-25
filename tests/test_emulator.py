@@ -473,6 +473,18 @@ def test_an_m6117s_registers_read_back_after_its_unlock() -> None:
     emu = bios_emu.BiosEmulator(rom(code + HALT))
     emu.run(0xF000, 0xFFF0)
     assert memory(emu, OUT, 2) == b"\xff\x50"
+    # 15h 50h: F0000-F7FFF and F8000-FFFFF read from RAM (the shadow model's F block)
+    assert emu.pam[0] == 0x10 and emu.pam_valid
+
+
+def test_the_m6117s_shadow_registers_drive_the_shadow_ram() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    for index, value in ((0x13, 0xC5), (0x14, 0x0B), (0x15, 0x2E)):
+        emu._out(emu.uc, 0x22, 1, index, None)
+        emu._out(emu.uc, 0x23, 1, value, None)
+    # 14h 0Bh: C0000 read and write, C8000 write; 15h 2Eh: E0000 write, E8000 read and
+    # write, F0000 write (F8000 neither): F0000-FFFFF takes writes, reads the ROM
+    assert emu.pam == [0x20, 0x33, 0x22, 0x00, 0x00, 0x22, 0x33]
 
 
 def test_a_reset_through_port_cf9h_stops_the_run() -> None:
