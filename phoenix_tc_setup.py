@@ -46,6 +46,7 @@ TITLE_ATTR, BAR_ATTR, BAR_SEL_ATTR = 0x1F, 0x17, 0x71
 BODY_ATTR, ITEM_ATTR, VALUE_ATTR, SEL_ATTR = 0x70, 0x71, 0x71, 0x1F
 HELP_ATTR, KEYS_ATTR = 0x70, 0x30
 VALUES = {DATE: "[01/01/2008]", TIME: "[00:00:00]", PASSWORD: "[Enter]"}
+DIALOG_MODES = (PASSWORD, 0x24)  # (a password box, an Exit menu action: no sub-menu screens)
 TAB_ORDER = (
     "Main",
     "Advanced",
@@ -311,7 +312,10 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             item["options"] = _options(strings, mode, fields, ptr)
         if mode in VALUES:
             item["value"] = VALUES[mode]
-        if sub and mode not in PICK and depth < MAX_DEPTH:
+        if sub and mode not in PICK + DIALOG_MODES and depth < MAX_DEPTH:
+            # (a password box's or an Exit action's table, read as a menu, gave pages of
+            # other menus' items, one named after the menu that replaced it: purca160's
+            # Security showed Power's items, its Exit Saving Changes a drive's)
             item["sub"] = _items(template, strings, sub, depth + 1, seen, ptr)
         out.append(item)
     return out
