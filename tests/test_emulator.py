@@ -397,6 +397,14 @@ def test_a_word_written_to_the_clock_generator_reads_back() -> None:
     assert transfer(0xD3) == (0x00, 0x24)
 
 
+def test_a_clock_set_with_bit_6_reports_bit_5_after_the_reset() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    clock = emu.smbus_devices[0x69] = bytearray(256)
+    clock[0x0A], clock[0x0B] = 0x08, 0x48  # (845d33: 0Ah 08h, then the word with 48h)
+    emu._cpu_reset()
+    assert (clock[0x0A], clock[0x0B]) == (0x08, 0x68)
+
+
 def test_a_chosen_processor_signature_is_in_edx_at_reset_and_answers_cpuid_1() -> None:
     from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDX, UC_X86_REG_ESI
 

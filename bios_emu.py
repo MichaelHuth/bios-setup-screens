@@ -5480,6 +5480,13 @@ class BiosEmulator:
         """The CPU after a reset: real mode at F000:FFF0, interrupt table at 0."""
         uc = self.uc
         self.cpu_reset_pending = False
+        if (clock := self.smbus_devices.get(0x69)) is not None:
+            # the clock generator: a frequency set with bit 6 of 0Ah/0Bh is in effect after
+            # the reset, bit 5 (845d33's boot block writes 48h, resets and reads bit 5 back;
+            # clear, it set the clock again and reset for ever)
+            for reg in (0x0A, 0x0B):
+                if clock[reg] & 0x40:
+                    clock[reg] |= 0x20
         uc.reg_write(UC_X86_REG_CR0, self.cr0_at_reset or uc.reg_read(UC_X86_REG_CR0) & ~1)
         uc.reg_write(UC_X86_REG_IDTR, (0, 0, 0x3FF, 0))
         for reg in (
