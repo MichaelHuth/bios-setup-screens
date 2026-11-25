@@ -55,6 +55,7 @@ TITLES = (
     rb"\HBIOS SETUP UTILITIES",
 )
 DEL, F1, ESC = [0x53, 0xD3], [0x3B, 0xBB], [0x01, 0x81]
+I810_IDS = (b"\x86\x80\x20\x71", b"\x86\x80\x22\x71", b"\x86\x80\x24\x71")  # (810, 810-DC100, 810E)
 
 
 def _pause_key(text: str, unchanged: bool) -> list[int]:
@@ -139,10 +140,16 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         # (unknown) to read 02h, ready; POST takes long
         m768 = b"$PCCHIPSM768VMR" in rom + hints
         signature = ami.cpu_signature(modules)  # (a processor POST knows: see ami)
+        # a 64 MB DIMM on the 810 (its 16 MB one has two banks of 16 Mbit chips, which the 810
+        # does not take: Gigabyte 6CMC7's POST stops with error 09h)
+        host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
+        ram_mb = 64 if bytes(host[0:4]) in I810_IDS else 16
         for _ in range(5):  # some boards reset early in POST (Zida LX98: after setting the
             # CPU ratio in the CMOS): POST again with the CMOS they left. One that boots
             # without an error pause: again, with DEL tapped once POST offers it
-            emu = bios_emu.BiosEmulator(rom, cmos=cmos, max_instructions=100_000_000, hints=hints)
+            emu = bios_emu.BiosEmulator(
+                rom, cmos=cmos, max_instructions=100_000_000, hints=hints, ram_mb=ram_mb
+            )
             emu.use_processor(signature)
             if not emu.pci_devices:
                 raise ValueError(
@@ -160,8 +167,12 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             ):
                 # POST lost in the processor's own set-up (dkf2111: its MTRR sizing loops on
                 # a memory size still 0; code for that processor the emulator cannot run):
-                # again as an unknown processor
-                signature = None
+                # again as an unknown processor - on an 810 board first with 16 MB (i81020-g,
+                # t8se222e halt with the processor and more memory, but not with 16 MB)
+                if ram_mb != 16:
+                    ram_mb = 16
+                else:
+                    signature = None
             elif emu.stopped_reason == "reset":
                 cmos, cmos_hi = bytes(emu.cmos), bytes(emu.cmos_hi)
             elif emu.stopped_reason.startswith("booting") and spoils < 2:
@@ -213,6 +224,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 max_instructions=600_000_000,
                 hints=hints,
                 timer_irq=True,
+                ram_mb=ram_mb,
             )
             retry.max_seconds = 400
             # (no signature here: 2k1127s, 771lmr and 810et123 waited the whole 400 s with it,

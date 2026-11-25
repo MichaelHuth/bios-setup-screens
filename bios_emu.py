@@ -194,6 +194,7 @@ SELF_CLEARING = {
     0x7006: {0x5A: 0x80},
     0x0691: {0x5A: 0x80},
     0x1A30: {0x96: 0x80},  # (94h bit 23 starts a command, GA-8TM polls it)
+    **dict.fromkeys((0x7120, 0x7122, 0x7124), {0x96: 0x80}),  # (the 810's too: _pci_write)
 }  # (AMD-751: 5Ah bit 7 starts
 # the SDRAM mode register set)
 # revision IDs of the steppings that were sold (some BIOSes stop on earlier ones; else 1)
@@ -2455,6 +2456,18 @@ class BiosEmulator:
                     4, "little"
                 )
             key = (self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7)
+            if (
+                device in (0x7120, 0x7122, 0x7124)
+                and reg <= 0x96 < reg + size
+                and value >> 8 * (0x96 - reg) & 0x80
+            ):
+                # the 810's command register 94h: bit 23 starts a command (and clears), the
+                # command in bits 12-15, its status in 90h: 1 sets bits 5 and 4 (done), 0
+                # clears bit 5 (Gigabyte's 810 Hi-Flex boards: 6CMC7, 6CXC7 wait for them)
+                if cfg[0x95] >> 4 == 1:
+                    cfg[0x90] |= 0x30
+                elif cfg[0x95] >> 4 == 0:
+                    cfg[0x90] &= 0xDF
             smram = SMRAM_REGS.get(device) if key == (0, 0) else None
             if device in I810_HOSTS and reg <= 0x70 < reg + size:
                 # the 810's own SMRAM control (70h bits 3-2, 01: A0000-BFFFF is DRAM for code
