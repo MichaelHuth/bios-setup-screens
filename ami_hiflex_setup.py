@@ -54,7 +54,16 @@ TITLES = (
     b"HIFLEX SETUP UTILTY",
     rb"\HBIOS SETUP UTILITIES",
 )
-DEL, F1 = [0x53, 0xD3], [0x3B, 0xBB]
+DEL, F1, ESC = [0x53, 0xD3], [0x3B, 0xBB], [0x01, 0x81]
+
+
+def _pause_key(text: str, unchanged: bool) -> list[int]:
+    """The key for POST's error pause: F1 or ESC where it says so ("Press ESC to Run SETUP":
+    Gateway-built AMIBIOS 6 of MSI's A5189), F1 when DEL changed nothing, else DEL."""
+    upper = text.upper()
+    if "ESC TO RUN SETUP" in upper:
+        return ESC
+    return F1 if "F1 TO RUN SETUP" in upper or unchanged else DEL
 
 
 class PostStopped(ValueError):
@@ -187,7 +196,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             text = screen.text()
             if text == before and emu.stopped_reason == "instruction limit reached" and slow:
                 break  # (busy for long, not waiting: more keys would only cost minutes)
-            emu.press_keys(F1 if "F1 TO RUN SETUP" in text.upper() or text == before else DEL)
+            emu.press_keys(_pause_key(text, text == before))
             before = text
             started = time.monotonic()
             screen = emu.resume()
@@ -230,7 +239,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                     break
                 before = again.text()
                 retry.max_seconds = int(left)
-                retry.press_keys(F1 if "F1 TO RUN SETUP" in again.text().upper() else DEL)
+                retry.press_keys(_pause_key(again.text(), False))
                 again = retry.resume()
             if "SETUP UTIL" in again.text() and award_emu_setup.cursor(again) is not None:
                 emu, screen = retry, again

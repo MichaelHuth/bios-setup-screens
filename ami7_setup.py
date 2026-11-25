@@ -210,6 +210,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 break
             if "F2 to Run SETUP" in screen.text():  # ASRock: F1 would load defaults and boot
                 key = F2
+            if "ESC to Run SETUP" in screen.text():  # (Gateway's AMIBIOS 6, 0AAQM022: the
+                key = ESC  # keys before ESC keep it from starting its setup)
             emu.press_keys(key)
             screen = emu.resume()
         # (Gateway's AMIBIOS 6: the pause shows "RUN SETUP" and answers only ESC)
