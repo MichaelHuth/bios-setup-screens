@@ -56,6 +56,9 @@ TITLES = (
 )
 DEL, F1, ESC = [0x53, 0xD3], [0x3B, 0xBB], [0x01, 0x81]
 I810_IDS = (b"\x86\x80\x20\x71", b"\x86\x80\x22\x71", b"\x86\x80\x24\x71")  # (810, 810-DC100, 810E)
+# hosts that take no 16 MB DIMM (2 banks of 16 Mbit chips): the 810s and the 845 (hs470010:
+# POST error EEh, the geometry B92h not in its table)
+RAM64_IDS = I810_IDS + (b"\x86\x80\x30\x1a",)
 
 
 def _pause_key(text: str, unchanged: bool) -> list[int]:
@@ -143,7 +146,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         # a 64 MB DIMM on the 810 (its 16 MB one has two banks of 16 Mbit chips, which the 810
         # does not take: Gigabyte 6CMC7's POST stops with error 09h)
         host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
-        ram_mb = 64 if bytes(host[0:4]) in I810_IDS else 16
+        ram_mb = 64 if bytes(host[0:4]) in RAM64_IDS else 16
         for _ in range(5):  # some boards reset early in POST (Zida LX98: after setting the
             # CPU ratio in the CMOS): POST again with the CMOS they left. One that boots
             # without an error pause: again, with DEL tapped once POST offers it
