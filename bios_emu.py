@@ -654,6 +654,9 @@ SIS_MUTIOL_SOUTH = {0x0961: 1, 0x0962: 2, 0x0963: 3, 0x0964: 4, 0x0965: 5}  # id
 ALI_VENDORS = (0x10B9, 0x1025)
 ALI_SOUTH = (0x1563, 0x1575, 0x1573, 0x1533, 0x1535, 0x1543)
 ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1641, 0x1647)
+# the M7101's input pins in 7Fh on Aladdin V boards: bit 7 high, the CMOS clear jumper open
+# (Gateway's AMIBIOS 6, 0AAQM022 and MSI A5189: "NVRAM/CMOS/PASSWORD Cleared By Jumper")
+ALADDIN_GPI = 0x80
 # other ALi host bridges (Aladdin III/IV, Pro/Pro II, TNT2, MAGiK 1): no Aladdin V set for them
 OTHER_ALI_HOSTS = (0x1511, 0x1521, 0x1531, 0x1621, 0x1631, 0x1632, 0x1644, 0x1646, 0x1661)
 # (device, function) -> the configuration register their POST writes the SMBus base to
@@ -715,10 +718,12 @@ def _aladdin_v_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     south = 0x1543 if any(_named(rom, v, 0x1543) for v in ALI_VENDORS) else 0x1533
     host = _config(0x10B9, 0x1541, 0x060000, 4)
     host[0x60], host[0x61] = 0x07, 0x40
+    pmu = _config(0x10B9, 0x7101, 0x068000)
+    pmu[0x7F] = ALADDIN_GPI  # (see _pci_write)
     return {
         (0, 0): host,
         (1, 0): _config(0x10B9, 0x5243, 0x060400, header=0x01),
-        (3, 0): _config(0x10B9, 0x7101, 0x068000),
+        (3, 0): pmu,
         (7, 0): _config(0x10B9, south, 0x060100, 0xC3),
         (15, 0): _config(0x10B9, 0x5229, 0x01018A, 0xC1),
     }
@@ -1305,7 +1310,12 @@ class BiosEmulator:
         # what was written reads back (registers 30h and up per logical device, register 07h);
         # the rest reads FFh as before (no chip found). Fujitsu-Siemens D1326's Phoenix clears
         # bit 5 of logical device 7's register F0h and waits until it reads clear.
-        self.sio_index, self.sio_regs = {0x2E: 0, 0x4E: 0}, {}
+        self.sio_index, self.sio_regs = {0x2E: 0, 0x4E: 0, 0x3F0: 0}, {}
+        # ALi's Super I/O at 3F0h/3F1h, opened by 51h 23h and closed by BBh (Aladdin V boards:
+        # Gateway 0AAQM022 and MSI A5189 read the parallel port's DMA, 74h, before they set
+        # it, and take a register reading FFh for DMA channel 255: their copy of its settings
+        # then runs over 60 KB of DIM's data). Registers not written read 00h, 74h 04h (none)
+        self.ali_sio_key, self.ali_sio_open = 0, False
         self.ite_monitor = 0  # an ITE environment controller's base (_ite_monitor_base)
         self.ec_index: int | None = None  # the index written to ECh (_e000_rom)
         # I/O bases taken from configuration registers, looked up on every port access: kept
@@ -1705,9 +1715,15 @@ class BiosEmulator:
             self.pam_valid = False  # (no Intel PAM: C0000-FFFFF plain RAM)
         # ALi M1541 (Aladdin V): shadow RAM per 16 KB in 56h-59h, DRAM rows in 60h-6Fh
         self.aladdin = bytes(self.pci_devices.get((0, 0), b"")[0:4]) == b"\xb9\x10\x41\x15"
+        self.m7101_acpi = bytearray(64)  # (the M7101's ACPI ports: _m7101_acpi_offset)
         if self.aladdin:
             self.chip_smbus, self.m7101_key = "m7101", (3, 0)
             self.pam_valid, self.pam_base = True, 0x100
+            # the VGA ROM points INT 10h into itself (Gateway's AMIBIOS 6 takes an INT 10h
+            # still in F000 for no VGA BIOS, finds a monochrome card in the RAM at B0000 and
+            # draws its setup there in mode 7)
+            self._video_rom(hook_int10=True)
+            self.rom_view = bytes(self.uc.mem_read(SHADOW_BASE, 0x40000))
         if any(c[0:2] == b"\x06\x11" for c in self.pci_devices.values()):
             self.smbus_base = 0x400
             # plain RAM; with a VIA host until the BIOS sets 61h-63h, but for the one inferred
@@ -2495,6 +2511,8 @@ class BiosEmulator:
                 # VIA boards modelled with a 686 set it there (PCChips M768VMR: 5F00h)
                 base = int.from_bytes(bytes(cfg[0x80:0x82]), "little") & 0xFFF0
                 self.smbus_base = base or None
+            if self.aladdin and key == (3, 0) and reg <= 0x7F < reg + size:
+                cfg[0x7F] |= ALADDIN_GPI  # (an input: what POST writes does not change it)
             if (
                 key == self.m7101_key
                 and self.chip_smbus == "m7101"
@@ -4038,6 +4056,15 @@ class BiosEmulator:
                 self._device_store(address, regs[7] + 1 & 0xFF, regs[5])
         regs[0] = M7101_IDLE | 0x10
 
+    def _m7101_acpi_offset(self, port: int, size: int) -> int | None:
+        """The offset of a port in the M7101's 64 ACPI ports (base in its 10h), or None. What
+        is written reads back; PM1 status (+0, +1) is cleared by writing 1s and reads 0: no
+        event (Gateway 0AAQM022 clears bits 0 and 2 of +1 and waits until they read 0)."""
+        cfg = self.pci_devices.get(self.m7101_key)
+        base = int.from_bytes(bytes(cfg[0x10:0x12]), "little") & 0xFFC0 if cfg else 0
+        off = port - base
+        return off if base and 0 <= off <= 64 - size else None
+
     def _chip_smbus_read(self, off: int) -> int | None:
         """A read of a SiS 96x / ALi M1563 SMBus register, or None for the host model's own.
         The end of a transaction the BIOS cleared before it looked comes again when polled (a
@@ -4161,6 +4188,8 @@ class BiosEmulator:
             and (value := self._chip_smbus_read(off)) is not None
         ):
             return value
+        if self.aladdin and (acpi_off := self._m7101_acpi_offset(port, size)) is not None:
+            return int.from_bytes(self.m7101_acpi[acpi_off : acpi_off + size], "little")
         # PCI configuration mechanism #2 (Intel 430LX/NX "Neptune" boards): CF8h as a byte is
         # the enable register (key in bits 4-7, function), CFAh the forward register (bus);
         # with a key set, ports C000h-CFFFh reach the configuration spaces
@@ -4431,9 +4460,28 @@ class BiosEmulator:
             return self.vga_status
         if port in (0x2F, 0x4F) and size == 1:
             return self.sio_regs.get(self._sio_key(port - 1), 0xFF)
+        if port == 0x3F1 and size == 1 and self.ali_sio_open:
+            key = self._sio_key(0x3F0)
+            return self.sio_regs.get(key, 0x04 if key[2] == 0x74 else 0x00)
         if port in (0x2E, 0x4E) and size == 1 and self.sio_index[port]:
             return self.sio_index[port]  # (it echoes what was written: Dell's POST compares)
         return (1 << 8 * size) - 1  # nothing there: all bits set (a PCI slot without a device)
+
+    def _ali_sio_write(self, port: int, value: int) -> bool:
+        """ALi's Super I/O configuration at 3F0h (index) and 3F1h (data): True if taken."""
+        if not self.ali_sio_open:
+            if port == 0x3F0:  # (ali_sio_key: the byte before was 51h)
+                self.ali_sio_open = bool(self.ali_sio_key) and value == 0x23
+                self.ali_sio_key = int(value == 0x51)
+            return False
+        if port == 0x3F0:
+            if value == 0xBB:
+                self.ali_sio_open = False
+            else:
+                self.sio_index[0x3F0] = value
+            return True
+        self.sio_regs[self._sio_key(0x3F0)] = value
+        return True
 
     def _sio_key(self, port: int) -> tuple:
         """The Super I/O register the index port points at: global registers below 30h,
@@ -4761,6 +4809,8 @@ class BiosEmulator:
             return
         if self.flash_low and port in (0x3F0, 0x3F1):
             self._flash_bank(port, value & 0xFF)
+        if port in (0x3F0, 0x3F1) and size == 1 and self._ali_sio_write(port, value & 0xFF):
+            return
         if self.a16_switch and port == 0xF000 and value & 0x20:
             self._a16_switch()
         if (
@@ -4769,6 +4819,12 @@ class BiosEmulator:
             and 0 <= port - self.smbus_base < 16
             and self._chip_smbus_write(port - self.smbus_base, value & 0xFF)
         ):
+            return
+        if self.aladdin and (acpi_off := self._m7101_acpi_offset(port, size)) is not None:
+            for i in range(size):
+                byte = value >> 8 * i & 0xFF
+                at = acpi_off + i
+                self.m7101_acpi[at] = self.m7101_acpi[at] & ~byte if at < 2 else byte
             return
         if port in (0x2E, 0x4E) and size == 1:
             self.sio_index[port] = value & 0xFF
