@@ -151,7 +151,7 @@ INTEL_PCI = {
 # for messages about boards whose POST cannot run here
 EMULATED = (
     "only Intel chipsets are: 430FX/HX/VX/TX, 440FX/BX, 810, 845, 865 and 875 with "
-    "PIIX or ICH south bridges, the SiS 5597 and 85C496, the ALi M1489, the UMC "
+    "PIIX or ICH south bridges, the SiS 5597 and 85C496, the ALi M1489 and Aladdin V, the UMC "
     "8881/8886, and VIA chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south "
     "bridge, loosely)"
 )
@@ -654,6 +654,8 @@ SIS_MUTIOL_SOUTH = {0x0961: 1, 0x0962: 2, 0x0963: 3, 0x0964: 4, 0x0965: 5}  # id
 ALI_VENDORS = (0x10B9, 0x1025)
 ALI_SOUTH = (0x1563, 0x1575, 0x1573, 0x1533, 0x1535, 0x1543)
 ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1641, 0x1647)
+# other ALi host bridges (Aladdin III/IV, Pro/Pro II, TNT2, MAGiK 1): no Aladdin V set for them
+OTHER_ALI_HOSTS = (0x1511, 0x1521, 0x1531, 0x1621, 0x1631, 0x1632, 0x1644, 0x1646, 0x1661)
 # (device, function) -> the configuration register their POST writes the SMBus base to
 CHIP_SMBUS_BAR = {(2, 1): 0x20, (3, 0): 0x80}
 # SiS 96x SMBus registers -> the host model's (VIA/ICH layout): writes and reads
@@ -706,10 +708,38 @@ def _ali_m1563_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     }
 
 
+def _aladdin_v_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
+    """ALi's Aladdin V (Socket 7): the M1541 host at 0.0 (DRAM row 0 ending at 8 MB, its
+    reset values), the M5243 AGP bridge at 1.0, the M7101 power management unit at 3.0, the
+    M1533 or M1543 south bridge at 7.0 and its M5229 IDE at 0Fh."""
+    south = 0x1543 if any(_named(rom, v, 0x1543) for v in ALI_VENDORS) else 0x1533
+    host = _config(0x10B9, 0x1541, 0x060000, 4)
+    host[0x60], host[0x61] = 0x07, 0x40
+    return {
+        (0, 0): host,
+        (1, 0): _config(0x10B9, 0x5243, 0x060400, header=0x01),
+        (3, 0): _config(0x10B9, 0x7101, 0x068000),
+        (7, 0): _config(0x10B9, south, 0x060100, 0xC3),
+        (15, 0): _config(0x10B9, 0x5229, 0x01018A, 0xC1),
+    }
+
+
+def _aladdin_v(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> bool:
+    """An M1533/M1543 south bridge named with no other ALi host (or the M1541 itself), on a
+    board for which only the VIA fallback set or nothing was found."""
+    if devices and not any(c[0:2] == b"\x06\x11" for c in devices.values()):
+        return False
+    if any(_named(rom, v, i) for i in ALI_HOSTS + OTHER_ALI_HOSTS for v in ALI_VENDORS):
+        return False  # (Aladdin IV, Pro II, TNT2 boards: ie4-23, 751, 754series)
+    return any(_named(rom, v, i) for i in (0x1533, 0x1543, 0x1541) for v in ALI_VENDORS)
+
+
 def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     """The chipset devices (see _named_devices); a VIA set where the ROM names a SiS MuTIOL
     host or an ALi/ULi M1563-family south bridge is that chipset's instead."""
     devices = _named_devices(rom)
+    if _aladdin_v(rom, devices):
+        return _aladdin_v_devices(rom)
     if not any(c[0:2] == b"\x06\x11" for c in devices.values()):
         return devices
     for host in SIS_MUTIOL_HOSTS:
@@ -1673,6 +1703,11 @@ class BiosEmulator:
         self.sis_cleared_reads = -1  # reads since the SiS status was cleared (-1: not cleared)
         if self.chip_smbus:
             self.pam_valid = False  # (no Intel PAM: C0000-FFFFF plain RAM)
+        # ALi M1541 (Aladdin V): shadow RAM per 16 KB in 56h-59h, DRAM rows in 60h-6Fh
+        self.aladdin = bytes(self.pci_devices.get((0, 0), b"")[0:4]) == b"\xb9\x10\x41\x15"
+        if self.aladdin:
+            self.chip_smbus, self.m7101_key = "m7101", (3, 0)
+            self.pam_valid, self.pam_base = True, 0x100
         if any(c[0:2] == b"\x06\x11" for c in self.pci_devices.values()):
             self.smbus_base = 0x400
             # plain RAM; with a VIA host until the BIOS sets 61h-63h, but for the one inferred
@@ -2114,6 +2149,20 @@ class BiosEmulator:
         rom[0x7FFF] = -sum(rom) & 0xFF
         return bytes(rom)
 
+    @staticmethod
+    def _aladdin_pam(host: bytearray) -> list[int]:
+        """The M1541's shadow RAM as PAM bits (0 read, 1 write): one bit per 16 KB from C0000
+        in 56h-57h (reads from RAM) and 58h-59h (writes to RAM); F0000-FFFFF, one block in
+        the PAM model, reads RAM when all its four bits are set, writes when any is."""
+        reads = host[0x56] | host[0x57] << 8
+        writes = host[0x58] | host[0x59] << 8
+        f_read = reads >> 12 == 0xF
+        pam = [((1 if f_read else 0) | (2 if writes >> 12 else 0)) << 4] + [0] * 6
+        for b in range(12):
+            bits = (reads >> b & 1) | (writes >> b & 1) << 1
+            pam[1 + b // 2] |= bits << 4 * (b & 1)
+        return pam
+
     def _ali_pam(self, cfg: bytearray) -> bytes:
         """pam[] from the mask (4Ch/4Dh, a bit per 16 KB block from C0000, the high nibble for
         F0000-FFFFF as one) and the direction (4Ah: bit 1 reads RAM, bit 2 writes it)."""
@@ -2471,6 +2520,20 @@ class BiosEmulator:
             if reg <= 0x4D and 0x4A < reg + size:
                 ali = self._ali_pam(self.ali_shadow)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(ali)))
+            return
+        if self.aladdin and host is not None:
+            if reg <= 0x59 and 0x56 < reg + size:
+                aladdin = self._aladdin_pam(host)
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(aladdin)))
+            if reg <= 0x61 and 0x60 < reg + size:
+                # row 0's last MB (61h bits 3-0 and 60h: A31-A20); off where 61h bits 7-6 are
+                # 00 on FPM/EDO DRAM (bits 5-4 00/01). The RAM is all in row 0, which AMI's
+                # boot block sizes at address 0 with the other rows off, and whose size it
+                # finds where the RAM is seen again (5aa-i-f7b)
+                on = bool(host[0x61] & 0xE0)
+                top = (((host[0x61] & 0x0F) << 8 | host[0x60]) + 1) << 20
+                self._dram_row0(on)
+                self.row_aliased = top if on and top > self.ram_top else 0
             return
         if self.via_shadow:
             if reg <= 0x63 and 0x61 < reg + size and not self.pam_valid:

@@ -253,7 +253,8 @@ def test_a_sis_730_resets_and_ends_its_acpi_command() -> None:
 
 def test_an_alis_m7101_smbus_host_on_a_board_modelled_otherwise() -> None:
     image = bytearray(rom(HALT))
-    image[0x8000:0x8008] = struct.pack("<HHHH", 0x10B9, 0x7101, 0x10B9, 0x1533)  # (its table)
+    image[0x8000:0x800C] = struct.pack("<HHHHHH", 0x10B9, 0x1647, 0x10B9, 0x7101, 0x10B9, 0x1533)
+    # (its table: an Aladdin TNT2/Pro host, not an Aladdin V board)
     emu = bios_emu.BiosEmulator(bytes(image))
     assert emu.chip_smbus == "m7101" and (17, 0) in emu.pci_devices
     for reg, value in ((0x14, 0x5001), (0xE0, 0x01)):  # SMBus base 5000h, host on
@@ -265,6 +266,33 @@ def test_an_alis_m7101_smbus_host_on_a_board_modelled_otherwise() -> None:
         emu._out(emu.uc, 0x5000 + off, 1, value, None)
     assert emu._in(emu.uc, 0x5000, 1, None) == 0x14  # idle, done
     assert emu._in(emu.uc, 0x5004, 1, None) == 0x20
+
+
+def test_an_aladdin_v_board_has_its_ram_in_row_0_and_shadow_ram_per_16_kb() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x10B9, 0x1533)  # (only the M1533 named)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\xb9\x10\x41\x15" and emu.aladdin
+    assert emu.chip_smbus == "m7101" and emu.m7101_key == (3, 0)
+
+    def write(reg: int, value: int) -> None:
+        emu.pci_addr = 0x80000000 | reg & 0xFC
+        emu._pci_write(0xCFC + (reg & 3), 1, value)
+
+    for reg, value in ((0x60, 0xFF), (0x61, 0x81)):  # row 0 up to 512 MB (FPM, MA table 4-5)
+        write(reg, value)
+    assert emu.row_aliased == 512 << 20 and emu.dram_saved is None  # (the RAM seen again)
+    write(0x61, 0x00)  # MA 00 on FPM: row 0 off, nothing at address 0
+    assert emu.dram_saved is not None
+    for reg, value in ((0x60, 0x0F), (0x61, 0x50)):  # EDO, its last MB the 16th
+        write(reg, value)
+    assert emu.row_aliased == 0 and emu.dram_saved is None
+    # C0000-C3FFF read from RAM, F0000-FFFFF too (all four bits), E0000-EFFFF written to it
+    for reg, value in ((0x56, 0x01), (0x57, 0xF0), (0x58, 0x00), (0x59, 0x0F)):
+        write(reg, value)
+    assert emu.pam == [0x10, 0x01, 0x00, 0x00, 0x00, 0x22, 0x22]
+    write(0x57, 0x70)  # FC000-FFFFF read from the ROM: the block reads the ROM
+    assert emu.pam[0] == 0x00
 
 
 def test_an_smbus_host_set_inside_the_686s_default_pm_window_answers() -> None:
