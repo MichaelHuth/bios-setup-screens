@@ -1726,6 +1726,10 @@ class BiosEmulator:
         self.sis_cleared_reads = -1  # reads since the SiS status was cleared (-1: not cleared)
         if self.chip_smbus:
             self.pam_valid = False  # (no Intel PAM: C0000-FFFFF plain RAM)
+        if sis:
+            # SiS 645-era hosts: the top of memory in 8Eh-8Fh (MB x 16), which AMIBIOS 7 reads
+            # back after its sizing (ASUS P4S55FX: 0 made its log2 loop at F000:1AD7 endless)
+            self.pci_devices[(0, 0)][0x8E:0x90] = (ram_mb << 4).to_bytes(2, "little")
         # ALi M1541 (Aladdin V) and M1531 (Aladdin IV, M1531B datasheet 1531DSB1): shadow
         # RAM per 16 KB in 56h-59h (M1531: 4Ch-4Fh), DRAM rows in 60h-6Fh
         aladdin_host = bytes(self.pci_devices.get((0, 0), b"")[0:4])

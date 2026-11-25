@@ -319,6 +319,14 @@ def test_an_aladdin_pro_ii_board_has_its_shadow_ram_in_84h() -> None:
     assert emu.pam == [0x30, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02]
 
 
+def test_a_sis_648_host_holds_the_top_of_memory_in_8eh() -> None:
+    image = bytearray(rom(HALT))  # (a SiS 648 and 963 named beside a VT82C686)
+    image[0x8000:0x800C] = struct.pack("<HHHHHH", 0x1039, 0x0648, 0x1039, 0x0963, 0x1106, 0x0686)
+    emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64)
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\x39\x10\x48\x06"
+    assert bytes(emu.pci_devices[(0, 0)][0x8E:0x90]) == b"\x00\x04"  # 64 MB x 16
+
+
 def test_an_smbus_host_set_inside_the_686s_default_pm_window_answers() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8004] = struct.pack("<HH", 0x1106, 0x0686)  # (a VT82C686's ID)
