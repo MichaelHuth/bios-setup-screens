@@ -307,6 +307,18 @@ def test_an_aladdin_iv_board_has_its_shadow_registers_at_4ch() -> None:
     assert emu.pam == [0x10, 0x01, 0x00, 0x00, 0x00, 0x22, 0x22]
 
 
+def test_an_aladdin_pro_ii_board_has_its_shadow_ram_in_84h() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8008] = struct.pack("<HHHH", 0x10B9, 0x1621, 0x10B9, 0x1533)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\xb9\x10\x21\x16" and emu.aladdin_pro
+    assert bytes(emu.pci_devices[(1, 0)][0:4]) == b"\xb9\x10\x47\x52"
+    # C0000-C3FFF read (bit 4), E8000-EBFFF write (bit 25), F0000-FFFFF read and write
+    emu.pci_addr = 0x80000084
+    emu._pci_write(0xCFC, 4, 1 << 4 | 1 << 25 | 3 << 28)
+    assert emu.pam == [0x30, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02]
+
+
 def test_an_smbus_host_set_inside_the_686s_default_pm_window_answers() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8004] = struct.pack("<HH", 0x1106, 0x0686)  # (a VT82C686's ID)

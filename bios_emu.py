@@ -730,20 +730,23 @@ def _aladdin_devices(rom: bytes, host_id: int) -> dict[tuple[int, int], bytearra
     }
     if host_id == 0x1541:
         devices[(1, 0)] = _config(0x10B9, 0x5243, 0x060400, header=0x01)
+    if host_id == 0x1621:  # (Aladdin Pro II: its AGP bridge is the M5247)
+        devices[(1, 0)] = _config(0x10B9, 0x5247, 0x060400, header=0x01)
     return devices
 
 
 def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int | None:
     """The Aladdin host for a board for which only the VIA fallback set or nothing was found:
-    the M1531 (Aladdin IV) where the ROM names it, the M1541 (Aladdin V) where it names an
-    M1533/M1543 south bridge and no other ALi host (or the M1541 itself); else None."""
+    the M1531 (Aladdin IV) or M1621 (Aladdin Pro II) where the ROM names it alone, the M1541
+    (Aladdin V) where it names an M1533/M1543 south bridge and no other ALi host (or the M1541
+    itself); else None."""
     if devices and not any(c[0:2] == b"\x06\x11" for c in devices.values()):
         return None
     named = [i for i in ALI_HOSTS + OTHER_ALI_HOSTS if any(_named(rom, v, i) for v in ALI_VENDORS)]
-    if named == [0x1531]:
-        return 0x1531
+    if named in ([0x1531], [0x1621]):
+        return named[0]
     if named:
-        return None  # (Aladdin Pro II, TNT2 boards: 751, 754series)
+        return None  # (Aladdin TNT2 boards and others: 754series, 010913s)
     if any(_named(rom, v, i) for i in (0x1533, 0x1543, 0x1541) for v in ALI_VENDORS):
         return 0x1541
     return None
@@ -1726,7 +1729,12 @@ class BiosEmulator:
         # ALi M1541 (Aladdin V) and M1531 (Aladdin IV, M1531B datasheet 1531DSB1): shadow
         # RAM per 16 KB in 56h-59h (M1531: 4Ch-4Fh), DRAM rows in 60h-6Fh
         aladdin_host = bytes(self.pci_devices.get((0, 0), b"")[0:4])
-        self.aladdin = aladdin_host in (b"\xb9\x10\x41\x15", b"\xb9\x10\x31\x15")
+        self.aladdin = aladdin_host in (
+            b"\xb9\x10\x41\x15",
+            b"\xb9\x10\x31\x15",
+            b"\xb9\x10\x21\x16",
+        )
+        self.aladdin_pro = aladdin_host == b"\xb9\x10\x21\x16"  # (M1621: shadow in 84h-87h)
         self.aladdin_shadow = 0x4C if aladdin_host == b"\xb9\x10\x31\x15" else 0x56
         self.m7101_acpi = bytearray(64)  # (the M7101's ACPI ports: _m7101_acpi_offset)
         if self.aladdin:
@@ -2179,6 +2187,16 @@ class BiosEmulator:
         return bytes(rom)
 
     @staticmethod
+    def _aladdin_pro_pam(host: bytearray) -> list[int]:
+        """The M1621's shadow RAM (CR_MPAM, 84h-87h, M1621 datasheet 1621ds10): two bits per
+        16 KB from bit 4 (read, write) for C0000-EFFFF, F0000-FFFFF in bits 28-29."""
+        mpam = int.from_bytes(bytes(host[0x84:0x88]), "little")
+        pam = [(mpam >> 28 & 3) << 4] + [0] * 6
+        for b in range(12):
+            pam[1 + b // 2] |= (mpam >> 4 + 2 * b & 3) << 4 * (b & 1)
+        return pam
+
+    @staticmethod
     def _aladdin_pam(host: bytearray, base: int = 0x56) -> list[int]:
         """The M1541's shadow RAM as PAM bits (0 read, 1 write): one bit per 16 KB from C0000
         in 56h-57h (reads from RAM) and 58h-59h (writes to RAM) - the M1531's from 4Ch;
@@ -2566,6 +2584,11 @@ class BiosEmulator:
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(ali)))
             return
         if self.aladdin and host is not None:
+            if self.aladdin_pro:
+                if reg <= 0x87 and 0x84 < reg + size:
+                    pro = self._aladdin_pro_pam(host)
+                    self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pro)))
+                return
             base = self.aladdin_shadow
             if reg <= base + 3 and base < reg + size:
                 aladdin = self._aladdin_pam(host, base)
