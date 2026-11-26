@@ -228,6 +228,10 @@ class Award6:
         _, self.page_bits, self.target_shift, self.seg, self.items, self.main_page = best
         self.split = self.gigabyte or self.target_shift == 10  # pages left, actions right
         self.drawn_page = False
+        # the Item Help panel's first line, "Menu Level   " and a triangle per menu level
+        # (drawn by the extension module where it has the text, or from the language module)
+        self.menu_level = b"Menu Level" in self.ext or b"Menu Level" in (self.lang or b"")
+        self.levels: dict[int, int] | None = None
         if self.target_shift == 10 and self.main_page is not None:  # (Abit: lines repeat)
             self.items[self.main_page].sort(key=lambda item: (item[0], self._target(item[1])))
         if self.gigabyte and self.main_page is not None:
@@ -383,6 +387,21 @@ class Award6:
         for index, e in self.items[self.main_page]:
             out.append((index, self._label(e), self._target(e)))
         return out
+
+    def _level(self, page: int) -> int:
+        """A page's menu level: 1 for the pages the main menu opens, one more for each page
+        an item opens from there (Press Enter); 1 where no main menu leads to it."""
+        if self.levels is None:
+            self.levels = {}
+            todo = [(self.main_page, 0)] if self.main_page is not None else []
+            while todo:
+                at, level = todo.pop(0)
+                for _, e in self.items.get(at, []):
+                    target = self._target(e)
+                    if target and target != at and target in self.items and target not in self.levels:
+                        self.levels[target] = level + 1
+                        todo.append((target, level + 1))
+        return max(1, self.levels.get(page, 1))
 
     def page_titles(self) -> dict[int, str]:
         # (with a menu bar instead of a main menu, MSI MS-7548 for HP: all pages, as below)
@@ -730,6 +749,11 @@ class Award6:
             if row == top:  # help of the selected (first) item in the Item Help panel
                 it.attr = it.scheme[0]
                 line_no = top + 2
+                if self.menu_level:
+                    # "Menu Level   " and a triangle per level at row 5, the help from row 7
+                    # (the extension module's help window: rows 7-21, columns 56-77)
+                    self._write(it, 56, line_no, "Menu Level   " + "\x10" * self._level(page))
+                    line_no += 2
                 for help_line in textwrap.wrap(self._help(e), 22)[: bottom - line_no + 1]:
                     self._write(it, 56, line_no, help_line)
                     line_no += 1
