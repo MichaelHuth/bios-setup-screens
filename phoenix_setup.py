@@ -356,13 +356,9 @@ class PhoenixTextSetup(PhoenixSetup):
         emu._protect()
         if protect_e000:  # (the second POST, see below: ALR 9200's takes 50 s alone)
             emu.max_seconds = 240
-        # (with no chipset found the POST of a whole image may still get through: Anigma
-        # P4D-420TX, Intel 420TX "Saturn", which the ROM addresses by device number only)
-        if not emu.pci_devices and len(rom) <= 0x10000:
-            raise ValueError(
-                f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
-                "so its POST cannot run"
-            )
+        # (with no chipset found POST may still get through: Anigma P4D-420TX, Intel 420TX
+        # "Saturn", which the ROM addresses by device number only; NEC's 4.04 of 1995,
+        # nec486 and nec-adc006, 64 KB: tried as well, the message below names the chipset)
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         screen = emu.run(0xF000, 0xFFF0)
         if emu.stopped_reason.startswith("booting") and b"<F2> to enter SETUP" in rom:
