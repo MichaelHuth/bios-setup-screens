@@ -930,6 +930,10 @@ KEYS = {
 # instructions with it to measure the CPU speed. The time passing is estimated from 486 cycle
 # counts of the instructions run, for a 33 MHz CPU.
 PIT_TICKS_PER_CYCLE = 1.193182 / 33
+# the time stamp counter (_rdtsc): time measured as the PIT model has it, then the board's
+# processor clock (Hz) by family; one RDTSC itself is TSC_STEP cycles
+TICK_SECONDS = 65536 / 1_193_182
+TSC_STEP = 64
 PIT2_LATCH_CYCLES = 60  # (about two ticks: what channel 2 has counted at a latch at least)
 PREFIXES = {0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3}
 
@@ -1895,6 +1899,59 @@ class BiosEmulator:
         if self.cpu_amd:
             self.cpu_brand = "AMD Athlon(tm) Processor"
         self.uc.hook_add(UC_HOOK_INSN, self._cpuid, None, 1, 0, UC_X86_INS_CPUID)
+        # the time stamp counter (_rdtsc): what the PIT model counted, port 61h refresh
+        # reads and timer ticks, as of the last RDTSC
+        self.tsc, self.tsc_cycles, self.irq0_ticks = 0, 0, 0
+        self.tsc_seen = (0, 0, 0)
+        self._hook_rdtsc()
+
+    def _hook_rdtsc(self) -> None:
+        """RDTSC answered by _rdtsc (Unicorn's own counter follows the host clock, so every run
+        measured another CPU clock). The Python binding has no RDTSC hook of its own: the
+        CPUID callback type, which RDTSC's hook shares in Unicorn 2."""
+        from unicorn.unicorn_py3.arch import intel  # pylint: disable=import-outside-toplevel
+
+        @intel.uccallback(self.uc, intel.HOOK_INSN_CPUID_CFUNC)
+        def callback(uc: Uc, _key: int) -> int:
+            return self._rdtsc(uc)
+
+        self._rdtsc_callback = callback  # (kept alive with the emulator)
+        getattr(self.uc, "_Uc__do_hook_add")(
+            UC_HOOK_INSN, callback, 1, 0, ctypes.c_int(x86_const.UC_X86_INS_RDTSC)
+        )
+
+    def _cpu_hz(self) -> int:
+        """The clock of the processor POST sees, by family: the chosen signature's, else an
+        Athlon's or a Pentium 4's (Unicorn's own CPU otherwise: as a Pentium 4)."""
+        signature = self.reset_edx
+        if signature is None:
+            return 1_200_000_000 if self.cpu_amd else 2_400_000_000
+        family, model = signature >> 8 & 0x0F, signature >> 4 & 0x0F
+        if self.cpu_amd:
+            return {5: 400_000_000, 6: 1_200_000_000}.get(family, 2_000_000_000)
+        if family == 5:
+            return 200_000_000
+        if family == 6:
+            return 400_000_000 if model < 7 else 800_000_000 if model < 0x0A else 1_200_000_000
+        return 2_400_000_000 if family == 0x0F else 100_000_000
+
+    def _rdtsc(self, uc: Uc) -> int:
+        """RDTSC: the counter goes on by the time passed since the last read, at the clock of
+        _cpu_hz, plus TSC_STEP. The time is the PIT model's cycles where it counted any (POST
+        timing a gate of channel 2 or a latch of channel 0), else port 61h refresh reads and
+        timer ticks (a loop on the refresh bit or on the tick count) - not both, as one read of
+        port 61h counts for 15 us there and for a few cycles here."""
+        cycles, reads, ticks = self.tsc_cycles, self.refresh_reads, self.irq0_ticks
+        seen_cycles, seen_reads, seen_ticks = self.tsc_seen
+        if cycles > seen_cycles:
+            seconds = (cycles - seen_cycles) / 33e6
+        else:
+            seconds = ((reads - seen_reads) / REFRESH_PER_TICK + ticks - seen_ticks) * TICK_SECONDS
+        self.tsc_seen = (cycles, reads, ticks)
+        self.tsc += int(seconds * self._cpu_hz()) + TSC_STEP
+        uc.reg_write(UC_X86_REG_EAX, self.tsc & 0xFFFFFFFF)
+        uc.reg_write(UC_X86_REG_EDX, self.tsc >> 32 & 0xFFFFFFFF)
+        return 1
 
     # --- machine state --------------------------------------------------------------------
 
@@ -2121,6 +2178,7 @@ class BiosEmulator:
                 for insn in self.disasm.disasm(bytes(uc.mem_read(address, size)), 0)
             )
             self.block_cycles[(address, size)] = cycles
+        self.tsc_cycles += cycles
         if self.pit_active:
             self.pit_cycles += cycles
         if self.pit0_timing:
@@ -5470,6 +5528,7 @@ class BiosEmulator:
                 "disasm_detail",
                 "block_cycles",
                 "graphics_grid",
+                "_rdtsc_callback",
             )
         }
         return bytes(self.uc.mem_read(0, self.ram_top)), state, self.uc.context_save()
@@ -5824,6 +5883,7 @@ class BiosEmulator:
                 # (counted from here too: an IRQ 0 raised while masked comes when unmasked,
                 # and the next tick is a whole tick later, not at once)
                 self.irq0_pending, self.refresh_toggles = False, 0
+                self.irq0_ticks += 1
             elif vector == 0x0E:
                 # (its interrupt after a reset: the controller is ready; tvd0509b's AMI looks
                 # at the status once then, and called it a controller failure for ever)

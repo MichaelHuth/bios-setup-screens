@@ -575,6 +575,18 @@ def test_a_serverworks_board_gets_four_cnb20_host_bridges_and_the_osb4() -> None
     assert emu.pci_devices[(0, 3)][0x45] == 3 and emu.pci_devices[(0, 0)][0x90] & 0x0F
 
 
+def test_the_time_stamp_counter_runs_at_the_boards_clock_on_the_emulated_time() -> None:
+    # rdtsc / 3640 reads of port 61h (one timer tick) / rdtsc: EAX of both to 0:OUT, 0:OUT+4
+    code = DS0 + b"\x0f\x31\x66\xa3" + struct.pack("<H", OUT)  # rdtsc; mov [OUT],eax
+    code += b"\xb9\x38\x0e\xe4\x61\xe2\xfc"  # mov cx,3640; in al,61h; loop
+    code += b"\x0f\x31\x66\xa3" + struct.pack("<H", OUT + 4) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.use_processor((0x0683, False))  # a Pentium III (Coppermine): 800 MHz
+    emu.run(0xF000, 0xFFF0)
+    first, second = struct.unpack("<II", memory(emu, OUT, 8))
+    assert second - first == int(bios_emu.TICK_SECONDS * 800_000_000) + bios_emu.TSC_STEP
+
+
 def test_a_reset_through_port_cf9h_stops_the_run() -> None:
     code = putc(ord("R")) + b"\xba\xf9\x0c\xb0\x06\xee" + b"\xeb\xfe"  # out CF9h,6 ; jmp $
     emu = bios_emu.BiosEmulator(rom(code))
