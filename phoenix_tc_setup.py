@@ -439,10 +439,12 @@ class TrustedCoreSetup:
         first = next((it for it in items if _settable(it)), items[0])
         for i, it in enumerate(items[:ROWS]):
             row = 4 + i
-            prompt = it["prompt"].strip()[:30]
+            value = it.get("value") or (f"[{it['options'][0]}]" if it["options"] else "")
+            # (a text line without a value runs to the frame: "Setting items on this menu to
+            # incorrect values" was cut to 30 characters on 62 static pages)
+            prompt = it["prompt"].strip()[: 30 if value or it.get("sub") else split - 3]
             if it.get("sub"):
                 prompt = "\x10 " + prompt[:28]
-            value = it.get("value") or (f"[{it['options'][0]}]" if it["options"] else "")
             s.write(
                 2, row, prompt.encode("cp437", "replace"), SEL_ATTR if it is first else ITEM_ATTR
             )
