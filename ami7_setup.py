@@ -212,6 +212,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 key = F2
             if "ESC to Run SETUP" in screen.text():  # (Gateway's AMIBIOS 6, 0AAQM022: the
                 key = ESC  # keys before ESC keep it from starting its setup)
+            if "HP Serial Utility" in screen.text():  # (HP's AMIBIOS 7, sp30221: the DMI
+                key = ESC  # serial number is empty; Cancel)
             emu.press_keys(key)
             screen = emu.resume()
         # (Gateway's AMIBIOS 6: the pause shows "RUN SETUP" and answers only ESC)
