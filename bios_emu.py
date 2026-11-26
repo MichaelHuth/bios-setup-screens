@@ -1336,6 +1336,11 @@ class BiosEmulator:
         self.eisa_clock = 0
         self.ite_monitor = 0  # an ITE environment controller's base (_ite_monitor_base)
         self.ec_index: int | None = None  # the index written to ECh (_e000_rom)
+        # register 4 through ECh/EDh reads back (VLSI SCAMP style: Dell 325SX's POST, m27c1001,
+        # steps its memory configuration, bits 0-3, by reading it back: D, 1, 5, 9; reading FFh
+        # it never reached 9 and sized the memory for ever). Only 4: with 3, 5 and 13h read
+        # back too the Commodore PC 50 counted 32 MB on its board instead of 1 MB
+        self.ec_regs: dict[int, int] = {}
         # I/O bases taken from configuration registers, looked up on every port access: kept
         # until a configuration write or the next slice (code here may set registers too)
         self.io_bases: dict[str, Any] = {}
@@ -4261,6 +4266,8 @@ class BiosEmulator:
     def _in(self, uc: Uc, port: int, size: int, _user: object) -> int:
         if port in self.io_reads:
             return self.io_reads[port]
+        if port == 0xED and self.ec_index in self.ec_regs:
+            return self.ec_regs[self.ec_index]  # type: ignore[index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
             self.eisa_clock ^= 0x20
             return 0xDF | self.eisa_clock
@@ -4946,6 +4953,8 @@ class BiosEmulator:
             self.ec_index = None
             self._e000_rom(value & 0xFF)
             return
+        if port == 0xED and size == 1 and self.ec_index == 4:
+            self.ec_regs[self.ec_index] = value & 0xFF
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return

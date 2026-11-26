@@ -37,6 +37,10 @@ HINT = r" for (.{1,40}?) options"
 SPECIAL = "PgUp for special options"
 ONE_PAGE = "System Configuration Setup"  # 1.10 without special options: just this page
 PAGE = re.compile(r"Page (\d+) of (\d+)")
+# Dell's own setup on Phoenix 1.10 (System 325SX, m27c1001): "Screen 1 of 2  <title>", Alt-N
+# goes to the next screen
+DELL_SCREEN = re.compile(r"Screen (\d+) of (\d+) +(\S.*?)\s*$", re.M)
+ALT_N = [0x38, 0x31, 0xB1, 0xB8]
 # a setup page that names itself on a line of its own ("COMMODORE SETUP UTILITY") or in a
 # box next to its values ("D386WB Configuration Utility"); a POST prompt does neither
 TITLE_LINE = re.compile(
@@ -102,6 +106,7 @@ def _images(rom: bytes) -> list[bytes]:
 def in_setup(text: str) -> bool:
     return (
         bool(PAGE.search(text))
+        or bool(DELL_SCREEN.search(text))
         or SPECIAL in text
         or ONE_PAGE in text
         or bool(TITLE_LINE.search(text))
@@ -207,16 +212,25 @@ class PhoenixOld:
         emu.max_instructions = 30_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 
-    def capture(self, pages: int) -> tuple[Screen, str]:
+    def capture(self, pages: int, key: list[int] = PGDN) -> tuple[Screen, str]:
         if not pages:
             return self.main, "waiting for a key"
         emu = self.emu
         emu.restore(self.start)
-        emu.press_keys(PGDN * pages, paced=True)
+        emu.press_keys(key * pages, paced=True)
         return emu.resume(), emu.stopped_reason
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(page title, screen, stop reason)], from page 1 with PgDn to the last."""
+        if dell := DELL_SCREEN.search(self.main.text()):  # Alt-N through Dell's screens
+            out, count = [], int(dell.group(2))
+            for n in range(min(count, MAX_PAGES)):
+                screen, reason = self.capture(n, ALT_N)
+                m = DELL_SCREEN.search(screen.text())
+                if not m or int(m.group(1)) != n + 1:
+                    break
+                out.append((f"{m.group(3)} ({n + 1}/{count})", screen, reason))
+            return out
         if not PAGE.search(self.main.text()):  # 1.10: the main page and those it names
             out = [(frame_title(self.main) or "Main", self.main, "waiting for a key")]
             text = self.main.text()

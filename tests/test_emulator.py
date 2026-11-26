@@ -556,6 +556,16 @@ def test_tulips_eisa_board_shadows_f000_and_shows_its_other_flash_bank() -> None
     assert reads == [0x20, 0, 0x20, 0]
 
 
+def test_register_4_written_through_ech_edh_reads_back() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu._out(emu.uc, 0xEC, 1, 0x04, None)
+    emu._out(emu.uc, 0xED, 1, 0xFD, None)  # (Dell 325SX: its memory configuration)
+    emu._out(emu.uc, 0xEC, 1, 0x03, None)
+    emu._out(emu.uc, 0xED, 1, 0x6C, None)
+    emu._out(emu.uc, 0xEC, 1, 0x04, None)
+    assert emu._in(emu.uc, 0xED, 1, None) == 0xFD
+
+
 def test_a_reset_through_port_cf9h_stops_the_run() -> None:
     code = putc(ord("R")) + b"\xba\xf9\x0c\xb0\x06\xee" + b"\xeb\xfe"  # out CF9h,6 ; jmp $
     emu = bios_emu.BiosEmulator(rom(code))
