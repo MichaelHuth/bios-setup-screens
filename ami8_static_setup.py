@@ -516,7 +516,27 @@ class AmiBios8Static:
                 row += 1
             k += 1
         if help_id is not None:
-            for i, line in enumerate(self.S(help_id).split("\n")[:16]):
+            lines = self.S(help_id).split("\n")
+            if any(len(line) > 21 for line in lines):
+                # (lines broken for a wider column, 22 characters: "does not gaurantee PCI"
+                # lost its last letter) wrapped again by words, paragraph by paragraph (one
+                # ends at a blank line or with a line ending in a full stop)
+                lines = []
+                for paragraph in re.split(r"(\n[ \t]*\n)|(?<=\.)\n", self.S(help_id)):
+                    if paragraph is None:
+                        continue
+                    if not paragraph.strip():  # (a blank line between two: kept)
+                        lines.append("")
+                        continue
+                    line = ""
+                    for word in paragraph.split():
+                        if line and len(line) + 1 + len(word) > 21:
+                            lines.append(line)
+                            line = word
+                        else:
+                            line = f"{line} {word}".strip()
+                    lines.append(line)
+            for i, line in enumerate(lines[:16]):
                 _write(s, 58, 5 + i, line[:21], MENU_ATTR)
         self._legend(s, 23, False)
         return s, k < len(entries)
