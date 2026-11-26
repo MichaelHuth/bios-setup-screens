@@ -50,6 +50,7 @@ SCHEME_BASE = re.compile(
 )
 DEFAULT_SCHEME = [0x1F, 0x1E, 0x4F, 0x1F]
 ITEM_SIZE = 0x19
+MAX_ITEMS = 64  # (a STANDARD CMOS SETUP table: 46 items on 2A69KM2R, see pages)
 LABEL_MARK = 0xFF00  # a label word from here on: the row's label is in the extension module
 
 # Handlers are recognized from their disassembly (first instructions joined with " | "), so the
@@ -203,6 +204,13 @@ class Interpreter:
         self.col += 1
 
     def box(self, x1: int, y1: int, x2: int, y2: int, flags: int) -> None:
+        self._box(x1, y1, x2, y2, flags)
+        # the cursor is left at the box's far corner: 4.50's STANDARD CMOS SETUP draws the
+        # line above "Total Memory" with a box and goes on from its end (down 1, left 19),
+        # so that the four memory lines end in one column
+        self.col, self.row = x2, y2
+
+    def _box(self, x1: int, y1: int, x2: int, y2: int, flags: int) -> None:
         if flags & 2:
             self.screen.fill(x1, y1, x2, y2, self.attr)
         if flags & 8:
@@ -366,7 +374,9 @@ def _is_text(data: bytes, base: int, ptr: int) -> bool:
     return end >= 3 and all(0x20 <= c < 0x7F for c in s[:end])
 
 
-def _menu_tables(data: bytes, base: int, any_script: bool = False) -> list[tuple[int, int, int]]:
+def _menu_tables(
+    data: bytes, base: int, any_script: bool = False, max_items: int = 40
+) -> list[tuple[int, int, int]]:
     """Descriptor records (item table start, end, frame script) found in segment F000. The
     frame script must start with a drawing command unless any_script (the main menu is
     recognised by its texts; some versions start its script with other commands)."""
@@ -377,7 +387,7 @@ def _menu_tables(data: bytes, base: int, any_script: bool = False) -> list[tuple
         if (
             not (0 < start < end <= 0xFFF0)
             or (end - start) % ITEM_SIZE
-            or not 2 <= (end - start) // ITEM_SIZE <= 40
+            or not 2 <= (end - start) // ITEM_SIZE <= max_items
         ):
             continue
         ok = True
@@ -535,6 +545,8 @@ def setup_page(
                 value = _option(seg, opt_ptr, (index & low) + 1 if index > low else 0)
             elif opt_ptr and index <= maximum:
                 value = _option(seg, opt_ptr, index)
+        if value is not None and not re.search(rb"[0-9A-Za-z]", value):
+            value = None  # (a memory size, drawn by code: its "option" is ": ")
         if value is not None:
             it.attr = it.scheme[2] if first else it.scheme[1]
             first = False
@@ -558,18 +570,31 @@ def setup_page(
 
 
 def pages(data: bytes) -> list[tuple[int, int, int]]:
-    """Sub-page tables (items with label scripts), in ROM order."""
+    """Sub-page tables (items with label scripts), in ROM order; the STANDARD CMOS SETUP page
+    first, as in the main menu."""
     base, _, _ = _find(data)
     seg = data[base:]
-    out = []
-    for s, e, sc in _menu_tables(data, base):
+    out, standard = [], []
+    tables = _menu_tables(data, base)
+    # the STANDARD CMOS SETUP page has more items (46 on 2A69KM2R: each hard disk's fields are
+    # items without a label of their own), fewer labels, and its frame script may start with
+    # another command (12h there)
+    for s, e, sc in _menu_tables(data, base, any_script=True, max_items=MAX_ITEMS):
+        labels = [struct.unpack_from("<H", seg, x + 2)[0] for x in range(s, e, ITEM_SIZE)]
+        if sum(1 for p in labels if _label_text(seg, p)) >= 4 and "STANDARD CMOS" in (
+            page_title(data, (s, e, sc))
+        ):
+            standard.append((s, e, sc))
+    for s, e, sc in tables:
+        if (s, e, sc) in standard:
+            continue
         labels = [struct.unpack_from("<H", seg, x + 2)[0] for x in range(s, e, ITEM_SIZE)]
         if sum(1 for p in labels if _label_text(seg, p)) >= (e - s) // ITEM_SIZE // 2:
             # a real page has a title in its frame script; random data matching the table
             # layout does not
             if not page_title(data, (s, e, sc)).startswith("page F000:"):
                 out.append((s, e, sc))
-    return out
+    return standard[:1] + out
 
 
 def page_title(data: bytes, table: tuple[int, int, int]) -> str:
