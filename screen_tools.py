@@ -252,13 +252,24 @@ _rendered: contextvars.ContextVar[list[tuple[str, Path]]] = contextvars.ContextV
 _style: contextvars.ContextVar[str] = contextvars.ContextVar("_style", default="")
 
 
-def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = False) -> None:
+def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = False) -> str:
+    """Render the screen for the reply; the title it goes under, made unique: a second page
+    of the same title (MSI's UEFI setups have two "Advanced" forms) is "Title (2)", so that
+    its text does not replace the first's in the result's screens."""
     try:
         rendered = _rendered.get()
     except LookupError:  # (outside a bios_setup_screens call)
         rendered = []
     if len(rendered) >= MAX_SCREENS:
-        return
+        return title
+    taken = {t for t, _ in rendered}
+    if title in taken:
+        # (a continuation is already "Title (2)": count on from the base title)
+        base = re.sub(r" \(\d+\)$", "", title)
+        n = 2
+        while f"{base} ({n})" in taken:
+            n += 1
+        title = f"{base} ({n})"
     page = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")  # e.g. PNP/PCI CONFIGURATION
     out = path.parent / workspace._safe_name(f"{path.stem}.setup.{page}.png")
     if any(
@@ -273,6 +284,7 @@ def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = Fa
         rendered.insert(0, (title, out))
     else:
         rendered.append((title, out))
+    return title
 
 
 def _attach_screens(result: dict, rendered: list[tuple[str, Path]]) -> None:
@@ -2133,7 +2145,7 @@ def _award6_screens(
             title = titles[page_ids[c - 1]]
         else:
             continue
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     return result
 
@@ -2201,7 +2213,7 @@ def _menubar_screens(
             continue
         title = titles.get(page_ids[c - 1], f"page {page_ids[c - 1]}")
         screen, _ = bios.screen(page_ids[c - 1], defaults or "setup")
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     return result
 
@@ -2234,7 +2246,7 @@ def _ami_screens(path: Path, rom: bytes, pages: str | None, defaults: str, color
             warnings.append(
                 f"{title}: emulation stopped early ({reason}); the screen may be " "incomplete"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     if warnings:
         result["warnings"] = warnings
@@ -2986,7 +2998,7 @@ def _gui_screens(
     for i, (title, image, text) in enumerate(drawn, start=1):
         if i not in chosen:
             continue
-        _save(path, title, image)
+        title = _save(path, title, image)
         result["screens"][title] = text
     return result
 
@@ -3032,7 +3044,7 @@ def _mr_screens(path: Path, rom: bytes, pages: str | None, screens: list | None 
     for i, (title, screen, _reason) in enumerate(screens, start=1):
         if i not in chosen:
             continue
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     return result
 
@@ -3078,7 +3090,7 @@ def _winbios_screens(path: Path, rom: bytes, pages: str | None, defaults: str, c
             warnings.append(
                 f"{title}: emulation stopped early ({reason}); the screen may be " "incomplete"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = winbios_setup.plain_text(screen)
     if warnings:
         result["warnings"] = warnings
@@ -3135,7 +3147,7 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
             warnings.append(
                 f"{title}: stopped at unknown screen commands {info['unknown_commands']}"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     if warnings:
         result["warnings"] = warnings
