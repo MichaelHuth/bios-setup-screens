@@ -310,6 +310,11 @@ def _string_packages(blob: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
+# a terminal colour sequence in a string (ASUS X99: "\x1b[1;37;mTotal Adaptive Mode CPU Core
+# Voltage", the escape also written out as the four characters \x1b): not text
+ANSI_COLOUR = re.compile(r"(?:\x1b|\\x1b)\[[0-9;]*[A-Za-z]")
+
+
 def _strings(pkg: bytes) -> dict[int, str]:
     """String ID -> text from a string package's SIBT blocks."""
     off = struct.unpack_from("<I", pkg, 8)[0]
@@ -319,12 +324,12 @@ def _strings(pkg: bytes) -> dict[int, str]:
         end = at
         while end + 1 < len(pkg) and pkg[end : end + 2] != b"\0\0":
             end += 2
-        return pkg[at:end].decode("utf-16-le", "replace"), end + 2
+        return ANSI_COLOUR.sub("", pkg[at:end].decode("utf-16-le", "replace")), end + 2
 
     def scsu(at: int) -> tuple[str, int]:
         end = pkg.find(b"\0", at)
         end = len(pkg) if end < 0 else end
-        return pkg[at:end].decode("latin-1"), end + 1
+        return ANSI_COLOUR.sub("", pkg[at:end].decode("latin-1")), end + 1
 
     while p < len(pkg):
         t = pkg[p]
