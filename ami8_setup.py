@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import re
 import struct
+import time
 
 import ami
 import bios_emu
 import phoenix_setup
 
 TITLE = "BIOS SETUP UTILITY"
+POST_SECONDS = 90  # POST and its keys together (see AmiBios8)
 QUEUE = re.compile(
     re.escape(bytes([0x2E, 0x83, 0x3E]))
     + b"(..)"
@@ -104,12 +106,19 @@ class AmiBios8(phoenix_setup.PhoenixSetup):
                 f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                 "so its POST cannot run"
             )
+        # (90 s for POST and its keys together: the boards that get there need under a minute
+        # under load; one that loops took 150 s before the static reader answered, ev0260c)
+        deadline = time.monotonic() + POST_SECONDS
+        emu.max_seconds = POST_SECONDS
         screen = emu.run(0xF000, 0xFFF0)
         setup_key = DEL
         for _ in range(4):
             text = screen.text()
             if TITLE in text:
                 break
+            if (left := deadline - time.monotonic()) < 1:
+                break
+            emu.max_seconds = left
             if emu.stopped_reason not in (
                 "waiting for a key",
                 "polling the keyboard",
