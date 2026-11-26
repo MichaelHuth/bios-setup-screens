@@ -870,6 +870,15 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     )
     if (
         found.get((7, 1), (0,))[0] == 0x7111
+        and found.get((7, 0), (0,))[0] == 0x122E
+        and found.get((0, 0), (0,))[0] in (0x7190, 0x7192)
+    ):
+        # the PIIX's ISA ID beside the PIIX4's IDE on a 440BX board: generic tables (the
+        # PIIX's own IDE is 1230h); Intel's RCBIOS14 found no PM function at 7.3, took 0 as its
+        # PM base, read port 19h as "power lost" and switched itself off (CMOS 34h)
+        del found[(7, 0)]
+    if (
+        found.get((7, 1), (0,))[0] == 0x7111
         and (7, 0) not in found
         and not (via_named and set(found) <= {(0, 0), (7, 1)})
     ):
@@ -1933,8 +1942,11 @@ class BiosEmulator:
             return {5: 400_000_000, 6: 1_200_000_000}.get(family, 2_000_000_000)
         if family == 5:
             return 200_000_000
-        if family == 6:
-            return 400_000_000 if model < 7 else 800_000_000 if model < 0x0A else 1_200_000_000
+        if family == 6:  # (Pentium Pro/II, III Katmai: 450 MHz, as RCBIOS14's 440BX board
+            # takes no more; Coppermine, Tualatin)
+            return {7: 450_000_000}.get(
+                model, 400_000_000 if model < 7 else 800_000_000 if model < 0x0A else 1_200_000_000
+            )
         return 2_400_000_000 if family == 0x0F else 100_000_000
 
     def _rdtsc(self, uc: Uc) -> int:
