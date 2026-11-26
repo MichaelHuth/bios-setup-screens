@@ -566,6 +566,15 @@ def test_register_4_written_through_ech_edh_reads_back() -> None:
     assert emu._in(emu.uc, 0xED, 1, None) == 0xFD
 
 
+def test_a_serverworks_board_gets_four_cnb20_host_bridges_and_the_osb4() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT), hints=b"CNB BootBlock Table")
+    ids = {k: bytes(v[0:4]) for k, v in emu.pci_devices.items()}
+    assert ids[(0, 3)] == struct.pack("<HH", 0x1166, 0x0009)
+    assert ids[(15, 0)] == struct.pack("<HH", 0x1166, 0x0200)
+    # 0.3's subordinate bus (45h), up to which AMI's POST scans, and 90h's status nibble
+    assert emu.pci_devices[(0, 3)][0x45] == 3 and emu.pci_devices[(0, 0)][0x90] & 0x0F
+
+
 def test_a_reset_through_port_cf9h_stops_the_run() -> None:
     code = putc(ord("R")) + b"\xba\xf9\x0c\xb0\x06\xee" + b"\xeb\xfe"  # out CF9h,6 ; jmp $
     emu = bios_emu.BiosEmulator(rom(code))

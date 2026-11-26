@@ -175,6 +175,9 @@ STRAPS = {
     0x2440: {0xA1: (0x02, 0x02)},  # (ICH2 GEN_PMCON_1 bit 9, which FSC D1372's
     # POST waits for)
     0x8409: {0x82: (0x40, 0x40)},  # (VX855 bus control 82h bit 6: Wyse Cx0's boot block)
+    # (ServerWorks CNB20LE 90h low nibble: the boot block of der4231 wants it non-zero after
+    # its table wrote it 0 with mask F0h, a read-only status there)
+    0x0009: {0x90: (0x0F, 0x01)},
     0x4409: {0xE8: (0xFF, 0x40)},
 }  # (VX855 D0F4 E8h: Wyse Cx0's TrustedCore sets up its
 # memory pool only above 30h; meaning unknown)
@@ -196,6 +199,7 @@ SELF_CLEARING = {
     0x0691: {0x5A: 0x80},
     0x1A30: {0x96: 0x80},  # (94h bit 23 starts a command, GA-8TM polls it)
     **dict.fromkeys((0x7120, 0x7122, 0x7124), {0x96: 0x80}),  # (the 810's too: _pci_write)
+    0x0009: {0x7B: 0x08},  # (ServerWorks CNB20LE: polled after writing 01h/0Ah, der4231)
 }  # (AMD-751: 5Ah bit 7 starts
 # the SDRAM mode register set)
 # revision IDs of the steppings that were sold (some BIOSes stop on earlier ones; else 1)
@@ -659,6 +663,8 @@ ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1
 # the M7101's input pins in 7Fh on Aladdin V boards: bit 7 high, the CMOS clear jumper open
 # (Gateway's AMIBIOS 6, 0AAQM022 and MSI A5189: "NVRAM/CMOS/PASSWORD Cleared By Jumper")
 ALADDIN_GPI = 0x80
+# ServerWorks AMIBIOS 7 boards: their POST's own table of CNB20 registers (_serverworks_devices)
+SERVERWORKS_TABLE = b"CNB BootBlock Table"
 # other ALi host bridges (Aladdin III/IV, Pro/Pro II, TNT2, MAGiK 1): no Aladdin V set for them
 # (the M1531 alone gives the Aladdin IV set: _aladdin_host)
 OTHER_ALI_HOSTS = (0x1511, 0x1521, 0x1531, 0x1621, 0x1631, 0x1632, 0x1644, 0x1646, 0x1661)
@@ -736,6 +742,25 @@ def _aladdin_devices(rom: bytes, host_id: int) -> dict[tuple[int, int], bytearra
     return devices
 
 
+def _serverworks_devices() -> dict[tuple[int, int], bytearray]:
+    """ServerWorks (AMIBIOS 7 boards with the "CNB BootBlock Table", whose ROMs name no IDs):
+    the CNB20LE (1166:0009) as four host bridges 0.0-0.3 with their bus numbers in 44h/45h
+    (0, 1, 2, 3: AMI's POST scans up to 0.3's 45h, all 256 buses while it read FFh, again on
+    every code from A7h on), the OSB4 at 0Fh.0 and its IDE at 0Fh.1, and a PCI VGA card at
+    2.0 (without one POST wrote its text into B0000 for a monochrome display). See STRAPS
+    and SELF_CLEARING for 90h and 7Bh."""
+    devices = {}
+    for fn in range(4):
+        host = _config(0x1166, 0x0009, 0x060000, 6, header=0x80 if fn == 0 else 0)
+        host[0x44] = host[0x45] = fn
+        host[0x90] = 0x01
+        devices[(0, fn)] = host
+    devices[(2, 0)] = _config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
+    devices[(15, 0)] = _config(0x1166, 0x0200, 0x060100, 0x50, header=0x80)
+    devices[(15, 1)] = _config(0x1166, 0x0211, 0x01018A, 0)
+    return devices
+
+
 def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int | None:
     """The Aladdin host for a board for which only the VIA fallback set or nothing was found:
     the M1531 (Aladdin IV) or M1621 (Aladdin Pro II) where the ROM names it alone, the M1541
@@ -757,6 +782,10 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     """The chipset devices (see _named_devices); a VIA set where the ROM names a SiS MuTIOL
     host or an ALi/ULi M1563-family south bridge is that chipset's instead."""
     devices = _named_devices(rom)
+    if SERVERWORKS_TABLE in rom and (
+        not devices or any(c[0:2] == b"\x06\x11" for c in devices.values())
+    ):
+        return _serverworks_devices()
     if (aladdin := _aladdin_host(rom, devices)) is not None:
         return _aladdin_devices(rom, aladdin)
     if not any(c[0:2] == b"\x06\x11" for c in devices.values()):
