@@ -814,6 +814,8 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         return _sis_devices(0x5597)  # AMI builds (PCChips M571) name only it and the 5571
     if b"SiS5591 Host" in rom:  # SiS 5591/5595 (PCChips M570): named only in texts; POST
         return _sis_devices(0x5597)  # gets through with the 5597's model (ISA bridge at 1)
+    if b"_SIS5571" in rom:  # the 5571 named only in AMI's BIOS ID ("...-007_66_SIS5571-H",
+        return _sis_devices(0x5597)  # a544ms11): the 5597 is modelled as a 5571
     found: dict[tuple[int, int], tuple[int, int]] = {}
     for device_id, (dev, fn, cls) in INTEL_PCI.items():
         if rom.count(struct.pack("<HH", 0x8086, device_id)) or rom.count(
