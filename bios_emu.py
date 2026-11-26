@@ -151,7 +151,8 @@ INTEL_PCI = {
 # for messages about boards whose POST cannot run here
 EMULATED = (
     "only Intel chipsets are: 430FX/HX/VX/TX, 440FX/BX, 810, 845, 865 and 875 with "
-    "PIIX or ICH south bridges, the SiS 5597 and 85C496, the ALi M1489 and Aladdin V, the UMC "
+    "PIIX or ICH south bridges, the SiS 5597 and 85C496, the ALi M1489, M6117 and Aladdin IV, V "
+    "and Pro II, the UMC "
     "8881/8886, and VIA chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south "
     "bridge, loosely)"
 )
