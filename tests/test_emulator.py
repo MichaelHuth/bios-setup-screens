@@ -527,6 +527,35 @@ def test_the_m6117s_shadow_registers_drive_the_shadow_ram() -> None:
     assert emu.pam == [0x20, 0x33, 0x22, 0x00, 0x00, 0x22, 0x33]
 
 
+def test_a_software_dma_write_request_stores_the_floating_bus() -> None:
+    # channel 3, write transfer (mode 07h), page 1, address 2000h, count 0Eh: 15 bytes
+    code = b"\xe6\x0c" + b"\xb0\x07\xe6\x0b" + b"\xb0\x01\xe6\x82"  # out 0Ch / mode / page
+    code += b"\xb0\x00\xe6\x06\xb0\x20\xe6\x06" + b"\xb0\x0e\xe6\x07\xb0\x00\xe6\x07"
+    code += b"\xb0\x07\xe6\x09" + HALT  # request channel 3
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, 0x12000, 16) == b"\xff" * 15 + b"\x00"
+
+
+def test_tulips_eisa_board_shadows_f000_and_shows_its_other_flash_bank() -> None:
+    emu = bios_emu.BiosEmulator(b"\xab" * 0x10000 + rom(HALT))
+    first = memory(emu, 0xF0000, 1)
+    emu._out(emu.uc, 0xCA1, 1, 0x08, None)  # the other 64 KB (at E0000 in this image)
+    emu._apply_shadow()
+    assert memory(emu, 0xF0000, 1) == b"\xab" and emu._in(emu.uc, 0xCA1, 1, None) == 0x08
+    emu._out(emu.uc, 0xCA1, 1, 0x00, None)
+    emu._out(emu.uc, 0xC92, 1, 0x00, None)  # reads the ROM, writes the RAM behind it
+    emu._apply_shadow()
+    assert memory(emu, 0xF0000, 1) == first
+    emu._shadow_write(emu.uc, 0, 0xF0000, 1, 0x5E, None)
+    emu._out(emu.uc, 0xC92, 1, 0x02, None)  # reads the RAM
+    emu._apply_shadow()
+    assert memory(emu, 0xF0000, 1) == b"\x5e"
+    # its management controller's clock (EC00h bit 5) changes on every read
+    reads = [emu._in(emu.uc, 0xEC00, 1, None) & 0x20 for _ in range(4)]
+    assert reads == [0x20, 0, 0x20, 0]
+
+
 def test_a_reset_through_port_cf9h_stops_the_run() -> None:
     code = putc(ord("R")) + b"\xba\xf9\x0c\xb0\x06\xee" + b"\xeb\xfe"  # out CF9h,6 ; jmp $
     emu = bios_emu.BiosEmulator(rom(code))

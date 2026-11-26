@@ -1329,6 +1329,11 @@ class BiosEmulator:
         # it, and take a register reading FFh for DMA channel 255: their copy of its settings
         # then runs over 60 KB of DIM's data). Registers not written read 00h, 74h 04h (none)
         self.ali_sio_key, self.ali_sio_open = 0, False
+        # Tulip's EISA system board (_eisa_shadow): 0CA1h once written, the flash banks, the
+        # clock its management controller's bits come with (EC00h bit 5)
+        self.eisa_ca1: int | None = None
+        self.eisa_banks: tuple[bytes, bytes] | None = None
+        self.eisa_clock = 0
         self.ite_monitor = 0  # an ITE environment controller's base (_ite_monitor_base)
         self.ec_index: int | None = None  # the index written to ECh (_e000_rom)
         # I/O bases taken from configuration registers, looked up on every port access: kept
@@ -1595,6 +1600,9 @@ class BiosEmulator:
         # byte then high byte through a flip-flop)
         self.dma_regs = [[0] * 8, [0] * 8]
         self.dma_flipflop = [False, False]
+        self.dma_modes = [0] * 4  # the first controller's mode registers (port 0Bh)
+        # memory writes from I/O hooks, made between two runs (_dma_request, _eisa_shadow)
+        self.mem_writes: list[tuple[int, bytes]] = []
         # Shadow RAM for C0000-FFFFF as Intel 430/440 chipsets have it (PAM registers 59h-5Fh of
         # PCI 0:0): read from the ROM or RAM, writes dropped or kept, in 16 KB blocks. Only used
         # once the code accesses PCI configuration space; older BIOSes see plain RAM there.
@@ -1668,6 +1676,7 @@ class BiosEmulator:
         self.shadow_used = [False] * 16  # anything written to a block's shadow RAM yet
         self.shadow_newer = [False] * 16  # shadow RAM written while a stale view is shown
         self.shadow_before = None  # what was readable before a pending register change
+        self.rom_dirty: set[int] = set()  # blocks whose ROM view changed (_eisa_shadow)
         self.pam_valid = True  # False once the chipset turns out not to have Intel PAM
         self.pam_at_59 = False  # (an i810 host whose BIOS uses 59h-5Fh: see _pci_write)
         # VIA: a host bridge the ROM names has shadow RAM through 61h-63h (Intel's PAM
@@ -2143,6 +2152,26 @@ class BiosEmulator:
             self.dma_regs[ctl][reg] = current & 0xFF00 | value & 0xFF
         return 0
 
+    def _dma_request(self, channel: int) -> None:
+        """A software DMA request (port 09h) on the first controller: a write transfer (mode
+        bits 2-3 01) with no device behind it stores the floating bus, FFh, count + 1 bytes from
+        the channel's address (Tulip's Phoenix POST of 1994, cat28f010, checks exactly that,
+        "DMA type C snoop write-back error"). Applied between two runs, as memory must not be
+        changed from a hook."""
+        mode = self.dma_modes[channel]
+        if mode >> 2 & 3 != 1 or mode & 0xC0:  # (demand mode only: MR BIOS's block-mode
+            return  # requests, 4 bytes per KB from 40000h, then ran into FFh at 4000:2000)
+        pages = (0x87, 0x83, 0x81, 0x82)  # channels 0-3
+        start = self.dma_regs[0][2 * channel]
+        length = self.dma_regs[0][2 * channel + 1] + 1
+        if mode & 0x20:  # address decrement
+            start -= length - 1
+        start = self.dma_pages[pages[channel] - 0x80] << 16 | max(start, 0)
+        end = start + length
+        if end <= 0xA0000 or 0x100000 <= start and end <= self.ram_top:  # (RAM only)
+            self.mem_writes.append((start, b"\xff" * length))
+            self.uc.emu_stop()  # _go fills it and continues right after this instruction
+
     def _pci_option_rom(self, vendor: int, device: int) -> bytes:
         """The VGA stub as the card's expansion ROM: with a PCI data structure ("PCIR"), so
         the BIOS copies it to C0000 and runs it."""
@@ -2359,6 +2388,9 @@ class BiosEmulator:
                     self.uc.mem_write(start, bytes(self.shadow[part]))
                     changed = True
                 self.shadow_newer[b] = False
+                if b in self.rom_dirty and not old and not new:  # another ROM bank shown
+                    self.uc.mem_write(start, self.rom_view[part])
+                    changed = True
                 if old == new:
                     continue
                 changed = True
@@ -2368,6 +2400,7 @@ class BiosEmulator:
                     self.shadow[part] = self.uc.mem_read(start, 0x4000)  # starts as seen
                     self.shadow_used[b] = True
                 self.uc.mem_write(start, bytes(self.shadow[part]) if new else self.rom_view[part])
+            self.rom_dirty.clear()
         if changed:  # code translated from what was there before must not run again (Tyan
             _flush_tb(self.uc)  # S1563S runs on in F000 while it switches to its shadow)
         self._protect()
@@ -2810,6 +2843,34 @@ class BiosEmulator:
             self.pci_used = True
 
         self._shadow_change(shadow_on)
+
+    def _eisa_shadow(self, port: int, value: int) -> None:
+        """An EISA system board's F000 shadow RAM and flash banks (Tulip, Phoenix 1.x of 1994,
+        cat28f010, 128 KB with the BIOS in the lower half): 0C92h bits 0-1: 00 reads the ROM
+        and writes the RAM behind it, 1x reads the RAM, 11 also writes it. POST copies itself
+        to 1000:4400 and then into F000 that way, and loops at "jmp $" when F000 does not read
+        back the copy. 0CA1h bit 3 shows the flash's other 64 KB in F000 (the image with its
+        halves turned holds it at E0000): option ROMs from F000:8000, and the setup program,
+        which F2 copies from F000:C000 into the shadow RAM. Both read back what was written
+        (POST changes single bits with "in / and / or / out"). Its management controller
+        sends 5 bits, its version, with a clock on EC00h bit 5 (F000:D952): that bit changes on
+        every read (POST waited for it for ever)."""
+        self.io_reads[port] = value
+        if port == 0xCA1:
+            if (value ^ (self.eisa_ca1 or 0)) & 8:
+                if self.eisa_banks is None:
+                    self.eisa_banks = (self.rom_view[0x30000:], self.rom_view[0x20000:0x30000])
+                bank = self.eisa_banks[1 if value & 8 else 0]
+                self._shadow_change(
+                    lambda: setattr(self, "rom_view", self.rom_view[:0x30000] + bank)
+                )
+                self.rom_dirty.update(range(12, 16))
+            self.eisa_ca1 = value
+            return
+        read = bool(value & 2)
+        write = not read or bool(value & 1)
+        bits = (1 if read else 0) | (2 if write else 0)
+        self._shadow_change(lambda: self.pam.__setitem__(0, bits << 4))
 
     def _m6117_shadow(self) -> None:
         """The M6117's shadow RAM (DM&P M6117D datasheet): 14h C0000-DFFFF, 15h E0000-FFFFF,
@@ -4200,6 +4261,9 @@ class BiosEmulator:
     def _in(self, uc: Uc, port: int, size: int, _user: object) -> int:
         if port in self.io_reads:
             return self.io_reads[port]
+        if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
+            self.eisa_clock ^= 0x20
+            return 0xDF | self.eisa_clock
         if port == 0x61:  # (first: delay loops read it millions of times)
             self.port61 ^= 0x10  # refresh toggle, used by delay loops
             self.refresh_toggles += 1
@@ -4889,6 +4953,8 @@ class BiosEmulator:
             self._flash_bank(port, value & 0xFF)
         if port in (0x3F0, 0x3F1) and size == 1 and self._ali_sio_write(port, value & 0xFF):
             return
+        if port in (0xC92, 0xCA1) and size == 1 and not self.pci_devices:
+            self._eisa_shadow(port, value & 0xFF)
         if self.a16_switch and port == 0xF000 and value & 0x20:
             self._a16_switch()
         if (
@@ -5116,6 +5182,10 @@ class BiosEmulator:
             self._dma_access(port, value)
         elif port in (0x0C, 0x0D, 0xD8, 0xDA):  # clear flip-flop / master clear
             self.dma_flipflop[port >= 0xD8] = False
+        elif port == 0x0B and size == 1:
+            self.dma_modes[value & 3] = value & 0xFF
+        elif port == 0x09 and size == 1 and value & 4:
+            self._dma_request(value & 3)
         elif port == 0xCF8 and size == 4:
             self.pci_addr = value
             used = self.pam_valid and (self.pci_used or bool(value & 0x80000000))
@@ -5284,6 +5354,11 @@ class BiosEmulator:
             0xC4: [0x00],
             0xCC: [0x00],
             0xD5: [0x41],  # (AST's controller: POST beeps its fatal code without it)
+            # Tulip's Phoenix (cat28f010) asks its controller with 80h / 96h and waits for a
+            # byte: 80h bit 7 clear, nothing to set up (with 97h/9Ah); 96h bit 7 set, no
+            # system manager password (clear: setup asks for it)
+            0x80: [0x00],
+            0x96: [0x80],
         }  # AMI: read the controller mode (bit 0: PS/2)
         if 0xA0 <= cmd <= 0xBF and cmd not in replies and cmd not in (0xA7, 0xA8, 0xAD, 0xAE):
             # AMI keyboard controllers (MegaKey) answer their extra commands, e.g. A1h version
@@ -5833,6 +5908,15 @@ class BiosEmulator:
                         self._apply_shadow()
                     self._prefetch(fetched)
                     if not self.stopped_reason:  # stopped only for this: go on from here
+                        remaining -= 1000
+                        pc = self._code_address()
+                        continue
+                if self.mem_writes:
+                    for at, data in self.mem_writes:
+                        self.uc.mem_write(at, data)
+                    self.mem_writes = []
+                    _flush_tb(self.uc)  # (a ROM bank switched in: see _eisa_shadow)
+                    if not self.stopped_reason:
                         remaining -= 1000
                         pc = self._code_address()
                         continue
