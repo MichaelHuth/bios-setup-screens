@@ -298,7 +298,15 @@ def _attach_screens(result: dict, rendered: list[tuple[str, Path]]) -> None:
         workspace.bundle(out)
     # (the POST screen first costs no page its text)
     shown_text = MAX_TEXT + rendered[0][0].startswith(POST_TITLE)
-    texts = {t for t, _ in rendered[:shown_text]}
+    # the pages of the main menu or menu bar first, then their continuations ("Main (2/2)"),
+    # then sub-pages ("Advanced > CPU"), each in screen order: in screen order alone the sub-
+    # pages of the first entry took all nine (AMIBIOS 8: Standard BIOS Features and its IDE
+    # drives, none of Advanced BIOS Features ... Frequency/Voltage Control)
+    order = sorted(
+        (t.count(" > "), i > 0 and bool(re.search(r"\(\d+(/\d+)?\)$", t)), i, t)
+        for i, (t, _) in enumerate(rendered)
+    )
+    texts = {t for *_, t in order[:shown_text]}
     result["screens"] = {t: s for t, s in result.get("screens", {}).items() if t in texts}
     zip_note = (
         f"one ZIP file with all {len(rendered)} screen images at full size and your "
