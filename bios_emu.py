@@ -3744,6 +3744,12 @@ class BiosEmulator:
             self.uc.mem_write(0x449, bytes([mode]) + struct.pack("<HH", COLS, 0x1000))
             self.uc.mem_write(0x463, struct.pack("<H", 0x3B4 if mode == 7 else 0x3D4))
             self.uc.mem_write(0x484, bytes([ROWS - 1, self.char_height, 0]))
+            if mode in PLANAR_MODES:
+                # the graphics font vector, INT 43h, as a VGA BIOS sets it for the mode (Biostar
+                # bi98118m's Hi-Flex setup draws in mode 12h with the font INT 43h points to:
+                # left at the system BIOS's own vector, into code, every letter came out solid)
+                height = {200: 8, 350: 14}.get(PLANAR_MODES[mode][1], 16)
+                self.uc.mem_write(0x43 * 4, struct.pack("<HH", FONT_ADDRS[height] & 0xFFFF, 0xC000))
         elif ah == 0x02:
             self._set_cursor(r(UC_X86_REG_DL), r(UC_X86_REG_DH))
         elif ah == 0x03:
