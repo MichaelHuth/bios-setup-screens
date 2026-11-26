@@ -566,6 +566,49 @@ def test_register_4_written_through_ech_edh_reads_back() -> None:
     assert emu._in(emu.uc, 0xED, 1, None) == 0xFD
 
 
+def test_an_smsc_super_ios_registers_read_back_while_it_is_open() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    out = lambda port, value: emu._out(emu.uc, port, 1, value, None)  # noqa: E731
+    assert emu._in(emu.uc, 0x3F1, 1, None) == 0xFF  # (closed: nothing there)
+    for index, value in ((0x07, 0x05), (0x30, 0x01)):
+        out(0x3F0, 0x55)  # (Gateway 0AAES054 opens and closes it for every register)
+        out(0x3F0, index)
+        out(0x3F1, value)
+        out(0x3F0, 0xAA)
+    out(0x3F0, 0x55)
+    out(0x3F0, 0x30)
+    assert emu._in(emu.uc, 0x3F1, 1, None) == 0x01  # logical device 5's, as written
+    out(0x3F0, 0x74)
+    assert emu._in(emu.uc, 0x3F1, 1, None) == 0x04  # its DMA channel: none
+    out(0x3F0, 0x60)
+    assert emu._in(emu.uc, 0x3F1, 1, None) == 0x00
+    out(0x3F0, 0xAA)
+    assert emu._in(emu.uc, 0x3F1, 1, None) == 0xFF
+
+
+def test_a_piix4s_jumper_inputs_read_open() -> None:
+    hints = struct.pack("<HHHH", 0x8086, 0x7100, 0x8086, 0x7110)  # 430TX, PIIX4
+    emu = bios_emu.BiosEmulator(rom(HALT), hints=hints)
+    assert bytes(emu.pci_devices[(7, 3)][0:4]) == struct.pack("<HH", 0x8086, 0x7113)
+    emu.pci_addr = 0x80003B40  # PMBA FF00h, the I/O space on (80h bit 0)
+    emu._pci_write(0xCFC, 2, 0xFF01)
+    emu.pci_addr = 0x80003B80
+    emu._pci_write(0xCFC, 1, 0x01)
+    assert emu._in(emu.uc, 0xFF30, 1, None) & 0x02  # GPI1: no recovery (Gateway's boot block)
+    assert emu._in(emu.uc, 0xFF31, 1, None) & 0x02  # GPI9: the CMOS is not to be cleared
+    emu._out(emu.uc, 0xFF30, 1, 0x00, None)
+    assert emu._in(emu.uc, 0xFF30, 2, None) == bios_emu.PIIX4_GPI  # (inputs: read-only)
+
+
+def test_mode_7_is_read_from_the_monochrome_page() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.uc.mem_write(bios_emu.MDA_VRAM, b"M\x07D\x07A\x07")
+    emu.video_mode = 7
+    assert emu.screen().text().startswith("MDA")
+    emu.video_mode = 3
+    assert not emu.screen().text().startswith("MDA")
+
+
 def test_a_serverworks_board_gets_four_cnb20_host_bridges_and_the_osb4() -> None:
     emu = bios_emu.BiosEmulator(rom(HALT), hints=b"CNB BootBlock Table")
     ids = {k: bytes(v[0:4]) for k, v in emu.pci_devices.items()}

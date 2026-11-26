@@ -96,6 +96,7 @@ from unicorn.x86_const import (
 from textscreen import FONTS, Screen
 
 VRAM = 0xB8000
+MDA_VRAM = 0xB0000  # (the text page in mode 7)
 # the ROM fonts as a VGA BIOS would have them (INT 10h AX=1130h): character height -> address
 FONT_ADDRS = {16: 0xC1000, 14: 0xC2000, 8: 0xC3000}
 FONT_PLANE = 0xA0000  # fonts loaded into plane 2: 32 bytes per character
@@ -660,6 +661,10 @@ SIS_MUTIOL_SOUTH = {0x0961: 1, 0x0962: 2, 0x0963: 3, 0x0964: 4, 0x0965: 5}  # id
 ALI_VENDORS = (0x10B9, 0x1025)
 ALI_SOUTH = (0x1563, 0x1575, 0x1573, 0x1533, 0x1535, 0x1543)
 ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1641, 0x1647)
+# a PIIX4's GPI inputs (PM I/O 30h-33h): GPI1 and GPI9 high, the jumpers open (Gateway's
+# AMIBIOS 6, 0AAES054: GPI1 low is the recovery jumper - its boot block looks for a
+# diskette and beeps -, GPI9 low "NVRAM/CMOS/PASSWORD Cleared By Jumper")
+PIIX4_GPI = 0x0202
 # the M7101's input pins in 7Fh on Aladdin V boards: bit 7 high, the CMOS clear jumper open
 # (Gateway's AMIBIOS 6, 0AAQM022 and MSI A5189: "NVRAM/CMOS/PASSWORD Cleared By Jumper")
 ALADDIN_GPI = 0x80
@@ -958,6 +963,12 @@ def _letters_in_font(font: bytes, h: int) -> bool:
             same += (a & b).bit_count()
             total += (a | b).bit_count()
     return same >= 0.25 * total
+
+
+def _has_text(page: bytes | bytearray) -> bool:
+    """A text page (character, attribute pairs) shows something: a character other than
+    blank, 00h or FFh."""
+    return any(c not in (0x00, 0x20, 0xFF) for c in page[0::2])
 
 
 def _solid_font_filled(font: bytes, h: int) -> bytes:
@@ -1372,8 +1383,11 @@ class BiosEmulator:
         # ALi's Super I/O at 3F0h/3F1h, opened by 51h 23h and closed by BBh (Aladdin V boards:
         # Gateway 0AAQM022 and MSI A5189 read the parallel port's DMA, 74h, before they set
         # it, and take a register reading FFh for DMA channel 255: their copy of its settings
-        # then runs over 60 KB of DIM's data). Registers not written read 00h, 74h 04h (none)
-        self.ali_sio_key, self.ali_sio_open = 0, False
+        # then runs over 60 KB of DIM's data). Registers not written read 00h, 74h 04h (none).
+        # SMSC's the same way, opened by 55h and closed by AAh (Gateway 0AAES054, 430TX: with
+        # FFh its POST builds a device's resources from a table entry of 16, copies 4 KB
+        # over its Plug and Play data and then reads a card's resources at port 0BE9h forever)
+        self.ali_sio_key, self.ali_sio_open, self.sio_3f0_close = 0, False, 0xBB
         # Tulip's EISA system board (_eisa_shadow): 0CA1h once written, the flash banks, the
         # clock its management controller's bits come with (EC00h bit 5)
         self.eisa_ca1: int | None = None
@@ -3988,7 +4002,7 @@ class BiosEmulator:
 
     def _pm_offset(self, port: int) -> int | None:
         """Offset of port in the power management I/O space: an ICH's (base at LPC 40h, 128
-        ports) or a PIIX4's (base at function 3 40h, 64 ports; e.g. GPI at 30h reads 0)."""
+        ports) or a PIIX4's (base at function 3 40h, 64 ports; its GPI at 30h: PIIX4_GPI)."""
         if (space := self.io_bases.get("pm")) is None:
             space = self.io_bases["pm"] = self._pm_space()
         if space[1]:
@@ -3999,6 +4013,14 @@ class BiosEmulator:
                 return None  # (the SMBus host the BIOS put there: s26r26's at 5000h)
             return port - self.via_pm_base
         return None
+
+    def _piix4_pm(self) -> bool:
+        """The power management I/O space is a PIIX4's (no ICH LPC bridge, 7.3 is 7113h)."""
+        lpc = self.pci_devices.get((31, 0))
+        pm = self.pci_devices.get((7, 3))
+        return (lpc is None or lpc[0:2] != bytes((0x86, 0x80))) and (
+            pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71))
+        )
 
     def _pm_space(self) -> tuple[int, int]:
         """The chipset's power management I/O space for _pm_offset: (base, ports), base 0 when
@@ -4574,6 +4596,9 @@ class BiosEmulator:
             if 0x08 <= pm < 0x0C:  # PM timer, 3.58 MHz: time passes as it is read
                 self.pm_timer = (self.pm_timer + 0x40) & 0xFFFFFF
                 return self.pm_timer >> 8 * (pm - 8) & ((1 << 8 * size) - 1)
+            if 0x30 <= pm < 0x34 and self.io_bases["pm"][1] == 0x40 and self._piix4_pm():
+                gpi = PIIX4_GPI.to_bytes(4, "little")[pm - 0x30 :]  # (read-only inputs)
+                return int.from_bytes(gpi[:size].ljust(size, bytes(1)), "little")
             return int.from_bytes(
                 bytes(self.pm_regs[pm : pm + size]).ljust(size, bytes(1)), "little"
             )
@@ -4729,14 +4754,18 @@ class BiosEmulator:
         return (1 << 8 * size) - 1  # nothing there: all bits set (a PCI slot without a device)
 
     def _ali_sio_write(self, port: int, value: int) -> bool:
-        """ALi's Super I/O configuration at 3F0h (index) and 3F1h (data): True if taken."""
+        """ALi's or SMSC's Super I/O configuration at 3F0h (index) and 3F1h (data): True if
+        taken."""
         if not self.ali_sio_open:
             if port == 0x3F0:  # (ali_sio_key: the byte before was 51h)
                 self.ali_sio_open = bool(self.ali_sio_key) and value == 0x23
+                self.sio_3f0_close = 0xBB
+                if not self.ali_sio_open and value == 0x55:
+                    self.ali_sio_open, self.sio_3f0_close = True, 0xAA
                 self.ali_sio_key = int(value == 0x51)
             return False
         if port == 0x3F0:
-            if value == 0xBB:
+            if value == self.sio_3f0_close:
                 self.ali_sio_open = False
             else:
                 self.sio_index[0x3F0] = value
@@ -6144,6 +6173,12 @@ class BiosEmulator:
         if self.video_mode in PLANAR_MODES:
             return self._graphics_screen()
         raw = self.uc.mem_read(VRAM, COLS * ROWS * 2)
+        if self.video_mode == 7 and not _has_text(raw):
+            # (mode 7, monochrome: its page at B0000h - Gateway's AMIBIOS 6 on the 430TX,
+            # 0AAES054, draws its setup there; the 286/386 BIOSes in mode 7 here write
+            # B8000h, their colour card's page)
+            mono = self.uc.mem_read(MDA_VRAM, COLS * ROWS * 2)
+            raw = mono if _has_text(mono) else raw
         s = Screen()
         for i in range(COLS * ROWS):
             s.put(i % COLS, i // COLS, raw[2 * i], raw[2 * i + 1])
