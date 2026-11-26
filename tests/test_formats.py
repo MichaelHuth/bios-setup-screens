@@ -19,6 +19,7 @@ import award_setup
 import bios_summary
 import hfjump_setup
 import phoenix
+import phx2
 import phoenix_tc_setup as tc
 import pulldown_setup
 import screen_tools
@@ -593,3 +594,19 @@ def test_winbios_entry_is_the_longest_run_of_calls_before_the_setup_loader() -> 
         setup += code
     runtime[0xBF55 : 0xBF55 + len(setup)] = setup
     assert winbios_setup.find_entry(bytes(runtime)) == 0xBF58
+
+
+def test_phoenix_release_6_type_2_loader_is_found_from_its_two_calls() -> None:
+    # je over "call <mov ax, cs:[7FE5h] / ret>" and "call <jmp to the decompressor>"
+    seg = bytearray(0x10000)
+
+    def near(at: int, opcode: int, to: int) -> None:
+        seg[at] = opcode
+        seg[at + 1 : at + 3] = ((to - at - 3) & 0xFFFF).to_bytes(2, "little")
+
+    seg[0x7C7B:0x7C7D] = b"\x74\x06"
+    near(0x7C7D, 0xE8, 0x77E0)
+    near(0x7C80, 0xE8, 0x343F)
+    seg[0x77E0:0x77E5] = b"\x2e\xa1\xe5\x7f\xc3"
+    near(0x343F, 0xE9, 0x79E6)
+    assert phx2._decompressor(bytes(0x10000) + bytes(seg)) == (0xF79E6, 0x7FE5)

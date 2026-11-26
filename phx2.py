@@ -88,6 +88,29 @@ def _decompressor(image: bytes) -> tuple[int, int] | None:
                 )
                 return entry, work
             at = image.find(pattern, at + 1)
+    return _decompressor_r6(image)
+
+
+def _decompressor_r6(image: bytes) -> tuple[int, int] | None:
+    """Release 6.0's loader (HP's ak392, 1998): the compression test sits in a routine that
+    returns its flags (`cmp byte es:[ebx+0Ah], 0` / `ret`, 32-bit addressing), and the caller
+    goes on with `je` past `call <mov ax, cs:[work] / ret>` and `call <thunk>`: those two
+    calls in a row, the first to such a stub."""
+    seg = image[-0x10000:]
+
+    def target(at: int) -> int:  # a near call's destination in the F000 segment
+        return (at + 3 + (seg[at + 1] | seg[at + 2] << 8)) & 0xFFFF
+
+    at = seg.find(b"\x74")
+    while 0 <= at < len(seg) - 8:
+        if seg[at + 2] == 0xE8 and seg[at + 5] == 0xE8:
+            stub = target(at + 2)
+            if seg[stub : stub + 2] == b"\x2e\xa1" and seg[stub + 4 : stub + 5] == b"\xc3":
+                work = seg[stub + 2] | seg[stub + 3] << 8
+                thunk = target(at + 5)
+                entry = target(thunk) if seg[thunk : thunk + 1] == b"\xe9" else thunk
+                return 0xF0000 | entry, work
+        at = seg.find(b"\x74", at + 1)
     return None
 
 
