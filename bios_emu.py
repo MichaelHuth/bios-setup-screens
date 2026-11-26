@@ -2598,7 +2598,17 @@ class BiosEmulator:
         return self.pci_devices.get((slot, function))
 
     def _pci_write(self, port: int, size: int, value: int) -> None:
-        self.io_bases.clear()
+        """A configuration write; the I/O bases read from configuration space (io_bases) are
+        looked up again only when the device's registers changed (WinBIOS 951025 writes the
+        same values 36 million times: each forced the power management bases to be found
+        again on every OUT)."""
+        cfg = self._pci_config()
+        before = bytes(cfg) if cfg is not None else None
+        self._pci_write_config(port, size, value)
+        if before is not None and cfg is not None and cfg != before:
+            self.io_bases.clear()
+
+    def _pci_write_config(self, port: int, size: int, value: int) -> None:
         reg = (self.pci_addr & 0xFC) + (port - 0xCFC)
         cfg = self._pci_config()
         if cfg is not None:
