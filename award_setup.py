@@ -575,7 +575,7 @@ def pages(data: bytes) -> list[tuple[int, int, int]]:
     base, _, _ = _find(data)
     seg = data[base:]
     out, standard = [], []
-    tables = _menu_tables(data, base)
+    tables = _menu_tables(data, base, max_items=MAX_ITEMS)  # (6lm7a's chipset page: 52 items)
     # the STANDARD CMOS SETUP page has more items (46 on 2A69KM2R: each hard disk's fields are
     # items without a label of their own), fewer labels, and its frame script may start with
     # another command (12h there)
@@ -601,15 +601,19 @@ def page_title(data: bytes, table: tuple[int, int, int]) -> str:
     """The page title from the frame script (the first all-caps text it prints)."""
     screen = Screen()
     _make(data, screen).run(table[2])
-    for line in screen.text().splitlines()[:4]:
-        words = line.strip(" ║│")
-        if (
-            words.isupper()
-            and len(words) > 5
-            and "AWARD SOFTWARE" not in words
-            and not words.startswith("ROM ")
-        ):
-            return words
+    titles = [
+        words
+        for words in (line.strip(" ║│") for line in screen.text().splitlines()[:4])
+        if words.isupper()
+        and len(words) > 5
+        and "AWARD SOFTWARE" not in words
+        and not words.startswith("ROM ")
+    ]
+    # (the setup's own heading above the page's: "CMOS SETUP UTILITY" then "CHIPSET FEATURES
+    # SETUP" on 73 boards, which were shown as a second "CMOS SETUP UTILITY")
+    named = [t for t in titles if t != "CMOS SETUP UTILITY"]
+    if named or titles:
+        return (named or titles)[0]
     return f"page F000:{table[0]:04X}"
 
 
