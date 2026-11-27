@@ -57,6 +57,14 @@ BOX_TITLE = re.compile(r"║[^║\n]*\b(SETUP|Configuration) (UTILITY|Utility)[^
 TITLE = re.compile(r"\*\* *(.+?) *\*\*")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 12
+# a page named by its function key in the frame: "F3...... Advanced CPU Setup", "<F1>  :
+# secondary SETUP window", "F2 ...... Shadow Option ROMS"
+FKEY = re.compile(r"<?F(\d{1,2})>?\s*(?:\.{2,}|:)\s*([A-Za-z][^║│\n]*?)\s*(?=[║│]|$)", re.M)
+FKEY_PAGE = re.compile(
+    r"(?i)setup|options|window|assignment|selection|definition|interface|table|configuration"
+    r"|menu|shadow|rom"
+)
+FKEY_SKIP = re.compile(r"(?i)help|save|exit|reboot|abort|return|colou?r|park|quit|default")
 
 
 # what later Phoenix families (SecureCore, Dell's own, the VGA BIOS) say of themselves
@@ -226,6 +234,47 @@ class PhoenixOld:
         emu.max_instructions = 30_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 
+    def _keys(self, keys: list[list[int]]) -> Screen:
+        """The screen after these keys from the main page, each on its own."""
+        self.emu.restore(self.start)
+        screen = self.main
+        for key in keys:
+            self.emu.press_keys(key, paced=True)
+            screen = self.emu.resume()
+        return screen
+
+    def _fkey_pages(
+        self,
+        text: str,
+        path: list[list[int]],
+        parent: str,
+        seen: set,
+        out: list,
+        below: frozenset = frozenset(),
+    ) -> None:
+        """Pages a setup names by function key in its frame ("F3...... Advanced CPU Setup":
+        Texas Microsystems D386WB, whose page lists F2-F7 for its own; "<F1> : secondary SETUP
+        window": Commodore PC 60), two levels deep; actions (help, save, exit, colours, the
+        hard disk's parking) are left alone."""
+        named = [(int(m.group(1)), " ".join(m.group(2).split())) for m in FKEY.finditer(text)]
+        for n, name in named:
+            if not 1 <= n <= 10 or FKEY_SKIP.search(name) or not FKEY_PAGE.search(name):
+                continue
+            if (n, name) in below:  # (the page under this window shows through)
+                continue
+            if len(out) >= MAX_PAGES:
+                return
+            code = 0x3A + n
+            keys = path + [[code, code | 0x80]]
+            screen = self._keys(keys)
+            if screen.text() in seen or self.emu.stopped_reason not in WAITING:
+                continue
+            seen.add(screen.text())
+            title = f"{parent} > {name}" if parent else name
+            out.append((title, screen, self.emu.stopped_reason))
+            if not path:
+                self._fkey_pages(screen.text(), keys, title, seen, out, frozenset(named))
+
     def capture(self, pages: int, key: list[int] | None = None) -> tuple[Screen, str]:
         key = PGDN if key is None else key
         if not pages:
@@ -265,6 +314,7 @@ class PhoenixOld:
                     titles.add(framed)
                     name = framed or f"{hint.group(1)} options".title()
                     out.append((name, screen, self.emu.stopped_reason))
+            self._fkey_pages(text, [], "", seen, out)
             return out
         out, seen = [], set()
         for n in range(MAX_PAGES):
