@@ -59,17 +59,22 @@ def find_entry(rom: bytes) -> int:
 
 
 def capture(rom: bytes, keys: list[int]) -> tuple[Screen, str]:
+    # what POST leaves for the setup, which runs here without it: the 1985-1990 cores (the
+    # older entry) show base memory from 0:467h, drive A from its media state at 0:490h
+    # (07h: "other", the CMOS type applies; 00h is no drive) and keyboard and display from
+    # CMOS 37h bits 0 and 1 (anix, 386SX16 Zymos: base memory 0 KB, the rest "Not
+    # Installed"). The later cores save SS:SP at 0:467h themselves and use CMOS 37h for
+    # something else (vlsi-scamp-with-io's title came out as garbage)
+    old = ENTRY.search(rom) is None
     cmos = bytearray(default_cmos())
-    cmos[0x37] = 0x03  # (AMI's POST: keyboard and display found)
+    if old:
+        cmos[0x37] = 0x03  # (AMI's POST: keyboard and display found)
     emu = BiosEmulator(
         rom[-0x10000:] if len(rom) >= 0x10000 else rom, keys=keys, cmos=bytes(cmos)
     )
-    # what POST leaves for the setup, which runs here without it: the 1985-1990 cores show
-    # base memory from 0:467h, drive A from its media state at 0:490h (07h: "other", the
-    # CMOS type applies; 00h is no drive) and keyboard and display from CMOS 37h bits 0 and 1
-    # (anix, 386SX16 Zymos: base memory 0 KB, the rest "Not Installed")
-    emu.uc.mem_write(0x467, (640).to_bytes(2, "little"))
-    emu.uc.mem_write(0x490, b"\x07\x00")
+    if old:
+        emu.uc.mem_write(0x467, (640).to_bytes(2, "little"))
+        emu.uc.mem_write(0x490, b"\x07\x00")
     screen = emu.run(0xF000, find_entry(rom))
     return screen, emu.stopped_reason
 
