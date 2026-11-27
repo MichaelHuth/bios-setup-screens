@@ -338,12 +338,14 @@ class Award6:
         off = it.lang_offset(opt)
         if off is None:
             return None
-        while (
-            off < len(self.lang) - 3
-            and self.lang[off] in (0x14, 0x15)
-            and not all(32 <= c < 127 for c in self.lang[off : off + 3])
-        ):
-            off += 3  # (ASUS P5VDC-TVM: a list may start with script jumps, "14 87 00")
+        for _ in range(4):
+            # a list may start with a script jump ("14 87 00": ASUS P5VDC-TVM): the list goes
+            # on where it leads (ASUS M2N-E SLI: "14 90 00" to the module's common "Enabled",
+            # "Disabled"; the bytes behind the jump, "Disabled", "Enabled", are not the list)
+            if off >= len(self.lang) - 3 or self.lang[off] not in (0x14, 0x15):
+                break
+            target = struct.unpack_from("<H", self.lang, off + 1)[0]
+            off = target if self.lang[off] == 0x14 and target < len(self.lang) else off + 3
         # native calls and colors in an entry are skipped with their arguments (MSI's Cell
         # Menu voltages: "10 E5 12 10 18 13 CPU Default 10 EE 12", native calls around the
         # value), which may be 00h or 01h, the bytes that end an entry; another command
