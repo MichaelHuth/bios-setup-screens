@@ -43,7 +43,7 @@ PGUP = [0x49, 0xC9]
 HINT = r" for (.{1,40}?) options"
 SPECIAL = "PgUp for special options"
 ONE_PAGE = "System Configuration Setup"  # 1.10 without special options: just this page
-PAGE = re.compile(r"Page (\d+) of (\d+)")
+PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
 # Dell's own setup on Phoenix 1.10 (System 325SX, m27c1001): "Screen 1 of 2  <title>", Alt-N
 # goes to the next screen
 DELL_SCREEN = re.compile(r"Screen (\d+) of (\d+) +(\S.*?)\s*$", re.M)
