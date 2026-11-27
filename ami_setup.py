@@ -69,9 +69,7 @@ def capture(rom: bytes, keys: list[int]) -> tuple[Screen, str]:
     cmos = bytearray(default_cmos())
     if old:
         cmos[0x37] = 0x03  # (AMI's POST: keyboard and display found)
-    emu = BiosEmulator(
-        rom[-0x10000:] if len(rom) >= 0x10000 else rom, keys=keys, cmos=bytes(cmos)
-    )
+    emu = BiosEmulator(rom[-0x10000:] if len(rom) >= 0x10000 else rom, keys=keys, cmos=bytes(cmos))
     if old:
         emu.uc.mem_write(0x467, (640).to_bytes(2, "little"))
         emu.uc.mem_write(0x490, b"\x07\x00")

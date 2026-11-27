@@ -209,7 +209,8 @@ REVISIONS = {0x2570: 2, 0x2578: 2}
 # on Winbond and ITE chips: Vcore 1.6 V, 2.5 V, 3.3 V, 5 V (behind a 1.68 divider) and 12 V
 # (3.8-4.1); all ones showed as 4.08 V, 16.32 V ... on the hardware monitor pages
 HWMON_VOLTAGES = {0x20: 0x64, 0x21: 0x9C, 0x22: 0xCE, 0x23: 0xBA, 0x24: 0xBB}
-# ITE IT87xx (taken unless the BIOS chooses a Winbond-only register): -12 V at 25h (the scale of AMI's Hi-Flex
+# ITE IT87xx (taken unless the BIOS chooses a Winbond-only register): -12 V at 25h (the scale
+# of AMI's Hi-Flex
 # setup) or 26h (AMIBIOS 7's), 5 V standby at 27h, the battery at 28h, temperatures in degrees
 # at 29h-2Bh. Winbond has a temperature at 27h and fan counts at 28h-2Ah instead.
 HWMON_ITE = {0x25: 0x3D, 0x26: 0xEE, 0x27: 0xBA, 0x28: 0xBC, 0x29: 0x26, 0x2A: 0x20, 0x2B: 0x2D}
@@ -1944,7 +1945,7 @@ class BiosEmulator:
         CPUID callback type, which RDTSC's hook shares in Unicorn 2."""
         from unicorn.unicorn_py3.arch import intel  # pylint: disable=import-outside-toplevel
 
-        @intel.uccallback(self.uc, intel.HOOK_INSN_CPUID_CFUNC)
+        @intel.uccallback(self.uc, intel.HOOK_INSN_CPUID_CFUNC)  # type: ignore[arg-type]
         def callback(uc: Uc, _key: int) -> int:
             return self._rdtsc(uc)
 
@@ -4423,7 +4424,7 @@ class BiosEmulator:
         if port in self.io_reads:
             return self.io_reads[port]
         if port == 0xED and self.ec_index in self.ec_regs:
-            return self.ec_regs[self.ec_index]  # type: ignore[index]
+            return self.ec_regs[self.ec_index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
             self.eisa_clock ^= 0x20
             return 0xDF | self.eisa_clock

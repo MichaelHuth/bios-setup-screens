@@ -79,9 +79,7 @@ def listed_entry(screen: Screen, first: int = 3) -> str:
     centred main menu)."""
     for background in (7, 4):
         for row in range(first, screen.rows - 3):
-            cells = [
-                c for c in range(screen.cols) if screen.attrs[row][c] >> 4 & 7 == background
-            ]
+            cells = [c for c in range(screen.cols) if screen.attrs[row][c] >> 4 & 7 == background]
             if cells:
                 line = bytes(screen.chars[row][: cells[-1] + 1]).decode("cp437")
                 return line.replace("║", " ").replace("│", " ").strip()

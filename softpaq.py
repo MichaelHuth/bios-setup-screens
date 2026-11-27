@@ -1,7 +1,8 @@
 """
 Compaq/HP Softpaq ROMPaq updates (SP*.EXE, about 1994-2000): the flash images out of them.
 
-The Softpaq is a self-extracting container: the PKLITE-packed extractor, a few text blobs and IMAGE1.IMG, a
+The Softpaq is a self-extracting container: the PKLITE-packed extractor, a few text blobs and
+IMAGE1.IMG, a
 1.44 MB ROMPaq diskette packed with PKWARE's Data Compression Library ("implode", the DCL the
 extractor links; header bytes 00 06: literals stored, a 4 KB window). A "[FIT]" block names the
 image's directory record. On the diskette, ROMPAQ.EXE and one file per ROM (CARS6U10.EB9,

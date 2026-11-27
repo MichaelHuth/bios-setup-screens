@@ -212,7 +212,8 @@ class PhoenixOld:
         emu.max_instructions = 30_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 
-    def capture(self, pages: int, key: list[int] = PGDN) -> tuple[Screen, str]:
+    def capture(self, pages: int, key: list[int] | None = None) -> tuple[Screen, str]:
+        key = PGDN if key is None else key
         if not pages:
             return self.main, "waiting for a key"
         emu = self.emu

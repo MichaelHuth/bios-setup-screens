@@ -402,7 +402,12 @@ class Award6:
                 at, level = todo.pop(0)
                 for _, e in self.items.get(at, []):
                     target = self._target(e)
-                    if target and target != at and target in self.items and target not in self.levels:
+                    if (
+                        target
+                        and target != at
+                        and target in self.items
+                        and target not in self.levels
+                    ):
                         self.levels[target] = level + 1
                         todo.append((target, level + 1))
         return max(1, self.levels.get(page, 1))

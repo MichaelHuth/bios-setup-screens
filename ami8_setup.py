@@ -118,7 +118,7 @@ class AmiBios8(phoenix_setup.PhoenixSetup):
                 break
             if (left := deadline - time.monotonic()) < 1:
                 break
-            emu.max_seconds = left
+            emu.max_seconds = int(left)
             if emu.stopped_reason not in (
                 "waiting for a key",
                 "polling the keyboard",
