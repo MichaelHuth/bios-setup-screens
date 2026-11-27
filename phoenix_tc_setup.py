@@ -477,6 +477,15 @@ class TrustedCoreSetup:
         return s
 
     def _pages(self, name: str, items: list[dict], menu: str) -> list[tuple[str, Screen, str]]:
+        # (items with nothing to show after the last that has something are the places of
+        # run-time entries, the boot devices: 13 PhoenixBIOS 4.0 Boot menus came out as two
+        # blank pages alike; one stays for the help it carries. Blank items between others
+        # are the menu's spacing lines)
+        def shows(it: dict) -> bool:
+            return bool(it["prompt"].strip() or it.get("value") or it["options"] or it.get("sub"))
+
+        last = max((k for k, it in enumerate(items) if shows(it)), default=0)
+        items = items[: last + 1]
         count = max(1, (len(items) + ROWS - 1) // ROWS)
         return [
             (
