@@ -145,7 +145,9 @@ class IntelStatic(a8.AmiBios8Static):
         self.S = _Strings(lang)
         self.base, self.layout = 0, "tabs"
         self.title = "BIOS SETUP UTILITY"
-        self.defaults = bytes(0x200)  # (not in the ROM: index 0, the first option, is shown)
+        # (not in the ROM: the first option each list offers is shown; ones not offered on
+        # the board are FFFFh, often the first: ptap08eb's lists then showed nothing)
+        self.defaults, self.first_listed = bytes(0x200), True
         self.copyright = ""
         legends = [
             self.S(i) for i in range(self.S.n) if "Select" in self.S(i) and "F10" in self.S(i)

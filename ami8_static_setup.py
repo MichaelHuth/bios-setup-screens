@@ -228,6 +228,8 @@ class AmiBios8Static:
             "CMOS Setup Utility",
         )
         image = _defaults_at(self.slab)
+        # (no default image, svap09ib: each list shows its first option there is)
+        self.first_listed = image is None
         self.defaults = (self.slab[image : image + 0x200] if image is not None else b"").ljust(
             0x200, b"\xff"
         )
@@ -297,6 +299,8 @@ class AmiBios8Static:
         count = slab[q]
         opts = struct.unpack_from(f"<{count}H", slab, q + 1)
         v = self._value(loc)
+        if self.first_listed:  # (FFFFh: an option not offered on this board)
+            v = next((k for k, o in enumerate(opts) if o != 0xFFFF), count)
         text = S(opts[v]).strip() if v < count and opts[v] != 0xFFFF else ""
         return S(prompt).strip(), text, hlp
 
