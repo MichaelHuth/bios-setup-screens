@@ -537,9 +537,15 @@ class Award6:
                     best = (boxes, off + 1, screen.text().lower())
             if best and ("quit" in best[2] or "select item" in best[2]):
                 main.append(best)
-        if not main and not self.pages_only and self.lang and b"Enter:Select" in self.lang:
+        if (
+            not main
+            and not self.pages_only
+            and self.lang
+            and (b"Enter:Select" in self.lang or b"F10:Save and Exit" in self.lang)
+        ):
             # no frame script at all, both frames drawn by code (MSI MS-7548 for HP: its
-            # legend is a text of the language module): drawn here, with the title from there
+            # legend is a text of the language module; HP's own sp43069: "F1:Help   F5:Setup
+            # Defaults   F10:Save and Exit"): drawn here, with the title from there
             self.drawn_page = self.drawn_main = True
             return {}
         if not main or self.pages_only:
