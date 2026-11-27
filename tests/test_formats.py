@@ -561,6 +561,14 @@ def test_a_micro_channel_ps2_bios_is_named_as_one_without_setup() -> None:
     assert "Reference Diskette" not in screen_tools._unsupported_family(bytes(raw))
 
 
+def test_an_ibm_surepath_bios_is_named() -> None:
+    raw = bytearray(b"\xff" * 0x20000)
+    raw[0x1D14E:0x1D16B] = b"SurePath(tm) BIOS Version 1.2"
+    assert "IBM SurePath BIOS" in screen_tools._unsupported_family(bytes(raw))
+    raw[0x100:0x110] = b"IBM PC Co. BIOS "  # (the later core keeps its own name)
+    assert "IBM PC Company BIOS" in screen_tools._unsupported_family(bytes(raw))
+
+
 def test_a_dell_image_short_of_its_boot_block_is_named_as_one() -> None:
     raw = bytearray(0x70000)  # 448 KB of a 512 KB chip
     raw[0x1000:0x100B] = b"Dell System"

@@ -1984,6 +1984,11 @@ UNSUPPORTED_FAMILIES = [
         "included, is packed by IBM's boot block)",
     ),
     (
+        b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
+        "an IBM SurePath BIOS (IBM's own core of 1993-95, ValuePoint and PS/1; F1 or F2 "
+        "at POST runs its setup)",
+    ),
+    (
         b"PhoenixBIOS 4.0",
         "a PhoenixBIOS 4.0 (menu-bar setup: Main, Advanced, Security, Power, Boot, Exit)",
     ),
