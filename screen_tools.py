@@ -2143,8 +2143,11 @@ def _award6_screens(
         "screens": {},
     }
     for c in chosen:
-        if c == "main" and getattr(bios, "pages_only", False):
-            continue  # (no main menu of its own)
+        if c == "main" and (
+            getattr(bios, "pages_only", False) or getattr(bios, "drawn_main", False)
+        ):
+            continue  # (no main menu of its own; a menu bar drawn by code: HP's sp43069,
+            # sp43099 showed their Exit page's entries in a box as a "MAIN MENU")
         if c == "main":
             screen, _ = bios.main_menu()
             title = "MAIN MENU"
