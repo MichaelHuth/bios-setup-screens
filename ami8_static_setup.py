@@ -108,8 +108,19 @@ def _find_base(slab: bytes) -> tuple | None:
             )
             if hits >= len(ptrs) - 1 and (best is None or hits > best[3]):
                 best = (base, m.start(), ptrs, hits)
-    if best:
+    if best and len(best[2]) >= 5:
         return best[:3] + ("tabs",)
+    # four "tabs" may be a sub-menu's entries in a build with the Award-style main menu
+    # (Soltek 915G and B5AFGR15, 2004: Voltage Control, APM, Soltek and PCI options)
+    menu = _menu_layout(slab, starts)
+    if best and (menu is None or len(menu[2]) < 5):
+        return best[:3] + ("tabs",)
+    return menu
+
+
+def _menu_layout(slab: bytes, starts: set[int]) -> tuple | None:
+    """(base, offset of the main menu, its page pointers, "menu") of the later layout, or None
+    (see _find_base)."""
     targets = [
         struct.unpack_from("<H", slab, m.start() + 4)[0]
         for m in re.finditer(re.escape(H("42")) + b".." + re.escape(H("01")), slab, re.S)
