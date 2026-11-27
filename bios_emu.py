@@ -112,6 +112,9 @@ DELAY_PORTS = frozenset((0xE0, 0xEB, 0xED))
 CMOS_POLLS = 2_000_000  # reads of one CMOS register in a row that stop a run (cmos_polls)
 BEEPS = 200  # beeps that stop a run: POST beeping its error for ever (AMI's error-beep loop)
 BEEP_READS = 1000  # port 61h reads (about 15 ms of refresh toggles) a beep lasts at least
+# an XT's switch block 1 as its 8255 reads it: bit 0 POST loop off, 2-3 all memory banks,
+# 4-5 CGA 80 columns (10b), 6-7 one floppy drive
+XT_SWITCHES = 0x2C
 M7101_IDLE = 0x04  # the ALi M7101 SMBus host's status: idle (_m7101_write)
 MAX_SECONDS = 90  # wall-clock time of one run at most (a POST that loops through slow code)
 # bytes after a shadow RAM switch that the CPU still runs as it fetched them before (the 486's
@@ -1573,6 +1576,7 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_MEM_READ, self._vga_read, None, 0xA0000, 0xAFFFF)
         self.port61 = 0
         self.port63 = 0x10  # bit 4: a keyboard clock line some 386 boards read at 63h
+        self.xt_ppi = False  # an XT's 8255 programmed through 63h: port 62h reads its port C
         self.vga_status = 0
         self.palette_regs, self.dac = list(DEFAULT_PALETTE), list(DEFAULT_DAC)
         self.blink, self.dac_index = True, [0, 0]
@@ -4575,6 +4579,15 @@ class BiosEmulator:
         if port == 0x63:  # (PC Partner H8010's AMI setup waits for a high, then a low)
             self.port63 ^= 0x10
             return self.port63
+        if port == 0x62 and self.xt_ppi:
+            # an XT's 8255 port C: switch block 1, its high half with port 61h bit 3 set (no
+            # POST loop, all memory banks; CGA 80 columns, one floppy), timer 2's output in
+            # bit 5, no parity or I/O channel errors in bits 6-7 (read as FFh, Emerson's
+            # Phoenix XT BIOS 1.13 took them for a parity error and restarted POST for ever)
+            switches = XT_SWITCHES >> 4 if self.port61 & 8 else XT_SWITCHES & 0x0F
+            return switches | self.port61 & 0x20
+        if port == 0x240 and self.xt_ppi:  # (an XT's CMOS data port: see _out)
+            return self._in(uc, 0x71, size, _user)
         if port == 0x82D:  # (bit 0 clear: Tyan i845 POST sets its clock and resets for ever)
             return 1
         if port == 0x70 and size == 1:
@@ -5302,6 +5315,12 @@ class BiosEmulator:
             if self.cmos_index & 0x7F == 0x0B and value & 0x40 and self.timer_irq:
                 self.rtc_pending = True  # periodic interrupt on: the first one comes soon
                 self._want_hook("irq0_hook")
+        elif port == 0x63 and value & 0xFF == 0x89:  # an XT's 8255: A, C in (B out)
+            self.xt_ppi = True
+        elif port in (0x228, 0x240) and self.xt_ppi:
+            # an XT's CMOS clock at 228h (index) and 240h (data) - Emerson's Phoenix XT BIOS
+            # 1.13 with Quadtel's setup; 220h selects the ROM bank -: the one at 70h/71h
+            self._out(uc, 0x70 if port == 0x228 else 0x71, size, value, _user)
         elif port == 0x61:
             # bits 0-3 are written; 4-7 are status (refresh, timer 2, parity and I/O check
             # errors: none here)

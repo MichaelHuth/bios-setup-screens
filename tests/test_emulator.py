@@ -525,6 +525,25 @@ def test_int_1ah_sets_the_date_and_time_in_cmos() -> None:
     assert (emu.cmos[4], emu.cmos[2], emu.cmos[0]) == (0x12, 0x34, 0x56)
 
 
+def test_an_xt_8255_reads_its_switches_and_no_parity_error_at_62h() -> None:
+    in_62 = b"\xe4\x62"  # in al,62h
+    code = DS0 + in_62 + store_al(OUT)  # (an AT: nothing there)
+    code += b"\xb0\x89\xe6\x63"  # mov al,89h ; out 63h,al: the XT's 8255 mode
+    code += b"\xb0\x00\xe6\x61" + in_62 + store_al(OUT + 1)  # 61h bit 3 clear: low half
+    code += b"\xb0\x08\xe6\x61" + in_62 + store_al(OUT + 2)  # set: high half
+    # its CMOS at 228h/240h: mov dx,228h ; mov al,2Ch ; out dx,al ; mov dx,240h ; mov al,5Ah
+    # ; out dx,al ; mov dx,228h ; mov al,10h ; out dx,al ; mov dx,240h ; in al,dx
+    code += b"\xba\x28\x02\xb0\x2c\xee\xba\x40\x02\xb0\x5a\xee"
+    code += b"\xba\x28\x02\xb0\x10\xee\xba\x40\x02\xec" + store_al(OUT + 3)
+    emu = bios_emu.BiosEmulator(rom(code + HALT), cmos=bytes(0x10) + b"\x40" + bytes(0x6F))
+    emu.run(0xF000, 0xFFF0)
+    at_first, low, high, drive = memory(emu, OUT, 4)
+    assert at_first == 0xFF
+    assert low & 0xCF == bios_emu.XT_SWITCHES & 0x0F and not low & 0xC0
+    assert high & 0xCF == bios_emu.XT_SWITCHES >> 4
+    assert emu.cmos[0x2C] == 0x5A and drive == 0x40
+
+
 def test_an_m6117s_registers_read_back_after_its_unlock() -> None:
     def reg(index: int, value: int) -> bytes:  # mov al,index ; out 22h,al ; mov al,v ; out 23h,al
         return b"\xb0" + bytes((index,)) + b"\xe6\x22\xb0" + bytes((value,)) + b"\xe6\x23"
