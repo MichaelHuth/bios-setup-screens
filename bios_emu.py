@@ -1359,8 +1359,9 @@ class BiosEmulator:
     ):
         # timer_irq: raise IRQ 0 every TIMER_SLICE instructions (POST tests that wait for it).
         # Off by default: restarting the emulation loses hidden segment state (unreal mode),
-        # which breaks some memory tests.
-        self.timer_irq = timer_irq
+        # which breaks some memory tests. timer_slice: those instructions (a shorter tick for
+        # a POST whose handler waits for the next tick in a short loop: AMI's 1987-88 PIC test)
+        self.timer_irq, self.timer_slice = timer_irq, TIMER_SLICE
         rom = _boot_sum_skipped(rom)
         full_rom = rom[-0x100000:]  # the whole flash chip is seen at the top of the 4 GB space
         # hints: unpacked modules of a compressed BIOS, searched for its chipset's PCI IDs
@@ -1593,6 +1594,10 @@ class BiosEmulator:
         self.key_idle, self.key_gap = 0, 0
         self.reply_grace = 0  # blocks a command reply waits for its poll before IRQ 1
         self.irq1_in_service = False
+        # IRQ 0 delivered and not yet ended (nested: inside IRQ 1's handler); the register
+        # OCW3 chose for reads of 20h (True: in service, False: requested, None: none yet)
+        self.irq0_in_service, self.irq0_nested = False, False
+        self.pic_ocw3: bool | None = None
         self.idle_looks = 0  # INT 16h looks at an empty buffer since the last key
         self.disasm, self.block_cycles = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16), {}
         # DIVs that faulted once get a hook that keeps them from faulting again: Unicorn never
@@ -1643,6 +1648,8 @@ class BiosEmulator:
         self.pit1_latch, self.pit1_read_high, self.pit1_write_high = None, False, False
         # channel 0 timed while a program latches it: cycles counted by the PIT block hook
         self.pit0_timing, self.pit0_cycles, self.pit0_mark = False, 0, 0
+        self.pit0_refresh_mark = 0  # (refresh_reads at the last latch of channel 0)
+        self.pit0_square = False  # channel 0 in mode 3 (written through 43h)
         self.max_instructions = max_instructions
         self.max_seconds = MAX_SECONDS
         self.key_polls = 0
@@ -2239,6 +2246,17 @@ class BiosEmulator:
         if op in (0xF6, 0xF7) and reg >= 4:  # MUL/IMUL/DIV/IDIV
             return (13, 26, 16, 24)[(reg >= 6) * 2 + (op == 0xF7)]
         return 2
+
+    def _pit0_load(self, byte: int) -> None:
+        """A count of one byte written to channel 0 (40h): latches see it count down from
+        there (AMI's 1987 POST loads FFh, then CCh, and wants both to have gone down alike:
+        BT-1000). A count of two bytes leaves the counter running as before: the clock
+        measurements tuned to that read the counter so (Tandon's calibration of a load and
+        a latch, 16 times, came out as "C???" with each latch's 25h minimum)."""
+        if self.pit0_access == 1:
+            self.pit0_count = byte
+        elif self.pit0_access == 2:
+            self.pit0_count = byte << 8
 
     def _pit1_step(self) -> None:
         """Channel 1 a few ticks on (an odd step, so that every value comes round)."""
@@ -4745,6 +4763,19 @@ class BiosEmulator:
             return self.dma_pages[port - 0x80]
         if port in (0x21, 0xA1):  # PIC interrupt masks read back
             return self.pic_mask if port == 0x21 else self.pic2_mask
+        if port == 0x20 and self.pic_ocw3 is not None:
+            # the register OCW3 chose: in service (IRQ 0 and 1 delivered and not ended) or
+            # requested (AMI's 1987-88 POST checks both inside nested timer and keyboard
+            # interrupts: "INTERRUPT CONTROLLER #1 ERROR" without them)
+            # The emulated timer ticks whenever a slice ends, also where the board's would not
+            # yet (Mecer B639's Quadtel POST: a tick at its unexpected-interrupt handler, which
+            # reads ISR and masks the IRQ it finds - then POST went on without a timer and
+            # booted): IRQ 0 shows only nested inside IRQ 1's handler, as that test needs it
+            if self.pic_ocw3:
+                return int(self.irq0_nested) | int(self.irq1_in_service) << 1
+            # (a byte waiting in the 8042 is requested before the keyboard hook raises it)
+            waiting = bool(self.kbc_queue) and not self.kbc_aux and self.kbc_command_byte & 1
+            return int(bool(self.irq_pending or waiting)) << 1
         if port in (0x20, 0xA0):  # no interrupt requested or in service
             return 0
         if self._dma_register(port) is not None and size == 1:
@@ -5355,9 +5386,18 @@ class BiosEmulator:
             rgb[part] = value & 0x3F
             self.dac[index] = tuple(rgb)
             self.dac_index = [(index + (part == 2)) & 0xFF, (part + 1) % 3]
+        elif port == 0x20 and value & 0xFF == 0x20 and self.irq0_nested:
+            # the timer's end of interrupt inside IRQ 1's handler: IRQ 0 ends, IRQ 1 is
+            # still in service
+            self.irq0_in_service = self.irq0_nested = False
         elif port == 0x20 and (value & 0xFF in (0x20, 0x61) or value & 0x10):
             self.irq1_in_service = False  # end of interrupt (or the PIC initialised)
+            self.irq0_in_service = self.irq0_nested = False
+            if value & 0x10:
+                self.pic_ocw3 = None
             self._irq1_again()
+        elif port == 0x20 and value & 0x18 == 0x08 and value & 2:  # OCW3: read ISR or IRR
+            self.pic_ocw3 = bool(value & 1)
         elif port == 0x21:
             self.pic_mask = value & 0xFF
             self._fdc_check()
@@ -5453,6 +5493,14 @@ class BiosEmulator:
             # clock with two latches around a loop of BSRs, and divides by the difference)
             elapsed = int((self.pit0_cycles - self.pit0_mark) * self.pit_ticks_per_cycle)
             self.pit0_mark = self.pit0_cycles
+            # refresh toggles read since then took their time too, 15 us each, counted
+            # twice in mode 3 (square wave: the count goes down by 2 per clock). AMI's 1988
+            # POST counts toggles between two latches and wants 2880h-3180h counts: with
+            # the cycles alone it saw 68h and beeped its refresh error (EV-1856)
+            toggles = self.refresh_reads - self.pit0_refresh_mark
+            self.pit0_refresh_mark = self.refresh_reads
+            per_tick = 0x20000 if self.pit0_square else 0x10000
+            elapsed = max(elapsed, toggles * per_tick // REFRESH_PER_TICK)
             # (at least 25h; the NCR 3315's channel-0 test runs out too soon with that,
             # and old Phoenix and Dell POSTs stall with less: per driver)
             floor = self.pit0_latch_floor
@@ -5464,14 +5512,19 @@ class BiosEmulator:
             self.pit_idle = 0
         elif port == 0x43 and value >> 6 == 0 and value & 0x30 and not self.timer_irq:
             self.pit0_access, self.pit0_read_high, self.pit0_latch = value >> 4 & 3, False, None
+            self.pit0_square = value >> 1 & 3 == 3
         elif port == 0x43 and value >> 6 == 0 and value & 0x30 and self.timer_irq:
             self.pit0_access, self.pit0_read_high, self.pit0_latch = value >> 4 & 3, False, None
+            self.pit0_square = value >> 1 & 3 == 3
             # channel 0 mode: counting stops until the count is written; in modes 2 and 3 the
             # output goes high at once, a rising edge on IRQ 0
             self.pit0_mode, self.pit0_running, self.pit0_write_high = value >> 1 & 7, False, False
             if self.pit0_mode & 3 in (2, 3):
                 self._raise_irq0()
+        elif port == 0x40 and not self.timer_irq:
+            self._pit0_load(value & 0xFF)
         elif port == 0x40 and self.timer_irq and self.pit0_mode is not None:
+            self._pit0_load(value & 0xFF)
             self.pit0_write_high = not self.pit0_write_high and self.pit0_access == 3
             if not self.pit0_write_high:  # low and high byte written: the channel counts
                 self.pit0_running = True
@@ -5991,6 +6044,7 @@ class BiosEmulator:
                 # and the next tick is a whole tick later, not at once)
                 self.irq0_pending, self.refresh_toggles = False, 0
                 self.irq0_ticks += 1
+                self.irq0_in_service, self.irq0_nested = True, self.irq1_in_service
             elif vector == 0x0E:
                 # (its interrupt after a reset: the controller is ready; tvd0509b's AMI looks
                 # at the status once then, and called it a controller failure for ever)
@@ -6021,7 +6075,7 @@ class BiosEmulator:
                 # (slices also without the timer: a chunk that ends early with no flag - a
                 # HLT, a double fault - is charged at most one slice, not the whole rest of
                 # the budget)
-                count = min(TIMER_SLICE, remaining)
+                count = min(self.timer_slice, remaining)
                 if time_up.is_set():
                     self.stopped_reason = self.stopped_reason or "time limit reached"
                     if (hits := time_limits_hit.get()) is not None:

@@ -526,6 +526,42 @@ def test_int_1ah_sets_the_date_and_time_in_cmos() -> None:
     assert (emu.cmos[4], emu.cmos[2], emu.cmos[0]) == (0x12, 0x34, 0x56)
 
 
+def test_a_count_written_to_timer_channel_0_is_where_latches_count_from() -> None:
+    def count_and_latch(count: int) -> bytes:
+        # out 43h,14h (mode 2, low byte) ; out 40h,count ; out 43h,0 (latch) ; in al,40h
+        return b"\xb0\x14\xe6\x43\xb0" + bytes((count,)) + b"\xe6\x40\xb0\x00\xe6\x43\xe4\x40"
+
+    code = DS0 + count_and_latch(0xFF) + store_al(OUT) + count_and_latch(0xCC) + store_al(OUT + 1)
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    emu.run(0xF000, 0xFFF0)
+    first, second = memory(emu, OUT, 2)
+    assert abs((0xFF - first) - (0xCC - second)) < 6  # (both went down alike: AMI 1987)
+
+
+def test_refresh_toggles_between_two_latches_take_their_time() -> None:
+    latch = b"\xb0\x00\xe6\x43\xe4\x40\x88\xc4\xe4\x40\x86\xc4"  # latch ; AX = the count
+    code = DS0 + latch + b"\xa3" + struct.pack("<H", OUT)  # mov [OUT],ax
+    code += b"\xb9\xe8\x03\xe4\x61\xe2\xfc"  # mov cx,1000 / in al,61h / loop
+    code += latch + b"\xa3" + struct.pack("<H", OUT + 2)
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    emu.run(0xF000, 0xFFF0)
+    before, after = struct.unpack("<2H", memory(emu, OUT, 4))
+    # 1000 toggles of 15 us: about 18,000 counts of the 1.19 MHz clock
+    assert (before - after) & 0xFFFF >= 1000 * 0x10000 // bios_emu.REFRESH_PER_TICK
+
+
+def test_the_pic_reads_in_service_after_ocw3_and_ends_a_nested_timer_first() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    assert emu._in(emu.uc, 0x20, 1, None) == 0  # (no OCW3 yet: nothing, as before)
+    emu._out(emu.uc, 0x20, 1, 0x0B, None)  # OCW3: read the in-service register
+    emu.irq1_in_service = emu.irq0_in_service = emu.irq0_nested = True
+    assert emu._in(emu.uc, 0x20, 1, None) == 3
+    emu._out(emu.uc, 0x20, 1, 0x20, None)  # the timer's EOI inside the keyboard handler
+    assert emu._in(emu.uc, 0x20, 1, None) == 2
+    emu._out(emu.uc, 0x20, 1, 0x20, None)
+    assert emu._in(emu.uc, 0x20, 1, None) == 0
+
+
 def test_a_classic_ami_setup_in_the_lower_64_kb_runs_at_e000() -> None:
     # the setup entry at E000:0100, then: mov ax,B800h / mov es,ax / mov byte es:[0],'E'
     image = bytearray(0x20000)
