@@ -10,6 +10,7 @@ import types
 import pytest
 import unicorn
 
+import ami_setup
 import bios_emu
 import screen_tools
 from minirom import CODE_AT, DS0, HALT, OUT, putc, rom, set_vector, store_al, text
@@ -523,6 +524,16 @@ def test_int_1ah_sets_the_date_and_time_in_cmos() -> None:
     emu.run(0xF000, 0xFFF0)
     assert (emu.cmos[0x32], emu.cmos[9], emu.cmos[8], emu.cmos[7]) == (0x19, 0x98, 0x07, 0x28)
     assert (emu.cmos[4], emu.cmos[2], emu.cmos[0]) == (0x12, 0x34, 0x56)
+
+
+def test_a_classic_ami_setup_in_the_lower_64_kb_runs_at_e000() -> None:
+    # the setup entry at E000:0100, then: mov ax,B800h / mov es,ax / mov byte es:[0],'E'
+    image = bytearray(0x20000)
+    code = b"\x33\xc0\x8e\xd8\x8c\x16\x69\x04\x89\x26\x67\x04"
+    code += b"\xb8\x00\xb8\x8e\xc0\x26\xc6\x06\x00\x00\x45" + HALT
+    image[0x100 : 0x100 + len(code)] = code
+    screen, _ = ami_setup.capture(bytes(image), [])
+    assert screen.text().startswith("E")
 
 
 def test_an_xt_8255_reads_its_switches_and_no_parity_error_at_62h() -> None:

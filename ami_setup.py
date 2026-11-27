@@ -69,11 +69,16 @@ def capture(rom: bytes, keys: list[int]) -> tuple[Screen, str]:
     cmos = bytearray(default_cmos())
     if old:
         cmos[0x37] = 0x03  # (AMI's POST: keyboard and display found)
-    emu = BiosEmulator(rom[-0x10000:] if len(rom) >= 0x10000 else rom, keys=keys, cmos=bytes(cmos))
+    # the setup in the 64 KB below the BIOS runs at E000 (s87bios, 05/05/92: 128 KB, its menu
+    # and entry in the lower half)
+    m = ENTRY.search(rom) or ENTRY_OLD.search(rom) or ENTRY_OLD2.search(rom)
+    low = m is not None and len(rom) - m.start() > 0x10000 and len(rom) >= 0x20000
+    image = rom[-0x20000:] if low else rom[-0x10000:] if len(rom) >= 0x10000 else rom
+    emu = BiosEmulator(image, keys=keys, cmos=bytes(cmos))
     if old:
         emu.uc.mem_write(0x467, (640).to_bytes(2, "little"))
         emu.uc.mem_write(0x490, b"\x07\x00")
-    screen = emu.run(0xF000, find_entry(rom))
+    screen = emu.run(0xE000 if low else 0xF000, find_entry(rom))
     return screen, emu.stopped_reason
 
 
