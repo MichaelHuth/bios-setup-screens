@@ -3727,6 +3727,14 @@ class BiosEmulator:
                 uc.reg_write(UC_X86_REG_CL, self.cmos[9])
                 uc.reg_write(UC_X86_REG_DH, self.cmos[8])
                 uc.reg_write(UC_X86_REG_DL, self.cmos[7])
+            elif ah == 3:  # set the RTC time (BCD) in CMOS
+                self.cmos[4], self.cmos[2] = r(UC_X86_REG_CH), r(UC_X86_REG_CL)
+                self.cmos[0] = r(UC_X86_REG_DH)
+            elif ah == 5:  # set the RTC date (BCD) in CMOS (AMI's Hi-Flex POST puts the BIOS
+                # date there when the CMOS date is invalid; without it the setup showed day 0,
+                # "Dec 31,1948")
+                self.cmos[0x32], self.cmos[9] = r(UC_X86_REG_CH), r(UC_X86_REG_CL)
+                self.cmos[8], self.cmos[7] = r(UC_X86_REG_DH), r(UC_X86_REG_DL)
             self._set_cf(False)
         elif intno == 0x15 and ah == 0x88:  # extended memory size in KB
             uc.reg_write(UC_X86_REG_AX, self.cmos[0x17] | self.cmos[0x18] << 8)

@@ -515,6 +515,16 @@ def test_int_1ah_time_has_running_seconds() -> None:
     assert later != first  # (Hi-Flex POST waits for this, else its setup's date is 0)
 
 
+def test_int_1ah_sets_the_date_and_time_in_cmos() -> None:
+    # mov cx,1998h / mov dx,0728h / mov ah,5 / int 1Ah ; mov cx,1234h / mov dh,56h / mov ah,3
+    code = b"\xb9\x98\x19\xba\x28\x07\xb4\x05\xcd\x1a"
+    code += b"\xb9\x34\x12\xb6\x56\xb4\x03\xcd\x1a" + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.run(0xF000, 0xFFF0)
+    assert (emu.cmos[0x32], emu.cmos[9], emu.cmos[8], emu.cmos[7]) == (0x19, 0x98, 0x07, 0x28)
+    assert (emu.cmos[4], emu.cmos[2], emu.cmos[0]) == (0x12, 0x34, 0x56)
+
+
 def test_an_m6117s_registers_read_back_after_its_unlock() -> None:
     def reg(index: int, value: int) -> bytes:  # mov al,index ; out 22h,al ; mov al,v ; out 23h,al
         return b"\xb0" + bytes((index,)) + b"\xe6\x22\xb0" + bytes((value,)) + b"\xe6\x23"
