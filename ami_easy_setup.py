@@ -105,6 +105,7 @@ class AmiEasySetup:
         self.emu = emu
         for keys in (F5, ENTER):  # Setup Defaults, confirmed
             screen = self._key(keys)
+        emu.rtc_frozen = True  # (a ticking System Time line looks like a scrolled page)
         self.start = emu.snapshot()
 
     def _key(self, keys: list[int]) -> Screen:

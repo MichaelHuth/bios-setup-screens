@@ -75,12 +75,16 @@ def is_amibios6(rom: bytes) -> bool:
 
 def listed_entry(screen: Screen, first: int = 3) -> str:
     """The entry under the cursor of a list menu: the row with a light background (with what
-    stands before the cursor, a triangle)."""
-    for row in range(first, screen.rows - 3):
-        cells = [c for c in range(screen.cols) if screen.attrs[row][c] >> 4 & 7 == 7]
-        if cells:
-            line = bytes(screen.chars[row][: cells[-1] + 1]).decode("cp437")
-            return line.replace("║", " ").replace("│", " ").strip()
+    stands before the cursor, a triangle), else one with a red background (nr138-114's
+    centred main menu)."""
+    for background in (7, 4):
+        for row in range(first, screen.rows - 3):
+            cells = [
+                c for c in range(screen.cols) if screen.attrs[row][c] >> 4 & 7 == background
+            ]
+            if cells:
+                line = bytes(screen.chars[row][: cells[-1] + 1]).decode("cp437")
+                return line.replace("║", " ").replace("│", " ").strip()
     return ""
 
 
@@ -252,6 +256,7 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 f"AMIBIOS 7 setup did not start (stopped: {emu.stopped_reason}" f"{hint})"
             )
         emu.max_instructions = 200_000_000
+        emu.rtc_frozen = True  # (a ticking System Time line looks like a scrolled page)
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.states: dict[tuple[int, ...], tuple] = {}
 

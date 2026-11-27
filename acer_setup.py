@@ -127,6 +127,7 @@ class AcerSetup:
             n = entries.index(LOAD_DEFAULTS)
             self._keys([DOWN] * n + [ENTER, ENTER])  # [Yes]
             screen = self._keys([UP] * n)  # back to the first entry
+        emu.rtc_frozen = True  # (its ticking Time line looked like a page of its own)
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.entries = [e for e in entries if e not in (LOAD_DEFAULTS, LOAD_DEFAULT, ABORT)]
 
