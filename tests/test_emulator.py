@@ -932,3 +932,17 @@ def test_the_post_screen_goes_with_the_setup_screens() -> None:
     assert screen_tools._with_post(Setup(None)).post is None
     # (a "POST screen" that is the setup itself, taken at setup's first key, is none)
     assert screen_tools._with_post(Setup(b"MAIN MENU")).post is None
+
+
+def test_times_of_day_do_not_make_a_new_screen() -> None:
+    assert screen_tools._clockless("Time 12:00:10 Date") == "Time  Date"
+    assert screen_tools._clockless("1.44 MB 3.5in") == "1.44 MB 3.5in"
+
+
+def test_a_dell_rbu_image_loses_its_header_and_trailer() -> None:
+    image = bytearray(0x10000)
+    image[-16] = 0xEA  # (the reset vector)
+    data = b"$RBU" + bytes(0x50) + bytes(image) + bytes(8)
+    assert screen_tools._trimmed(data) == bytes(image)
+    # (without the signature only a whole header or a whole trailer is cut)
+    assert screen_tools._trimmed(b"XXXX" + data[4:]) is None
