@@ -29,6 +29,13 @@ from textscreen import Screen
 F1, F2, SPACE = [0x3B, 0xBB], [0x3C, 0xBC], [0x39, 0xB9]
 CTRL_ALT_S = [0x1D, 0x38, 0x1F, 0x9F, 0xB8, 0x9D]
 ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]  # Ctrl-Alt-Esc (Commodore PC 50 says so)
+ENTER = [0x1C, 0x9C]
+# Quadtel's setup in Phoenix's XT BIOS 1.13 (Emerson, 1989): Ctrl-Alt-Esc, though POST names
+# only F1; its menu (Setup, Diagnostics) opens one page "XT  Setup V1.02". (Its texts are
+# packed: the ROM is known by its POST lines.)
+XT_ROM = (b"Quadtel Setup/Diagnostics", b"XT Bios version")
+XT_MENU = "XT ROM Setup / Diagnostics"
+XT_SETUP = re.compile(r"\bXT +Setup V[\d.]+")
 PGDN = [0xE0, 0x51, 0xE0, 0xD1]
 PGUP = [0x49, 0xC9]
 # 1.10: a main page and the pages its frame names ("PgUp for special options"; ALR's
@@ -111,6 +118,7 @@ def in_setup(text: str) -> bool:
         or ONE_PAGE in text
         or bool(TITLE_LINE.search(text))
         or bool(BOX_TITLE.search(text))
+        or bool(XT_SETUP.search(text))
     )
 
 
@@ -125,6 +133,8 @@ def frame_title(screen: Screen) -> str:
             return line.strip(" ║")
     if m := BOX_TITLE.search(screen.text()):
         return m.group(0).strip("║ ")
+    if m := XT_SETUP.search(screen.text()):
+        return re.sub(r" +", " ", m.group(0)).rsplit(" V", 1)[0]  # "XT Setup"
     return ""
 
 
@@ -186,8 +196,12 @@ class PhoenixOld:
                         emu.press_keys(SPACE, paced=True)
                     elif "[ctrl][alt][s]" in text.lower().replace(" ", ""):
                         emu.press_keys(CTRL_ALT_S, paced=True)  # (J-Bond E450C-D, EISA)
-                    elif "ctrl-alt-esc" in text.lower().replace(" ", ""):
-                        emu.press_keys(ALT_ESC, paced=True)  # Commodore PC 50
+                    elif "ctrl-alt-esc" in text.lower().replace(" ", "") or (
+                        all(s in image for s in XT_ROM) and "Press F1 key to continue" in text
+                    ):
+                        emu.press_keys(ALT_ESC, paced=True)  # Commodore PC 50, Emerson XT
+                    elif XT_MENU in text:
+                        emu.press_keys(ENTER, paced=True)  # (its first entry: Setup)
                     elif (
                         "F2" in text
                     ):  # "Press the F1 key to continue, F2 to run the setup utility"
