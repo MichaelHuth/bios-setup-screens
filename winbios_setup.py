@@ -312,6 +312,21 @@ class WinBios:
             screen = emu.resume()
         return screen, emu.stopped_reason
 
+    def _default_window(self) -> tuple[int, int]:
+        """Tab presses from the Setup window to the Default window, and which of its icons
+        (Original 0, Optimal 1, Fail-safe 2) has the focus there: read from the help line
+        (syl586: two Tabs, on Optimal; DEFAULT_WINDOW's three would open Security's
+        password dialog)."""
+        for n in range(1, 4):
+            screen, _ = self.capture(["tab"] * n)
+            last = (plain_text(screen).splitlines() or [""])[-1]
+            for first, mark in enumerate(
+                ("Restore Old Setup Values", "Load Optimal", "Load Fail-safe")
+            ):
+                if mark in last:
+                    return n, first
+        return DEFAULT_WINDOW, 0
+
     def _color_set(self) -> list:
         """Keys from the Utility window to the Color Set icon, found by its help line ("Select
         Color Set"): it follows one or two Auto Detect icons (AOpen AP4161: Master, Slave)."""
@@ -328,9 +343,11 @@ class WinBios:
         self.has_failsafe = "Fail-safe" in plain_text(main)
         prefix, focus = [], 0
         if defaults == "setup" or (defaults == "bios" and self.has_failsafe):
-            rights = 1 if defaults == "setup" else 2  # Original, Optimal, Fail-safe
-            prefix = ["tab"] * DEFAULT_WINDOW + ["right"] * rights + ["enter", "right", "enter"]
-            focus = DEFAULT_WINDOW
+            window, first = self._default_window()
+            rights = (1 if defaults == "setup" else 2) - first  # Original, Optimal, Fail-safe
+            moves = ["right"] * rights if rights >= 0 else ["left"] * -rights
+            prefix = ["tab"] * window + moves + ["enter", "right", "enter"]
+            focus = window
         to_color = self._color_set() if self.kind == "94" else []
         if color and self.kind == "94":  # Utility (one Tab from Setup) > Color Set
             prefix += ["tab"] * ((1 - focus) % 4) + to_color + ["enter"]
