@@ -36,12 +36,16 @@ TABLE_LIST = re.compile(
 )  # mov si,list / push di / mov bx,es:[si]
 LABEL_COL, VALUE_OFFSET, PER_COLUMN = 3, 29, 8
 # menu bar names (OEM setups, HP) and what the first entry of the page they open says
+# (a Main tab may start with the BIOS information instead of the date: ga-m57sli-rh's; the
+# Boot tab with its diagnostic screen or quiet boot option: sap42, r002)
+BOOT_MARKS = ("Boot Device", "Boot Priority", "Quick Boot", "Quiet Boot", "Boot-time Diagnostic")
 BAR_PAGES = (
-    ("Main", ("System Date", "System Time", "Date (", "Time (")),
+    ("Main", ("System Date", "System Time", "Date (", "Time (", "BIOS Information")),
     ("Exit", ("Exit Saving", "Exit discarding", "Exit Discarding", "Save & Exit")),
+    ("Boot", BOOT_MARKS),
     ("Advanced", ("Setting items on this menu",)),
     ("Security", ("Password",)),
-    ("Power", ("ACPI", "Power Management")),
+    ("Power", ("ACPI", "Power Management", "After AC Power")),
     ("Defaults", ("Load System Default", "Load Fail-Safe", "Load Optimized")),
     ("HW Monitor", ("Temperature", "FAN Speed")),
     ("PC Health", ("Temperature", "FAN Speed")),
@@ -49,11 +53,11 @@ BAR_PAGES = (
 # OEM menus without such a table of names (Soltek, QDI, Gigabyte's OEM boards): a page no entry
 # opens is named after what its first entry says, as the menu bars name such pages
 CONTENT_PAGES = (
-    ("Main", ("System Date", "System Time", "Date (", "Time (")),
+    ("Main", ("System Date", "System Time", "Date (", "Time (", "BIOS Information")),
     ("Exit", ("Exit Saving", "Exit Without", "Exit discarding", "Exit Discarding", "Discard")),
     ("Exit", ("Save & Exit", "Save Changes")),
-    ("Boot", ("Boot Device", "Boot Priority", "Quick Boot")),
-    ("Power", ("ACPI", "Power Management")),
+    ("Boot", BOOT_MARKS),
+    ("Power", ("ACPI", "Power Management", "After AC Power")),
     ("Security", ("Password",)),
     ("PC Health Status", ("Temperature", "FAN Speed")),
 )
