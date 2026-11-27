@@ -3138,8 +3138,9 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
     result: Dict[str, Any] = {
         "bios": f"Award 4.5x setup code in {source}",
         "pages": {str(i + 1): t for i, t in enumerate(titles)},
-        "note": "Values are the ROM's defaults; the STANDARD CMOS SETUP page (date, time, drives) "
-        "is not rebuilt. Images are attached to your reply.",
+        "note": "Values are the ROM's defaults; on the STANDARD CMOS SETUP page the memory "
+        "sizes, which POST measures, are left open (and a hard disk's type may show as a "
+        "number). Images are attached to your reply.",
         "screens": {},
     }
     warnings = []
