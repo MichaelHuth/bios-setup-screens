@@ -217,6 +217,13 @@ class AwardMenuBar:
         off = self._interp(Screen()).lang_offset(self._word(e + 0x0B))
         if off is None:
             return []
+        for _ in range(4):  # a script jump in front of the list: it goes on there (ASUS M2N-E
+            # SLI's SATA items, "14 90 00" and "Disabled", "Enabled" left behind it, lead to
+            # the module's common "Enabled", "Disabled" at offset 90h; they showed "[\x14\x90]")
+            if off >= len(self.lang) - 3 or self.lang[off] not in (0x14, 0x15):
+                break
+            target = struct.unpack_from("<H", self.lang, off + 1)[0]
+            off = target if self.lang[off] == 0x14 and target < len(self.lang) else off + 3
         entries, current, i = [], bytearray(), off
         for _ in range(self.seg[e + 0x0F] + 1):
             while self.lang[i] not in (0, 1):
