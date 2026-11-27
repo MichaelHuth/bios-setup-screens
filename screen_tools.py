@@ -2288,12 +2288,21 @@ def _with_post(bios: Any) -> _Screens:
     emu = getattr(bios, "emu", None)
     post = getattr(emu, "post_screen", None)
     screens = _Screens(bios.screens())
-    pages = {s.text() for _, s, _ in screens}
-    if post is None or post.text() in pages:
+    pages = {_clockless(s.text()) for _, s, _ in screens}
+    if post is None or _clockless(post.text()) in pages:
         post = getattr(emu, "cleared_screen", None)
-    if post is not None and post.text() not in pages:
+    if post is not None and _clockless(post.text()) not in pages:
         screens.post = post
     return screens
+
+
+CLOCK = re.compile(r"\b\d\d:\d\d:\d\d\b")
+
+
+def _clockless(text: str) -> str:
+    """A screen's text without its times of day (a setup page taken as the POST screen shows
+    other seconds than the same page later: Intel's Easy Setup images)."""
+    return CLOCK.sub("", text)
 
 
 POST_TITLE = "POST screen"
