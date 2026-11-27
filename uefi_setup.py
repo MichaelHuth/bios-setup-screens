@@ -57,7 +57,6 @@ def link_name(name: str) -> str:
     return RUN_TIME_NAME if name and not PRINTF.sub("", name).strip(" :-") else name
 
 
-ROWS_PER_SCREEN = BOTTOM - TOP - 1
 TAB_ORDER = ("main", "advanced", "chipset", "power", "boot", "security", "save & exit", "exit")
 # Aptio's form set titles are blank (the tab names are in AMI's setup data): named by what their
 # first form holds
