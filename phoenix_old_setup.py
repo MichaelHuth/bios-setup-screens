@@ -57,6 +57,8 @@ BOX_TITLE = re.compile(r"║[^║\n]*\b(SETUP|Configuration) (UTILITY|Utility)[^
 TITLE = re.compile(r"\*\* *(.+?) *\*\*")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 12
+ANY_KEY = re.compile(r"(?i)<?(press|hit) any key")
+NUMBER = re.compile(r"\bPage \d+\b")  # (a page number without "of n")
 # a page named by its function key in the frame: "F3...... Advanced CPU Setup", "<F1>  :
 # secondary SETUP window", "F2 ...... Shadow Option ROMS"
 FKEY = re.compile(r"<?F(\d{1,2})>?\s*(?:\.{2,}|:)\s*([A-Za-z][^║│\n]*?)\s*(?=[║│]|$)", re.M)
@@ -193,7 +195,9 @@ class PhoenixOld:
                     screen = emu.run(0xF000, 0xFFF0)
                 for _ in range(6):
                     text = screen.text()
-                    if "<Hit any Key>" in text and emu.stopped_reason in WAITING:
+                    if ANY_KEY.search(text) and emu.stopped_reason in WAITING:
+                        # (ALR Evolution, Texas Microsystems N286: the errors SETUP corrected,
+                        # in its frame, which counted as the setup)
                         emu.press_keys(SPACE, paced=True)  # SETUP's corrections (J-Bond)
                         screen = emu.resume()
                         continue
@@ -299,20 +303,30 @@ class PhoenixOld:
             out = [(frame_title(self.main) or "Main", self.main, "waiting for a key")]
             text = self.main.text()
             seen, titles = {text}, {frame_title(self.main)}
+            if first_number := NUMBER.search(text):
+                titles.add(first_number.group(0))
             for key, word in ((PGUP, "PgUp"), (PGDN, "PgDn")):
                 hint = re.search(word + HINT, text)
-                if not hint:
+                # ("PgUp=Next Menu" and "Page 1" in the frame: Texas Microsystems N286)
+                numbered = re.search(word + r"\s*=\s*Next", text) and NUMBER.search(text)
+                if not hint and not numbered:
                     continue
                 for n in range(1, MAX_PAGES):  # (the pages form a ring: ALR)
                     self.emu.restore(self.start)
                     self.emu.press_keys(key * n, paced=True)
                     screen = self.emu.resume()
                     framed = frame_title(screen)
-                    if screen.text() in seen or (framed and framed in titles):
+                    number = NUMBER.search(screen.text())
+                    if screen.text() in seen or (not numbered and framed and framed in titles):
+                        break
+                    if numbered and (not number or number.group(0) in titles):
                         break
                     seen.add(screen.text())
-                    titles.add(framed)
-                    name = framed or f"{hint.group(1)} options".title()
+                    titles.add(number.group(0) if numbered and number else framed)
+                    if numbered and number:
+                        name = f"{framed or 'Setup'} ({number.group(0)})"
+                    else:
+                        name = framed or f"{hint.group(1) if hint else word} options".title()
                     out.append((name, screen, self.emu.stopped_reason))
             self._fkey_pages(text, [], "", seen, out)
             return out
