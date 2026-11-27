@@ -504,6 +504,17 @@ def test_the_tick_count_moves_for_reads_at_its_address_not_through_a_register() 
     assert after_direct > 0 and after_indexed == after_direct  # (a memory test sees no change)
 
 
+def test_int_1ah_time_has_running_seconds() -> None:
+    # mov ah,2 / int 1Ah / mov [OUT],dh, then 40 more times into [OUT+1]
+    read = b"\xb4\x02\xcd\x1a"
+    code = DS0 + read + b"\x88\x36" + struct.pack("<H", OUT)
+    code += (read * 40) + b"\x88\x36" + struct.pack("<H", OUT + 1) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.run(0xF000, 0xFFF0)
+    first, later = memory(emu, OUT, 2)
+    assert later != first  # (Hi-Flex POST waits for this, else its setup's date is 0)
+
+
 def test_an_m6117s_registers_read_back_after_its_unlock() -> None:
     def reg(index: int, value: int) -> bytes:  # mov al,index ; out 22h,al ; mov al,v ; out 23h,al
         return b"\xb0" + bytes((index,)) + b"\xe6\x22\xb0" + bytes((value,)) + b"\xe6\x23"

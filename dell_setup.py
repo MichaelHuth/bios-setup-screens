@@ -128,6 +128,9 @@ class DellSetup:
         if IN_SETUP not in screen.text():
             raise ValueError(f"the Dell System Setup did not start (stopped: {emu.stopped_reason})")
         emu.max_instructions = 60_000_000
+        # (its System Time line ticks on every page: a clock running through INT 1Ah made
+        # the scrolled pages and the event log look changed and lost - d3000a03, gx270a07)
+        emu.rtc_frozen = True
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 
     def _keys(self, keys: list[list[int]]) -> Screen:

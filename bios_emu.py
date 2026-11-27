@@ -3714,10 +3714,13 @@ class BiosEmulator:
                 uc.reg_write(UC_X86_REG_CX, self.ticks >> 16)
                 uc.reg_write(UC_X86_REG_DX, self.ticks & 0xFFFF)
                 uc.reg_write(UC_X86_REG_AL, 0)
-            elif ah == 2:  # RTC time (BCD) from CMOS
+            elif ah == 2:  # RTC time (BCD) from CMOS, the seconds running as on the ports
+                # (AMI's Hi-Flex POST waits through INT 1Ah for the seconds to change; with
+                # them standing still it took the clock for stopped and its setup showed the
+                # date as Dec 31,1948 or 0000)
                 uc.reg_write(UC_X86_REG_CH, self.cmos[4])
                 uc.reg_write(UC_X86_REG_CL, self.cmos[2])
-                uc.reg_write(UC_X86_REG_DH, self.cmos[0])
+                uc.reg_write(UC_X86_REG_DH, self._rtc_seconds())
             elif ah == 4:  # RTC date (BCD) from CMOS
                 uc.reg_write(UC_X86_REG_CH, self.cmos[0x32])
                 uc.reg_write(UC_X86_REG_CL, self.cmos[9])
@@ -4592,9 +4595,7 @@ class BiosEmulator:
                     value |= 0x80
                 return value
             if self.cmos_index == 0x00:  # the clock runs: seconds advance as they are read
-                self.rtc_reads += 0 if self.rtc_frozen else 1
-                sec = (self.rtc_reads // 20) % 60
-                return (sec // 10) << 4 | sec % 10
+                return self._rtc_seconds()
             index = self.cmos_index & 0x7F
             if index >= 0x0E:  # (no clock register: only a program changes it)
                 if index != self.cmos_polled:
@@ -5720,6 +5721,12 @@ class BiosEmulator:
             return bytes(self.uc.mem_read(self._code_address(), 2)) == b"\xeb\xfe"
         except UcError:
             return False
+
+    def _rtc_seconds(self) -> int:
+        """The clock's seconds (BCD): they advance as they are read, by 1 per 20 reads."""
+        self.rtc_reads += 0 if self.rtc_frozen else 1
+        sec = (self.rtc_reads // 20) % 60
+        return (sec // 10) << 4 | sec % 10
 
     def _cpu_reset(self) -> None:
         """The CPU after a reset: real mode at F000:FFF0, interrupt table at 0."""
