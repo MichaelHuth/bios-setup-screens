@@ -214,7 +214,8 @@ class AwardMenuBar:
         return self.text(self._word(e + 2)).strip()
 
     def options(self, e: int) -> list[str]:
-        off = self._interp(Screen()).lang_offset(self._word(e + 0x0B))
+        it = self._interp(Screen())
+        off = it.lang_offset(self._word(e + 0x0B))
         if off is None:
             return []
         for _ in range(4):  # a script jump in front of the list: it goes on there (ASUS M2N-E
@@ -226,7 +227,11 @@ class AwardMenuBar:
             off = target if self.lang[off] == 0x14 and target < len(self.lang) else off + 3
         entries, current, i = [], bytearray(), off
         for _ in range(self.seg[e + 0x0F] + 1):
-            while self.lang[i] not in (0, 1):
+            while i < len(self.lang) and self.lang[i] not in (0, 1):
+                if self.lang[i] <= it.last_char:  # a command (and its arguments) in an entry:
+                    # MSI MS-6577's boot devices start with "13 18", a cursor move left
+                    i += 1 + it.ops.get(self.lang[i], ("end", 0, -1))[1]
+                    continue
                 current.append(self.lang[i])
                 i += 1
             entries.append(current.decode("latin-1"))
