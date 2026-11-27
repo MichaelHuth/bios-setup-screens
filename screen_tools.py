@@ -2747,9 +2747,10 @@ def _hiflex_direct_screens(path: Path, rom: bytes, pages: str | None, why: Excep
     )
     result["note"] = (
         "Values are AMIBIOS's Optimal settings, but POST was skipped: what POST "
-        "measures is missing or wrong (memory sizes 0, no drives, the CPU line), and "
-        "chipset values may differ from a real board. Pages whose item list only POST "
-        "builds are left out. Images are attached."
+        "measures is missing or made up (memory sizes and the diskette drive come from "
+        "a default CMOS, the CPU line is empty), and chipset values may differ from a "
+        "real board. Pages whose item list only POST builds are left out. Images are "
+        "attached."
     )
     return result
 
