@@ -657,11 +657,15 @@ def _trimmed(data: bytes) -> bytes | None:
     if mr_setup.is_mr_bios(data) and data[-16] == 0xEA:
         return data  # (MR BIOS V3.30 is 92 KB of ROM as it is: MR_FICU.BIO, MR_TYAN1.BIO)
     extra = len(data) % 0x10000
-    for part in (data[extra:], data[: len(data) - extra]):
+    # all of it in front, all behind, then both (Dell's .HDR: a 54h-byte "$RBU" header and 8
+    # bytes behind, PowerEdge 840's SS-A06.HDR)
+    for head in (extra, 0, *range(4, extra, 4)):
+        part = data[head : len(data) - extra + head]
         if len(part) >= 16 and (
             part[-16] in (0xEA, 0xE9) or part[-16:-13] in (b"\x0f\x09\xe9", b"\x90\x90\xe9")
         ):  # (UEFI)
-            return part
+            if head in (0, extra) or data.startswith(b"$RBU"):
+                return part
     return None
 
 
@@ -1191,17 +1195,11 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             if not images and bio and (image := _intel_bio([archive.read(i) for i in bio])):
                 return image
             headed = [i for i in archive.infolist() if _near_flash_size(i.file_size)]
-            if (
-                not images
-                and headed
-                and (
-                    image := _trimmed(  # a header in front (ASRock:
-                        archive.read(max(headed, key=lambda i: i.file_size))
-                    )
-                )
-                is not None
-            ):  # 8 MB + 4 KB)
-                return image
+            # a header in front (ASRock: 8 MB + 4 KB; Dell's .HDR: 92 bytes), the largest
+            # first: beside DLLs of such sizes in a Dell update (PowerEdge 840's payload)
+            for member in sorted(headed, key=lambda i: -i.file_size) * (not images):
+                if (image := _trimmed(archive.read(member))) is not None:
+                    return image
             for disk in [
                 i for i in archive.infolist() if _floppy_header(i.file_size) is not None
             ] * (not images):
