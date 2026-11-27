@@ -963,7 +963,7 @@ class UefiSetup:
             return "hh:mm:ss"
         return ""
 
-    def _render(self, tab: int, items: list, start: int, top: bool) -> tuple[Screen, bool]:
+    def _render(self, tab: int, items: list, start: int, top: bool) -> tuple[Screen, int]:
         s = Screen(80, 25)
         for row in range(25):
             for c in range(80):
@@ -1010,6 +1010,11 @@ class UefiSetup:
                 _write(s, 4, row, prompt[: SPLIT - 5], HILITE_ATTR if first else ITEM_ATTR)
                 if first:
                     help_id, first = it.get("help"), False
+            elif not prompt and not self._value_text(it):
+                # (neither name nor value: a hidden setting - 137 Aptio boards drew "[]"
+                # lines under their last items, Acer P01-B0L 2 under Integrated Peripherals)
+                k += 1
+                continue
             else:
                 _write(s, 2, row, prompt[: VALUE_COL - 3], HILITE_ATTR if first else ITEM_ATTR)
                 value = self._value_text(it)
@@ -1044,7 +1049,7 @@ class UefiSetup:
         ]
         for i, line in enumerate(legend):
             _write(s, SPLIT + 2, BOTTOM - len(legend) + i, line, HELP_ATTR)
-        return s, k < len(items)
+        return s, k  # (the next item: skipped hidden ones make a screen hold more items)
 
     def screens(self) -> list[tuple[builtins.str, Screen, builtins.str]]:
         """[(title, screen, note)]: each tab's first form, then the forms its sub-menus open
@@ -1064,11 +1069,11 @@ class UefiSetup:
             ]
             start, n = 0, 1
             while True:
-                screen, more = self._render(tab, items, start, depth == 0)
+                screen, start = self._render(tab, items, start, depth == 0)
                 out.append((title if n == 1 else f"{title} ({n})", screen, "static"))
-                if not more:
+                if start >= len(items):
                     break
-                start, n = start + ROWS_PER_SCREEN, n + 1
+                n += 1
             if depth < MAX_SUB_DEPTH:
                 for it in items:
                     name = link_name(" ".join(self.str(it.get("prompt")).split()))
