@@ -8,6 +8,7 @@ import time
 import types
 
 import pytest
+import unicorn
 
 import bios_emu
 import screen_tools
@@ -607,6 +608,15 @@ def test_mode_7_is_read_from_the_monochrome_page() -> None:
     assert emu.screen().text().startswith("MDA")
     emu.video_mode = 3
     assert not emu.screen().text().startswith("MDA")
+
+
+def test_memory_above_4_gb_is_a_floating_bus() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    write = unicorn.UC_MEM_WRITE_UNMAPPED
+    assert emu._open_bus_map(emu.uc, write, 0x1_0000_0000, 4, 0, None)  # (taken: no stop)
+    assert any(start == 0x1_0000_0000 for start, _end, _perms in emu.uc.mem_regions())
+    assert bios_emu._float_read(emu.uc, 0, 4, None) == 0xFFFFFFFF
+    assert not emu._open_bus_map(emu.uc, write, 0x10_0000_0000, 4, 0, None)  # (past 64 GB)
 
 
 def test_a_serverworks_board_gets_four_cnb20_host_bridges_and_the_osb4() -> None:

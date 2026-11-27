@@ -965,6 +965,14 @@ def _letters_in_font(font: bytes, h: int) -> bool:
     return same >= 0.25 * total
 
 
+def _float_read(_uc: Uc, _offset: int, size: int, _user: object) -> int:
+    return (1 << 8 * size) - 1  # (no memory there: all bits set)
+
+
+def _float_write(_uc: Uc, _offset: int, _size: int, _value: int, _user: object) -> None:
+    return None
+
+
 def _has_text(page: bytes | bytearray) -> bool:
     """A text page (character, attribute pairs) shows something: a character other than
     blank, 00h or FFh."""
@@ -2012,6 +2020,11 @@ class BiosEmulator:
         if access == UC_MEM_FETCH_UNMAPPED:  # running into nowhere: stop (a real CPU would
             self.stopped_reason = f"code ran off into unmapped memory at {addr:X}"  # have wrapped)
             return False
+        if 1 << 32 <= addr < 1 << 36:
+            # above 4 GB (PSE-36 page tables: tdrca113's AMIBIOS 7 sizes memory there through
+            # linear 40000000h): a floating bus, writes go nowhere and reads give FFh
+            uc.mmio_map(addr & ~0xFFFFF, 0x100000, _float_read, None, _float_write, None)
+            return True
         if not self.ram_top <= addr < 0xFFF00000:
             return False
         uc.mem_map(addr & ~0xFFFFF, 0x100000)  # 1 MB of "nothing"
