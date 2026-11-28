@@ -269,11 +269,12 @@ def _text_start(strings: Strings, ref: int) -> bool:
     return 0 < at < len(strings.pack) and strings.pack[at - 1] == 0
 
 
-def _options(strings: Strings, mode: int, fields: list[int], ptr: int) -> list[str]:
-    """The texts of a pick item. In PhoenixBIOS 4.0 (no pointer offset) mode 01h is a list
-    filled at run time (boot order, drive type): its last fields are a text and a CMOS
-    index, whose number as a reference would show some other setting's text."""
-    if mode == 0x01 and ptr == 0:
+def _options(strings: Strings, mode: int, fields: list[int]) -> list[str]:
+    """The texts of a pick item. Mode 01h is a list filled at run time (boot order, drive
+    type): its last fields are a text and a CMOS index, whose number as a reference would
+    show some other setting's text (PhoenixBIOS 4.0; in TrustedCore every mode 01h item of
+    24 images is a drive's Type, shown as "Keys used to view or", "FAN2:", "Cache Ram")."""
+    if mode == 0x01:
         return []
     refs = fields[7:]
     # (references step by 2, one table word each: a run stepping by 1, FF00h, FF01h, ..., is a
@@ -309,7 +310,7 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             "sub": None,
         }
         if mode in PICK and len(fields) > 7:
-            item["options"] = _options(strings, mode, fields, ptr)
+            item["options"] = _options(strings, mode, fields)
         if mode in VALUES:
             item["value"] = VALUES[mode]
         if sub and mode not in PICK + DIALOG_MODES and depth < MAX_DEPTH:
@@ -375,7 +376,7 @@ class TrustedCoreSetup:
                 fields = [_u16(template, q + 2 + 2 * k) for k in range((length - 2) // 2)]
                 q += length
                 if mode in PICK and fields and (prompt := strings(fields[0])):
-                    options = _options(strings, mode, fields, ptr)
+                    options = _options(strings, mode, fields)
                     help_text = strings(fields[1]) if len(fields) > 1 else ""
                     self.items.append({"prompt": prompt, "help": help_text, "options": options})
                 elif mode in VALUES and fields and (prompt := strings(fields[0])):
