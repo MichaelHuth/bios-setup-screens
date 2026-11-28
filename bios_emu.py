@@ -3193,12 +3193,15 @@ class BiosEmulator:
 
     def _opti895_shadow(self) -> None:
         """OPTi 82C895 (QDI V4P895P3; registers from 86Box's opti895.c): 22h bit 7 set reads
-        F0000-FFFFF from the ROM and writes the RAM, clear reads the RAM and protects it. Per
+        F0000-FFFFF from the ROM and writes the RAM, clear reads and writes the RAM. Per
         16 KB: 26h bits 0-3 C0000-CFFFF, 23h bits 0-3 D0000-DFFFF, bits 4-7 E0000-EFFFF read
         the RAM; writes unless 26h bit 5, 22h bit 4 or 22h bit 3 protects them. Unshadowed
         blocks write the RAM with 26h bit 6."""
         r22, r23, r26 = self.opti_regs[0x22], self.opti_regs[0x23], self.opti_regs[0x26]
-        pam = [(2 if r22 & 0x80 else 1) << 4] + [0] * 6
+        # (F0000-FFFFF stays writable with 22h bit 7 clear, though 86Box protects it: the
+        # 82C802G's AMI WinBIOS of 07/25/94 calls with SS = F000h right after, and its return
+        # address was lost)
+        pam = [(2 if r22 & 0x80 else 3) << 4] + [0] * 6
         groups = (r26 & 0x0F, r26 & 0x20, r23 & 0x0F, r22 & 0x10, r23 >> 4, r22 & 0x08)
         for b in range(12):
             read, protect = groups[b // 4 * 2] >> b % 4 & 1, groups[b // 4 * 2 + 1]
