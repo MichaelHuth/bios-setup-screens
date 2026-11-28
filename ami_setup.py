@@ -95,6 +95,7 @@ def menu_items(screen: Screen) -> list[str]:
 
 LOAD_DEFAULTS = {"bios": 0x4000, "power-on": 0x4100}  # F6 / F7 on pages that offer them
 YES = 0x1559
+SPACE = 0x3920
 
 
 def setup_screens(
@@ -106,6 +107,8 @@ def setup_screens(
     shows the values of the emulated, mostly empty CMOS instead)."""
     colors = [F2] * max(0, color)
     main, reason = capture(rom, colors)
+    if TABBED in main.text():
+        return _tab_screens(rom, colors, main, reason, defaults)
     out = [("MAIN MENU", main, reason)]
     items = menu_items(main)
     if pages is None:
@@ -128,3 +131,35 @@ def setup_screens(
                     screen, reason = loaded, r2
             out.append((items[p - 1], screen, reason))
     return out, items
+
+
+# a menu-bar setup on a classic core (BUBios 2.1 of 2026 on AMIBIOS 11/11/92: Summary,
+# Standard, Advanced, Chipset, Tools, Exit; Tab moves to the next page, Esc back to Summary)
+TABBED = "Tab/Shift-Tab:Page"
+DEFAULT_ITEMS = {"bios": "Load BIOS Setup Defaults", "power-on": "Load Power-On Defaults"}
+
+
+def _tab_screens(
+    rom: bytes, colors: list[int], main: Screen, reason: str, defaults: str
+) -> tuple[list[tuple[str, Screen, str]], list[str]]:
+    lines = main.text().splitlines()
+    bar = next((line for line in lines[1:4] if "Summary" in line), "")
+    tabs = [t for t in re.split(r"\s{2,}", bar.strip(" ║│")) if t]
+    shots = [capture(rom, colors + [KEYS["tab"]] * n) for n in range(1, len(tabs))]
+    # the defaults are loaded on their tool page (Enter, Y, Enter, a key for "Default values
+    # loaded. Press any key to continue", Esc back to Summary), then the pages are read again
+    item = DEFAULT_ITEMS.get(defaults)
+    for n, (screen, _) in enumerate(shots, 1):
+        entries = [line.strip(" ║") for line in screen.text().splitlines()[4:20]]
+        entries = [e for e in entries if e]
+        if item and item in entries:
+            start = colors + [KEYS["tab"]] * n + [KEYS["down"]] * entries.index(item)
+            start += [KEYS["enter"], YES, KEYS["enter"], SPACE, KEYS["esc"]]
+            again, r2 = capture(rom, start)
+            if r2 == "waiting for a key" and "Default values loaded" not in again.text():
+                main, reason = again, r2
+                shots = [capture(rom, start + [KEYS["tab"]] * k) for k in range(1, len(tabs))]
+            break
+    out = [("MAIN MENU", main, reason)]
+    out += [(tab, screen, r) for tab, (screen, r) in zip(tabs[1:], shots)]
+    return out, tabs
