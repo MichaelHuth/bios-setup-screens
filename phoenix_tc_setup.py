@@ -27,6 +27,7 @@ order of their records, several screens in a row.
 
 from __future__ import annotations
 
+import re
 import struct
 from collections.abc import Iterator
 
@@ -42,6 +43,10 @@ PTR = 4  # (pointers in _T00 count from the end of its section header)
 MIN_RECORDS = 10  # (a chain of records shorter than this is taken for chance)
 MAX_DEPTH = 4  # sub-menus followed
 ROWS = 17  # items per screen (rows 4-20)
+# a prompt the BIOS writes at run time: a field of one digit (pc-m3, 7tewh1: Main's third and
+# fourth drives, "22222222222222222222" and "33333333333333333333")
+RUNTIME_NAME = re.compile(r"(\d)\1{7,}")
+RUNTIME_PROMPT = "(named at run time)"
 TITLE_ATTR, BAR_ATTR, BAR_SEL_ATTR = 0x1F, 0x17, 0x71
 BODY_ATTR, ITEM_ATTR, VALUE_ATTR, SEL_ATTR = 0x70, 0x71, 0x71, 0x1F
 HELP_ATTR, KEYS_ATTR = 0x70, 0x30
@@ -309,6 +314,8 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             "mode": mode,
             "sub": None,
         }
+        if RUNTIME_NAME.fullmatch(item["prompt"]):
+            item["prompt"] = RUNTIME_PROMPT
         if mode in PICK and len(fields) > 7:
             item["options"] = _options(strings, mode, fields)
         if mode in VALUES:
@@ -509,9 +516,13 @@ class TrustedCoreSetup:
         for title, items in self.menus:
             out += self._pages(title, items, title)
         for title, items in self.menus:
+            unnamed = 0
             for depth, item in _walk(items):
                 if item["sub"] and depth < 2 and any(_settable(it) for it in item["sub"]):
                     # (a dialog - Save Changes, a password - is a box, not a screen)
                     name = item["prompt"].rstrip(":").strip() or title
+                    if name == RUNTIME_PROMPT:
+                        unnamed += 1
+                        name = f"{title}, entry {unnamed} {RUNTIME_PROMPT}"
                     out += self._pages(name, item["sub"], title)
         return out
