@@ -51,6 +51,12 @@ SCHEME_BASE = re.compile(
 DEFAULT_SCHEME = [0x1F, 0x1E, 0x4F, 0x1F]
 ITEM_SIZE = 0x19
 MAX_ITEMS = 64  # (a STANDARD CMOS SETUP table: 46 items on 2A69KM2R, see pages)
+# a page whose frame prints no title (the setup writes the chosen entry's name there at run
+# time: AOpen AX59Pro's STANDARD CMOS SETUP and BIOS FEATURES SETUP) is named by its items
+CONTENT_TITLES = (
+    ("STANDARD CMOS SETUP", ("Halt On", "Date (mm", "Time (hh", "Video", "Drive A")),
+    ("BIOS FEATURES SETUP", ("Virus Warning", "Boot Sequence", "Typematic", "Quick Power")),
+)
 LABEL_MARK = 0xFF00  # a label word from here on: the row's label is in the extension module
 
 # Handlers are recognized from their disassembly (first instructions joined with " | "), so the
@@ -509,6 +515,10 @@ def setup_page(
     it = _make(data, screen)
     screen.fill(0, 0, 79, 24, it.attr)
     it.run(script)
+    if not _frame_title(data, table) and (named := _content_title(data, table)):
+        # (the title row the setup fills at run time with the chosen entry's name)
+        col = (80 - len(named)) // 2
+        screen.write(col, 1, named.encode(), screen.attrs[1][col])
     marks = [struct.unpack_from("<H", seg, e + 2)[0] for e in range(start, end, ITEM_SIZE)]
     page_labels = _page_labels(labels or [], [m - LABEL_MARK for m in marks if m >= LABEL_MARK])
     items, first = [], True
@@ -585,20 +595,48 @@ def pages(data: bytes) -> list[tuple[int, int, int]]:
             page_title(data, (s, e, sc))
         ):
             standard.append((s, e, sc))
+    framed = {_frame_title(data, t) for t in tables} | {_frame_title(data, t) for t in standard}
     for s, e, sc in tables:
         if (s, e, sc) in standard:
             continue
         labels = [struct.unpack_from("<H", seg, x + 2)[0] for x in range(s, e, ITEM_SIZE)]
         if sum(1 for p in labels if _label_text(seg, p)) >= (e - s) // ITEM_SIZE // 2:
-            # a real page has a title in its frame script; random data matching the table
-            # layout does not
-            if not page_title(data, (s, e, sc)).startswith("page F000:"):
-                out.append((s, e, sc))
+            # a real page has a title in its frame script (or items that name it); random
+            # data matching the table layout does not
+            title = page_title(data, (s, e, sc))
+            if title.startswith("page F000:"):
+                continue
+            if not _frame_title(data, (s, e, sc)) and title in framed:
+                continue  # (named by its items after a page that names itself)
+            out.append((s, e, sc))
     return standard[:1] + out
 
 
+def _content_title(data: bytes, table: tuple[int, int, int]) -> str:
+    """The name of a page whose frame has no title, by two or more of its item labels
+    (CONTENT_TITLES), or ""."""
+    base, _, _ = _find(data)
+    seg = data[base:]
+    start, end, _ = table
+    labels = " | ".join(
+        _label_text(seg, struct.unpack_from("<H", seg, e + 2)[0])
+        for e in range(start, end, ITEM_SIZE)
+        if struct.unpack_from("<H", seg, e + 2)[0] < LABEL_MARK
+    )
+    for title, keys in CONTENT_TITLES:
+        if sum(1 for k in keys if k in labels) >= 2:
+            return title
+    return ""
+
+
 def page_title(data: bytes, table: tuple[int, int, int]) -> str:
-    """The page title from the frame script (the first all-caps text it prints)."""
+    """The page title from the frame script (the first all-caps text it prints), else from
+    its items (_content_title)."""
+    title = _frame_title(data, table)
+    return title or _content_title(data, table) or f"page F000:{table[0]:04X}"
+
+
+def _frame_title(data: bytes, table: tuple[int, int, int]) -> str:
     screen = Screen()
     _make(data, screen).run(table[2])
     titles = [
@@ -614,7 +652,7 @@ def page_title(data: bytes, table: tuple[int, int, int]) -> str:
     named = [t for t in titles if t != "CMOS SETUP UTILITY"]
     if named or titles:
         return (named or titles)[0]
-    return f"page F000:{table[0]:04X}"
+    return ""
 
 
 def main_menu(data: bytes) -> tuple[Screen, dict]:
