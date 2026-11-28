@@ -562,6 +562,19 @@ def test_the_pic_reads_in_service_after_ocw3_and_ends_a_nested_timer_first() -> 
     assert emu._in(emu.uc, 0x20, 1, None) == 0
 
 
+def test_a_century_of_20_set_by_post_brings_the_clock_into_2000() -> None:
+    # mov al,32h / out 70h,al / mov al,20h / out 71h,al
+    code = b"\xb0\x32\xe6\x70\xb0\x20\xe6\x71" + HALT
+    cmos = bytearray(128)
+    cmos[9], cmos[0x32] = 0x94, 0x19
+    for date, year in ((b"06/12/00", 0x00), (b"01/03/93", 0x94)):  # (a 1993 BIOS: no century)
+        image = bytearray(rom(code))
+        image[-11:-3] = date
+        emu = bios_emu.BiosEmulator(bytes(image), cmos=bytes(cmos))
+        emu.run(0xF000, 0xFFF0)
+        assert (emu.cmos[0x32], emu.cmos[9]) == (0x20, year)  # (not 2094)
+
+
 def test_a_classic_ami_setup_in_the_lower_64_kb_runs_at_e000() -> None:
     # the setup entry at E000:0100, then: mov ax,B800h / mov es,ax / mov byte es:[0],'E'
     image = bytearray(0x20000)

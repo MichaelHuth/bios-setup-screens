@@ -1364,6 +1364,10 @@ class BiosEmulator:
         self.timer_irq, self.timer_slice = timer_irq, TIMER_SLICE
         rom = _boot_sum_skipped(rom)
         full_rom = rom[-0x100000:]  # the whole flash chip is seen at the top of the 4 GB space
+        # a BIOS of 1996 or later by its date at F000:FFF5 ("mm/dd/yy"): 20h written to CMOS
+        # 32h is its century (Mylex's of 1992-93 write 20h there and show "Year 19xx")
+        stamp = re.fullmatch(rb"\d\d/\d\d/(\d\d)", rom[-11:-3])
+        self.late_bios = stamp is not None and not 50 <= int(stamp.group(1)) < 96
         # hints: unpacked modules of a compressed BIOS, searched for its chipset's PCI IDs
         self.pci_devices = _pci_devices(rom + hints)
         if host_id and (0, 0) not in self.pci_devices:
@@ -5343,6 +5347,16 @@ class BiosEmulator:
         elif port == 0x71:
             self.cmos[self.cmos_index & 0x7F] = value & 0xFF
             self.cmos_polls = 0
+            if (
+                self.cmos_index & 0x7F == 0x32
+                and value & 0xFF == 0x20
+                and self.cmos[9] >= 0x80
+                and self.late_bios
+            ):
+                # the century set to 20 as POST loads its defaults, with the emulated clock in
+                # the 1980s-90s: a clock that lost its battery reads year 00 by then (Hi-Flex
+                # boards of about 2000 showed "Fri Jan 01,2094")
+                self.cmos[9] = 0x00
             if self.cmos_index & 0x7F == 0x0B and value & 0x40 and self.timer_irq:
                 self.rtc_pending = True  # periodic interrupt on: the first one comes soon
                 self._want_hook("irq0_hook")
