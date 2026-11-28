@@ -177,7 +177,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dvllc208-64138180021cc235302846.rom",
   "screens": 9,
-  "text": "902a11cc03c72bb1"
+  "text": "08b6011f84c5275b"
  },
  "01cfa3f685a9c10d6702c1b9c4f6e010c08d60fbe65c6704dd57847562251483": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -249,13 +249,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "l7vmm3-040223-6262b84aacf4a079946412.exe.bin",
   "screens": 9,
-  "text": "60073e77c11f3b1f"
+  "text": "54baac3d66fcb844"
  },
  "02880b32c237b2601a76e65a76c89a849dd87d0356ceebd3b1d89be0a675d880": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "m27c1001-at-dip32-67a27a6172276987249687.zip",
   "screens": 3,
-  "text": "30c62548632e4fa3"
+  "text": "7e182ffe2a195494"
  },
  "028c25c67a633110927bcac1813aef134c1d2f7d9831c840ae233514e3ed3a40": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -545,7 +545,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "asus-p4p800-f-bios-62221c728c3cd665517733.zip",
   "screens": 10,
-  "text": "fbe0a2f8d5b64662"
+  "text": "7f3cc68801854628"
  },
  "04f4b871aeabc5f11b30bfbdc1efb541fc4482a22681be48c674be1cacaa0f23": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -671,7 +671,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "1010-001-630ddd0e938ce401347026.zip",
   "screens": 10,
-  "text": "467a4b892d94ec76"
+  "text": "3cca1b95d26fc9b6"
  },
  "05d79d5a01e8c533b864c8f003b7bee86b57ae2a11214de137668cf41ecb1456": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -795,7 +795,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c7x99oc8-615-69e50fec8d2af791000744.zip",
   "screens": 9,
-  "text": "4780b6436e033686"
+  "text": "cf597b3d9772a5a9"
  },
  "06b6e64138a3f1c6449e72cd76bdc0e7c2b23ccb8e0f7a01ac8d20893ff4f83b": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -824,8 +824,8 @@
  "0714a3d33e2abff47f5998f3d92fc3561b5f8ea4d9716e86d2a9aff0f166b548": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "n2v3102e-69792a4dc6958547787576.exe.bin",
-  "screens": 2,
-  "text": "e38fff4eb878badb"
+  "screens": 4,
+  "text": "077711210d06f23c"
  },
  "071653186a4b6293a5c3b2dbd3810b5e30932968dae830b31b73f87c9cf7fc8b": {
   "bios": "early Award Modular BIOS (v3.x-4.50, before the screen scrip",
@@ -873,7 +873,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "qiyida-e5-a99-q85-stock-6a0f3cd896bc1701148209.rom",
   "screens": 9,
-  "text": "e3733180559012b5"
+  "text": "a392b3e24617066b"
  },
  "07743158b9ecec40f326a596e5f3c81727bf864fbc29c253c974de4cf280f613": {
   "bios": "Award 4.5x setup code in file",
@@ -891,7 +891,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "cti386-6a67969523523092970080.zip",
   "screens": 3,
-  "text": "34f9ba8deafb486f"
+  "text": "5929e3251afc196d"
  },
  "0784c6da8daad5bcc3aae09ac2e2faf931ac386cdd74f52e17122483730e3e52": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -1180,8 +1180,8 @@
  "0a14654758c77c125cfead8455512aad486d51c70bdfc97f0813b4e31cd5e504": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "pc60-1-36-03-65284c64db271948548279.zip",
-  "screens": 2,
-  "text": "23bcefda745ae5eb"
+  "screens": 3,
+  "text": "260e57d2f8cdb580"
  },
  "0a1707d2522d1bbc88a547871e7b6f21fdd303414df108df2699f01c625e1ef6": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -1375,7 +1375,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ami-286-c-and-t-neat-bios-enet-1230-043089-k0-6a4d8a4488c62515905885.zip",
   "screens": 3,
-  "text": "dcc73e2cade024f0"
+  "text": "1f868f1e4890672f"
  },
  "0ba47f5e667e0eb73ebff3b3fb1c3f1e9cd8386bc487a20159eccf8f8136c08e": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -1453,7 +1453,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "2hlm001-63c01abc3ddb8319794973.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "0c3e89459860cd84bdad75403229af74679a831cc1a42b22082918cb6158d868": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -1589,7 +1589,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "dsba3239-64006ac4eb05e075789332.rom",
   "screens": 9,
-  "text": "5867b67c184e6ba1"
+  "text": "c838859ced5576c0"
  },
  "0db08171caab9cbe112849ccc9c748868aadf2f6c45f2d26e3e4377f2beb37b1": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -1641,7 +1641,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1194-v4-06-r1-09-1194-4-06-1-09-683b069185319789021978.exe.bin",
   "screens": 9,
-  "text": "0cabed3dd1b83ae6"
+  "text": "d3612b2b771db8b5"
  },
  "0e3c754e1fc38a4971662a0781c07eb953856bc6cfdf4186acb96f4fdf9f5a4f": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -1877,7 +1877,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99-gaming-d4-69e52599bba24869573710.zip",
   "screens": 9,
-  "text": "5454a6cab9225432"
+  "text": "9f8a2e2a515b6aac"
  },
  "100b96d60f405e8f1cdcea41ecd0dcef933188a6cf9a047461c030a4c874f2ff": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
@@ -2107,7 +2107,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "a780121-65214b96bc2df496650190.zip",
   "screens": 9,
-  "text": "2b1172a3793a4b5c"
+  "text": "811eed3f268f6a62"
  },
  "11753b814fb0059105bc74e8475a462103665793066e52d6eec6574ba2d2c66b": {
   "bios": "Award 4.5x setup code in LHA module '2a59gpn9.BIN'",
@@ -2179,7 +2179,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "s4882-e108-66ad474dbb74d944183974.zip",
   "screens": 9,
-  "text": "6bb86230d068a61e"
+  "text": "3ae9b49b1a9ed936"
  },
  "12103cbf1d8c06c75101a59eb70df73d50299c4e5baf95af77fd1b44a659b3ee": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -2213,13 +2213,13 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp35105-64981d8208931815206688.exe.bin",
   "screens": 10,
-  "text": "65926e6690ee3860"
+  "text": "e5ed18252081ef62"
  },
  "125c3f8c318fa287e9080550cfd31e0fc85d6ff1e1d6fd6a3965ab7649922c35": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c7920-65ef631390680151988395.zip",
   "screens": 9,
-  "text": "c1b461255bc4bc33"
+  "text": "09254f20d327f582"
  },
  "1269f38c2cfeae8a00f8ec93df947050f74e47ec27530ad898c71e534f408a2b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -2379,7 +2379,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "1002-6499beb4e48fa532658231.zip",
   "screens": 10,
-  "text": "1569b27860379775"
+  "text": "03af3bcca2d8ba76"
  },
  "140152fd4a0d85001809cf475ee201ff631f83028b061748fd93ec39da329148": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -2457,7 +2457,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "702355c-65ca80514009e324264310.zip",
   "screens": 2,
-  "text": "89a0dc7315240b91"
+  "text": "8f2cfe3d416c3978"
  },
  "14d660362d38d3027e68d71890ca6fb88e864bff66cdfc9e0e46ac7d0f2b9e4c": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
@@ -2681,7 +2681,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "unknown-mini-at286-g2-206-63e57843c32d3642155844.zip",
   "screens": 2,
-  "text": "4b31a3366a705fd3"
+  "text": "15cf677b13144b7f"
  },
  "16976c70e0cbee316db268f7f5ea5c193fa3fbbfce8323ff7a87ad0126442c4a": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -2769,13 +2769,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "motherboard-bios-ga-6cxb7-p5-6238e02b35902361124712.exe.bin",
   "screens": 8,
-  "text": "d5c44965f67089ae"
+  "text": "e6f8daf097556a73"
  },
  "1741c0cce3bd8ba4751a5d2809ef6b6aa915293cd6df1809bc5a9758e00fb75f": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99m-g-d4-argb-6858d945c6fd2699513541.rar",
   "screens": 9,
-  "text": "039bf0e092a65a4c"
+  "text": "e1f111059a12601a"
  },
  "17490f473a37cbfb2fd5d27a91ee58712d6c01515a46f7017a1c485eefe158e0": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -2799,7 +2799,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "2702-6500a3d29faee569721637.zip",
   "screens": 10,
-  "text": "e9fbaed78c0c06ab"
+  "text": "a6143701f9288e61"
  },
  "179aab24ff1723cc8ac14028656c0a8d8e25f8fd2f73b0d5f8d2d8cf4eba14ea": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -2969,7 +2969,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "a8vese10-650a24bec338c096489673.zip",
   "screens": 10,
-  "text": "20024483e51a8750"
+  "text": "92557601483836ad"
  },
  "191d6c9d5560c318b518162edcd6c3b1d18c1b74523c2c826fabfa6edd0babed": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -3099,7 +3099,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "purca160-66a667e44da83402631026.zip",
   "screens": 9,
-  "text": "7c4a81f27fb0d322"
+  "text": "c448a1641ccedd8f"
  },
  "1a06d9ce5d7e5616ccb1a67d762cc019926255679e2d4be7ec5c70635d0fff26": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -3207,7 +3207,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "vt3364-es-62596032d8c59923960469.zip",
   "screens": 9,
-  "text": "805d8c012d176d11"
+  "text": "d480719e24285db5"
  },
  "1b0f5a2f1c13d73a960ae07994428d4d252a4fe878e102799b90741a49101b0d": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -3301,7 +3301,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "server-bios-7a8dw-f5-65b3661929291167199897.zip",
   "screens": 9,
-  "text": "e7b86329c0a98de2"
+  "text": "a58fd318ec6d80fa"
  },
  "1c3497f4f4ba133535963d808118e091a106572024290dae612f8d312059b763": {
   "bios": "UEFI firmware (AMI Aptio, ASUS), setup pages read from the i",
@@ -3515,7 +3515,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "1301-6499bf92dd92e633432575.zip",
   "screens": 10,
-  "text": "8ea842ef5cd3f424"
+  "text": "bf5fd0be82d34462"
  },
  "1e0a9c103625e9a046c905041ce507032adce5be1c4cc4b46c7ee484f21bf884": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -3647,7 +3647,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "010425-6547d06dd6cbe508580895.zip",
   "screens": 8,
-  "text": "f6f3964462bcddea"
+  "text": "8a6f010adbaeee6f"
  },
  "1f27811f8cc36349e2888ec2082d37a801e526d8454c5831dcee602e4a391c96": {
   "name": "V7VEGA_V7_VEGA_CL-GD5422_5426_5428_1.30_C000.ROM",
@@ -3707,7 +3707,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "702430d-5fb37feda732b436784406.zip",
   "screens": 2,
-  "text": "5b9c16fea0920403"
+  "text": "66392c6612a3e0bb"
  },
  "1f942017e723b2aaf5427cb939019b0cf5fa86accfce71215ea35259843dd2cd": {
   "bios": "Award Medallion BIOS 6.0: items from the system BIOS, texts ",
@@ -4101,7 +4101,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1327-v4-06-r1-08-4-06-1-08-66fafa68c6772398661903.exe.bin",
   "screens": 9,
-  "text": "0cabed3dd1b83ae6"
+  "text": "d3612b2b771db8b5"
  },
  "22b7387dbf61a07a1d2d89e140e7c952cae745d72ed1742343ae433bb9367ae6": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -4119,13 +4119,13 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c74i31-65ef53c50b625246505006.zip",
   "screens": 9,
-  "text": "9fac5c4c7788acf9"
+  "text": "ccd1b0845d58a736"
  },
  "22c7682c3a8166baef6f24c13c464518d924edba7c98a022ff53296c11036ecc": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "020729s-6352fc9a361e3777516739.zip",
   "screens": 9,
-  "text": "415cc380cdae41f9"
+  "text": "47bbad7314504f86"
  },
  "22d2adb41052bae85257a83dfaa3dd26e6db69b65e50135ab5d4b4d965271d44": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -4159,19 +4159,19 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-a75m-ds2-v-3-0-fa-680fda3b352d6718542801.exe.bin",
   "screens": 9,
-  "text": "330a39cb06385ddf"
+  "text": "d075292ac0bbae01"
  },
  "231a349e10a23d8edf93685ba8a29e1a37bfe59756a0d6a290a2d767093c40cc": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "hed0033-62e59786082fe238210608.rom",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "231f04b2d5c4ad8ec2a95b3f40194e5a0149c4c8bd25b81c4010f1973af2e9f5": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "fts-flashbiosupdatedisk-406106-28895-65bce58b0894f614597334.exe.bin",
   "screens": 9,
-  "text": "b71c00519aac8f02"
+  "text": "870574b7a06221ee"
  },
  "232a8b1769c64c1971375e7b90c983ac9d1d216a2651f5b7f848d11e2e7e162a": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -4211,7 +4211,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "fts-flashbiosupdatefordeskflashd1526v406r1-406108-31018-62b1d6133abb6777011519.bup",
   "screens": 9,
-  "text": "771c3e73f9408121"
+  "text": "68a16d72869a971e"
  },
  "236a95bc414510fc51ff9fbe11395db1b0ae99c65e5538c210c97a98a9008f3a": {
   "name": "mv035d-072594-664f70b96a863241928631.zip",
@@ -4355,7 +4355,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "laser-l286-3-5f562d82c10cc351861257.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "24c4983bb50de6b4f22d4b284cf6fe22067a0bc506eb9e2a9ede56f97ddedbaa": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -4453,7 +4453,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dk8s179-64b6a28925031104848641.exe.bin",
   "screens": 9,
-  "text": "876adbea22b2b642"
+  "text": "be99ee87b868db19"
  },
  "25ded241232a2446b8049d19ca63b06ce3773f9904b0f57258d3667dc469ee39": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -4519,7 +4519,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "server-bios-7tewh1-f10-6a859edf26c12898116867.zip",
   "screens": 9,
-  "text": "dacc91fa0656228c"
+  "text": "39106cf327f51f1c"
  },
  "2652745ac0fba314e45f6e51bb661657aeec07f2aaf0734c27b09a835c7566c8": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -4573,13 +4573,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "tx531103-61b0018ad2b3e879080194.zip",
   "screens": 8,
-  "text": "c300cadda180c295"
+  "text": "be32f08e4a456c5c"
  },
  "26b5259f1112018727efd5cc79dd8d724e78645132a9080d1d06ed89a2634253": {
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "67c15-651f13aa614da001616929.rom",
   "screens": 9,
-  "text": "8bf3a6b991e71163"
+  "text": "e92df6481fbd5f8c"
  },
  "26bb73d5b233eb5ce5c56c942894fe8de8185ee91c84b4aba1b1d49584c463f5": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -4651,7 +4651,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "p4c2401.zip",
   "screens": 10,
-  "text": "aca7baee5114ec18"
+  "text": "cb9dd5a556d9a0ee"
  },
  "27259ed8588e0f20909abcb0159e67766ef07809a75f392393cd037f1a188c2b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5115,7 +5115,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "aio45-6273da00a2478839993884.exe.bin",
   "screens": 7,
-  "text": "d5150cfa01d85503"
+  "text": "c243749287888051"
  },
  "2b45710cb2376fb345656c206aae7ea5a0fc0f403feb7e7637547ee91a6c2f6a": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5197,7 +5197,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "caf-prolite-286-16-63f7d3523c6bc007205344.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "2bf009863afa46b8068fffac558ed6dbbd5d5e2bcfeac42bcedbd57e407fa239": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5221,7 +5221,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-f2a78m-dashv-f3d-6898e5212cbc9645078007.zip",
   "screens": 9,
-  "text": "ee285d9fd10481aa"
+  "text": "1103d33e283966bd"
  },
  "2c21afacfaba237bb19f1c36dd2eff9803fa61c586471e907f82e44391e74cdd": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -5291,7 +5291,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "a3805-67ddca2005f88131885371.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "2d2b38aa496b48dfaa637b41208000716be4d690d60181417c34c591ea2d37c8": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5321,7 +5321,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "m572-990224s.zip",
   "screens": 9,
-  "text": "24621e5b5fa42402"
+  "text": "b5ee698747613316"
  },
  "2d62b410f3898fd56b92c6a65b4da7ac60a3b2f130cd2cfc217652791c9f5a9d": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5363,7 +5363,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "a8n-e-te-0202-680e495b096a6767181933.zip",
   "screens": 9,
-  "text": "d8693c30da9c7ddc"
+  "text": "95b78df1df9a67be"
  },
  "2d90a0786b6b76411fbd0f7ceb98b514245f387b1ec42ed9c6a4a577f29bbae6": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5433,7 +5433,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386-sy-011-61e15ed0db1eb349425996.zip",
   "screens": 3,
-  "text": "66911680bedbc30b"
+  "text": "19b8af628fd1dd56"
  },
  "2e06b260d8f5ddd10916bd4e00c5a2c69c9334f4149296035f21fc1d0d015b4a": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -5463,7 +5463,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "3300a-021099-62876e9d94efd588210101.zip",
   "screens": 9,
-  "text": "7b9713e05b140a28"
+  "text": "4c23220414adb9f3"
  },
  "2e21d9ffc16bc036df295b1206ad82e3f20d93c4e735fcd8bcd9bfafba04080e": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -5475,7 +5475,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c7520-65ef57954df4b782353269.zip",
   "screens": 9,
-  "text": "1f08bda301ae2b01"
+  "text": "9dd3c178878b661e"
  },
  "2e2db0c34248ed088b65bf689ca927d36ff65b4a571b99254035d97096c19177": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -5499,7 +5499,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "siig-16n-4528-67347c7ab5a1c756587576.7z",
   "screens": 3,
-  "text": "0a869bab33c2ea1b"
+  "text": "f117c5a1f7a3aaae"
  },
  "2e49dd1563355db61262f400a2d9cb00472c9b5f21da4cf05b2c8800702ad312": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5645,7 +5645,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "mst-1267-a-655a5171bda34731384078.zip",
   "screens": 3,
-  "text": "66911680bedbc30b"
+  "text": "19b8af628fd1dd56"
  },
  "2f92c4579ca89c04d3641fbe575a4e1221ee5eb397a0de6798744a0f24584e50": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5657,7 +5657,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "011119s-64df2ca9d8331119601354.zip",
   "screens": 9,
-  "text": "784163125ad9d58b"
+  "text": "5cd6f5651874fb83"
  },
  "2fc4291bbde76c6145490807d79398e865f69d5f4d3148eda58906cc5cb662ef": {
   "name": "coreboot-dg43gt-20230820t0004-31cc07a4b1953740c7d538b534e89911-rom-64e914eb7d18b231370541.zip",
@@ -5765,7 +5765,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp49108-651bc6284778c544696180.exe.bin",
   "screens": 10,
-  "text": "01e1825ec3eea104"
+  "text": "0694c85e52c11732"
  },
  "30710dcabf9f34fc3583a9f21e7ee28a6ca499bbcaca62a4fedf7b2fa60264a5": {
   "name": "3246-5fa2819a96b67074231532.bin",
@@ -5937,7 +5937,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "ie18r18-64e9fc200b399875235389.zip",
   "screens": 5,
-  "text": "330259a9a5d3c60a"
+  "text": "e5306cada8026910"
  },
  "320bdcbf7f6171849ba4e0c9c5f0a113ff641cc898f41dad287a471f0e336fb0": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -6035,7 +6035,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "m2n-e-sli-1301-6509990b29c6f724151724.zip",
   "screens": 10,
-  "text": "81019cc57feeb89a"
+  "text": "adcc829541b56642"
  },
  "3265bb3208dea2e21eb25aa1023f014b8ea344cfb38904e6bb818ab31cdc6b46": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -6053,7 +6053,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "s7a23c01-6376324b4e9fc522573917.rom",
   "screens": 3,
-  "text": "1b7a4cc4e38956b4"
+  "text": "173bbb06eb614853"
  },
  "32810672dfadc67ef74ad0b10bc90e0520eca0382c3963d1885921e6fba1ae9b": {
   "bios": "Award 4.5x setup code in LHA module '2a5ihd49.BIN'",
@@ -6135,7 +6135,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "zeos-386-16-bios-61c472e80462d668451218.zip",
   "screens": 2,
-  "text": "d66a1ddb7d95c431"
+  "text": "986de7752e497d31"
  },
  "331c1350cd964a22f598f77200f9b982ea5ade66f7724dcd0b6189cb45b1c03c": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -6477,7 +6477,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "esp-u4811-62344bbd70bd2137543938.ami",
   "screens": 2,
-  "text": "5147269bb37f145d"
+  "text": "2e1ca323be125443"
  },
  "35aaf071e8f7edc77b35eda5a734faf7f7ad2ddce6a8489846267571c5a9aaa4": {
   "bios": "UEFI firmware (AMI Aptio, ASUS), setup pages read from the i",
@@ -6577,7 +6577,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "auva-computer-baby-286-bam-12-s2-61cd77ccd6f18641262874.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "366d08f742d0ab2a5d0726d915c19da0d185712961f8e85cdb1aa5365cfc4060": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -6961,13 +6961,13 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "caf-technology-neat-286-ami-bios-dnet-1115-043089-kx-6a76d9e0b9be1409643689.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "3958859eb1a81ceb01bc25878b0b32e5e87b805abfa2a7548560b25c081ca1c1": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "w1641v11-63714a9daebba061464380.exe.bin",
   "screens": 8,
-  "text": "3557c71226be63ea"
+  "text": "6c1f0c1832d2023d"
  },
  "396a17fb8ba3e7d0d1489cf5bbbacf0a46efd7616927637e4c7fa6e88764279c": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
@@ -7039,7 +7039,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-b75m-d3p-f7-6ae0a75b22c6e398049581.exe.bin",
   "screens": 9,
-  "text": "a8b60cb77880f41e"
+  "text": "dabec63790c7fc13"
  },
  "3a16490edc84dc263839e096c5120e0f80157ceeefdbb351119eb0cb4595af26": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -7219,7 +7219,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "cy-353-v2-386-bios-ami-61db3cd562e40173150186.bin",
   "screens": 3,
-  "text": "6996ee341ab442a4"
+  "text": "8a5afafad6f5c432"
  },
  "3b6a2ccd03095c443bf59c94bf799bc97325f77b176edd79f935347f7ce2e998": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -7711,7 +7711,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "m560-rev-4-1a-at29c010a-63ac2e9d989d3504291084.zip",
   "screens": 8,
-  "text": "d288ef7dfd2517a1"
+  "text": "b61dfc16c65b0e41"
  },
  "3fffcb698e803948ecfeded2ea0249a227a59ddfdd8286fb3eeb383e29eb84a8": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -7723,7 +7723,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dal3035-641b62874ce7c930780218.rom",
   "screens": 9,
-  "text": "d903dc1ca07c508a"
+  "text": "0f812215324b8947"
  },
  "40211ebbb04764aa7182d9f37ce29c8dda7c6c1d400f817fe039eeb098c79df8": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -7769,13 +7769,13 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "msmt3seg-69365ebdb4645499628672.bin",
   "screens": 9,
-  "text": "c9d312b5433a70c0"
+  "text": "0f131a33f9d64850"
  },
  "407a668b6cd2ea447cbb6cef04a4589a560f1ec463528631a0b96e71609bd851": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "dec-pc400mt-614f234526b8a424179434.bin",
-  "screens": 2,
-  "text": "5a94af7d9a76ed45"
+  "screens": 4,
+  "text": "010283db31159dbf"
  },
  "408512d84c774a4510c8d24a688234ab6588502b4f2c2a3f77ea77285af67a01": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -7889,7 +7889,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "a6339v15-613c98bf7500d817460701.exe.bin",
   "screens": 8,
-  "text": "8cf6cd8c5371c471"
+  "text": "1bb8d499935db9fd"
  },
  "416db94fda918c7732be31304575e5fd1861eaf2994498109cb3d5df409e2dba": {
   "bios": "UEFI firmware (AMI Aptio, ASRock), setup pages read from the",
@@ -8129,7 +8129,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "17214-6446e4137a232475719156.bin",
   "screens": 9,
-  "text": "32eb013242db23a7"
+  "text": "09cb81b27032a8c4"
  },
  "43a06974dd8e8f8fd646da52e0fdc9e6d8b2f30d9b14d29437693a81494fa9e8": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -8205,7 +8205,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "vkpe2aa3-63cbde56370ff389681546.exe.bin",
   "screens": 9,
-  "text": "147a1ad5e56285c3"
+  "text": "daef45ad4a3c0060"
  },
  "44356912552769e3bf501a4d5b2f0bdb9601884d937b550fd4f0b723de7618a7": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -8259,7 +8259,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "ms6385-67e3631e47ce6934801877.rom",
   "screens": 7,
-  "text": "120dd3df24c5f3f8"
+  "text": "23bb82ca1c69a9b7"
  },
  "4478e56508bfdb92cc89ceb3c5a9365c5a0f1b0c6c2bfecd083c1adcce2b17cd": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -8271,7 +8271,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "3zzm002-63c05cb99ae46628831443.zip",
   "screens": 3,
-  "text": "6844b1c049cd2e38"
+  "text": "a79d031c86a84c16"
  },
  "44896fd4d9f62070809aa7bba50a561cc880431bca8336ed2aafc22918ab5729": {
   "name": "S3_TRIO3_C000.ROM",
@@ -8419,7 +8419,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "771lmr-bios-20010222s-4m-ami-634ee3a7bc1cb929105379.zip",
   "screens": 8,
-  "text": "a97aba02b93da612"
+  "text": "5ae4ecffa7c0b26c"
  },
  "45517bcb013996777723769595c509672ce6365af890256f247d407bd3db022d": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -8537,7 +8537,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99-p3xv1-0-001-2024-12-7-685e839bcc963358411819.rar",
   "screens": 9,
-  "text": "5454a6cab9225432"
+  "text": "9f8a2e2a515b6aac"
  },
  "460be87996448dc87092aeca8251434c8521f5f0bd551860315694e37820c0ae": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -8639,7 +8639,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "lm-103s-ver-1-0-651a9e8a2f281823292333.zip",
   "screens": 2,
-  "text": "71bc875cb14b1152"
+  "text": "c62efc9a2d70fd9c"
  },
  "469010774589dfb844c0868b3565bbd6db1e5adaf3bf34eb185668a3e3be415d": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -8707,7 +8707,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "x7dwt0-64145284edf25146849654.b19",
   "screens": 9,
-  "text": "d70cb76c877f4e2a"
+  "text": "c752954eb36ed401"
  },
  "472ddc53d5e9581d9cf5c75d3d2e6dbdf1912a2b49b388445d98e585dc66e930": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -8773,13 +8773,13 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "km300-5fb44b06f2e02409957929.zip",
   "screens": 3,
-  "text": "d74a494564cc000a"
+  "text": "3c0f02b47e90e722"
  },
  "47c6ed6e0d5416a156ad7f0831ad979376749031040732e927e15d49fc104b92": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "nm46x-bios-v053-20060828-66e0112666aa2800001974.zip",
   "screens": 9,
-  "text": "78bdbaf688b95866"
+  "text": "29ef07ad0b35504f"
  },
  "47d02a2c78a1ce370f890337d19ea227b343bbe0b18a96ee5f4a38e6556f1d15": {
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
@@ -8827,7 +8827,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1238-v4-06-r1-04-1238-4-06-1-04-66eee18adeeba143226611.exe.bin",
   "screens": 9,
-  "text": "107dc2693e719569"
+  "text": "d3612b2b771db8b5"
  },
  "481a5cb03d721bd913fccc2833e77ec88067cd542c53f8d84f6f95009ee76e4c": {
   "bios": "UEFI firmware (AMI Aptio, EVGA), setup pages read from the i",
@@ -9005,7 +9005,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "networking-bios-ga-6kieh-6kiel-f11-66465a33a1648661730695.exe.bin",
   "screens": 9,
-  "text": "6e9e3c1bd17ef7d1"
+  "text": "dd875c9dd62bb19b"
  },
  "4995943ca876bc68622af828d9a44a6932b3b4f01130f208cbceeab95c70008b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9109,7 +9109,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1447-v4-06-r1-04-1447-4-06-1-04-6763d5bbabdaa597360016.exe.bin",
   "screens": 9,
-  "text": "ad1d89c68ea80d1d"
+  "text": "2530bb32ff219b78"
  },
  "4a636edc6a4ff7cb474e118f47efaa9a02b6741eff2d962c4e0722e966021719": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9181,7 +9181,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "zm-860-658494ac3fb64919828688.zip",
   "screens": 3,
-  "text": "3c11f411e1f8cc34"
+  "text": "94b833d48d280aa9"
  },
  "4ae66698c8fa784b00fc51c2fe3f2c42d69bce46c7c6fd396e619981459a843c": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -9205,7 +9205,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "onda-ak4025-d8p-70-2u-v-1-00-65baefa685021871826983.zip",
   "screens": 9,
-  "text": "be4e898f1745a93b"
+  "text": "57dd71bed61b9b6e"
  },
  "4b0d9f1dd85b973d7beb317442aefe393c4ae542e2abb63272432fe1a98fe854": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9287,7 +9287,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "harris-286-motherboard-605bd25c00907601486932.zip",
   "screens": 3,
-  "text": "b755779c9270291e"
+  "text": "dbf054fabaeab0bf"
  },
  "4c41d617bcef837d32165069ffe5ace87a9252ebae4c0192c123e2a57e3cdfc4": {
   "name": "05ck5429-64ac3cb99b16b912866785.zip",
@@ -9587,7 +9587,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "bios-dh12-1354-061390-65a6dfd793aa4836085103.zip",
   "screens": 2,
-  "text": "71bc875cb14b1152"
+  "text": "c62efc9a2d70fd9c"
  },
  "4e9efef22522aef00bdc509f3bcac76356ee9918854c7348a7366279b6a95817": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9598,8 +9598,8 @@
  "4ea393e1fc98be09171354a5f02b56bf6f76391e772b7327b8d891e30c6cb64c": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "d386wb18-6978ef36030bf256242845.exe.bin",
-  "screens": 2,
-  "text": "48248459fb970dbb"
+  "screens": 9,
+  "text": "48f09b434c8565f5"
  },
  "4eb69111a47dc6911dd4bd1ee911107e8583ceeb9d4f93e7b7f25bc550d1bdd8": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -9623,7 +9623,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "031028s-627a39f883833284158783.rom",
   "screens": 9,
-  "text": "f90bd0b4bea71a23"
+  "text": "c153a562f6d7f68c"
  },
  "4f1b898fde50912bab21bc453207da68fa3ce1f278baa44417ddad1f4623d8a4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9645,7 +9645,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ref1116-66fc1833d8a6f620764468.zip",
   "screens": 3,
-  "text": "361f0c89ad2cb787"
+  "text": "6e0e7485f5ed5d50"
  },
  "4f3296ddb77e645fd6c507aa3cfbb1fddadf19f4b8f591733d950c0f0ac3e47f": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -9735,7 +9735,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "3115-63d515f3b3dc4451712798.zip",
   "screens": 3,
-  "text": "0a869bab33c2ea1b"
+  "text": "f117c5a1f7a3aaae"
  },
  "5001b1ffcccbf8d84a44e6dfa37c272f2d0ad5c4924ff575b808a63bb353f225": {
   "bios": "Chips and Technologies' own BIOS for its SCAT chipset (F82C2",
@@ -9771,7 +9771,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ecs-g-2-624570b19a8ad743134621.zip",
   "screens": 2,
-  "text": "d66a1ddb7d95c431"
+  "text": "986de7752e497d31"
  },
  "503440cdbe02ba79c6c617191d6d694bd688f08a96ff34ba325d94f7745a4694": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -10231,7 +10231,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386SX16_386SX16Zymos.ROM",
   "screens": 2,
-  "text": "02440d478d95f6a8"
+  "text": "e4d45ce731c6bc2d"
  },
  "543e0d3faa9f501e04b3640be06784fb645d3d37ccebe2b2c58ef117a51271f6": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -10673,7 +10673,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "md-0302-681522891e438517482015.zip",
   "screens": 10,
-  "text": "3c2a60f5a639781d"
+  "text": "ae640a89a247afff"
  },
  "58aed393a5956e710d8b9e9613c0e45b9467a9417a9cbcb7a12e722675281fd2": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -10751,7 +10751,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-f2a85xm-hd3-f4b-6a7f9ace54c4d045712766.exe.bin",
   "screens": 9,
-  "text": "7cfe2a41f554b7ba"
+  "text": "b8cee319207899ec"
  },
  "59702f1cb433a691e39b6c01d8fe2082020d20606285be0fa3cd5c9291c2f414": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -10919,7 +10919,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "anix-69c8226027155257981309.zip",
   "screens": 2,
-  "text": "f971b41b1c8ea5aa"
+  "text": "6731ff22a553f8a2"
  },
  "5a7f6342c2018c0edc34d7eda3ed46cf99ce8aa3e7ec35a0fed85415c7177328": {
   "bios": "AMIBIOS with the Easy Setup (text mode, menu bar), captured ",
@@ -10993,7 +10993,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "pc-mate-286-12-6245527650ca4921303138.zip",
   "screens": 2,
-  "text": "f971b41b1c8ea5aa"
+  "text": "6731ff22a553f8a2"
  },
  "5ae5d63a621a515713002075b3b4835d8e3b514e0f5672ee84323fa6daa09e26": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -11147,7 +11147,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "a5156sc13-61328ec5b4720328890136.exe.bin",
   "screens": 8,
-  "text": "ea2ecdb2cb611539"
+  "text": "c3879c4ada1adeaa"
  },
  "5cac6004fe2a3493197d1c4830857b9c7855609b2baeec5a8bb5d8ead2ec6304": {
   "name": "v80m2f1-610176e58b09f842376100.zip",
@@ -11239,7 +11239,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "k386sx-62057f1c42d4f404646536.zip",
   "screens": 3,
-  "text": "e0b001711586975a"
+  "text": "7e46891d652f2ae5"
  },
  "5d3824d35ebdd43dc50761142beba8408103cbdec4f78b40de4ae29056d7fbe4": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -11465,7 +11465,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "6398v36-614398d075570363130352.exe.bin",
   "screens": 9,
-  "text": "d478517bf1aa8b18"
+  "text": "6cab1861755d9351"
  },
  "5f45542ba5d2826ff21cf8b7eb7920489b115b57295d5bac5a82bd79057c20f3": {
   "bios": "early Award Modular BIOS (v3.x-4.50, before the screen scrip",
@@ -11567,7 +11567,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "a1422-636e687f41c3c908055613.v12",
   "screens": 7,
-  "text": "6d5f41fc1e6efaf3"
+  "text": "85ae0dc9985738e6"
  },
  "604e587fac8400a5126d7db81ce37df14f6c3fdcf1b7770008840ea703cebc5a": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -11859,7 +11859,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "m720-643dc8428ab9a763674759.zip",
   "screens": 8,
-  "text": "5c6cb8c49b7634c6"
+  "text": "62c1e5245570df25"
  },
  "633931be063884bc086602e72ee42de4ad4d37dd8edd4c7ea65f969177757ab3": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -11905,7 +11905,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386DX25_F000.ROM",
   "screens": 3,
-  "text": "f84f7be4b1d2b1d7"
+  "text": "8083ec0c7aa977fd"
  },
  "6380513b71cbf5a9c3a2adeb47ddb3673924fef4d7160d0aefda7c286d6f11f2": {
   "bios": "Award 4.5x setup code in LHA module '620b3ec1.BIN'",
@@ -11959,7 +11959,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "dataexpert-286-solutions-neat-630c97721ddbf804695217.zip",
   "screens": 3,
-  "text": "dcc73e2cade024f0"
+  "text": "1f868f1e4890672f"
  },
  "640f5bf217b71998ef4036014cd651ec1a925311d759173e7938dee957b9ddec": {
   "bios": "AMIBIOS 7 with the tabbed AMIBIOS SETUP UTILITY (text mode),",
@@ -12007,7 +12007,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1372-v4-06-r1-01-1372-4-06-1-01-66fd70ec15f2e545119452.exe.bin",
   "screens": 9,
-  "text": "0cabed3dd1b83ae6"
+  "text": "8878ac9442445d7a"
  },
  "6466a8cba2b7da10b12f14f2e076c02a4eb67c8e53b7f5711f6f80e74be01f2d": {
   "bios": "DTK (Datatech) BIOS with its ROM SETUP PROGRAM, captured by ",
@@ -12107,7 +12107,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "p4s5adx020830-62dfd3aa26ddb526940477.exe.bin",
   "screens": 9,
-  "text": "c36f43713e21f5a4"
+  "text": "39e92312e587787d"
  },
  "658709427fc4af551d8cfafc3b0ad93da82f2b2dbd5118ee0b00310b5326ce47": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -12161,7 +12161,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "venus386-6a05cf287e22c839206045.zip",
   "screens": 2,
-  "text": "255e137ceb168ab7"
+  "text": "dd02ceba6cfcea16"
  },
  "65db910b966325d56950e1632d992206f6855c74f0b18e877991adfac7961b9d": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -12347,7 +12347,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "990401s-6381288df0faa625098737.rom",
   "screens": 9,
-  "text": "6a92bdd8e3866403"
+  "text": "d922085c1afbce28"
  },
  "676a28a1025aab09a53adc501c357e3b10d24aec451372de01d21c5fa2fbebe1": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -12553,7 +12553,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "gsh-286.bin-6062dbf690014198460937.bin",
   "screens": 2,
-  "text": "ef45071d670e5d38"
+  "text": "3c3e263cf6d37677"
  },
  "68d78e89729b77269dd67332cb1ee16fb41c75181d64655dfcdd3c15378f8d16": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -12939,7 +12939,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "elegance-386-bios-6779aa4fcdb2f205809555.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "6c46af57d9ff04b3c53064999ca26cadb1ef9a257dd459c65e94ef67fefed8cc": {
   "name": "RAGEPTSG.VBI",
@@ -13021,7 +13021,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "m21410g-6437070f8ebfe909277923.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "6ca5baa4acb91cfd35d017215b34ca6e3d5dc8c2a8154831dec743819334e78c": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -13033,7 +13033,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "p4pvm1018.zip",
   "screens": 10,
-  "text": "edfb29677895d7dc"
+  "text": "dd002b2c0d40b4df"
  },
  "6cb9e241966087bc619cdf024c0eb7cf03b39d04867a427f05e3246cfb52322d": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
@@ -13097,7 +13097,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "m2n4-sli-1301-bin-64314a9dcbff0003685314.zip",
   "screens": 10,
-  "text": "3cf9bb2d00322984"
+  "text": "6574aaa91ced1000"
  },
  "6d703f508a83b3192fff4c44ac9c8b92c7cb34e62d9996e08d5b54491a546536": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -13275,7 +13275,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "bek-2601-bios-693174bbea580003704560.zip",
   "screens": 2,
-  "text": "71bc875cb14b1152"
+  "text": "c62efc9a2d70fd9c"
  },
  "6f15d178aaa93d9155b0e8c31334100040bad89c4f949bffc19c1290118baffc": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -13293,7 +13293,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "ic5-1-64e75a6f824ce622590495.zip",
   "screens": 9,
-  "text": "3fadf7fefe79e906"
+  "text": "6bc2637419a3ea22"
  },
  "6f3d345db010e0c9dcc609d8918d83c432663b0464d02850c879680d954a8fcd": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -13311,7 +13311,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "981108s-672d286c9e123117531360.zip",
   "screens": 8,
-  "text": "0f95beae90a37b38"
+  "text": "780a50fffbc47322"
  },
  "6f8600d787b0571c99784c01a1633f55b21944fbe2beceab0dc0f68b96c2b7dc": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -13451,7 +13451,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "1374s-6226001c57731586697924.zip",
   "screens": 4,
-  "text": "f883f1f22f59483a"
+  "text": "64e5aaa747354a5a"
  },
  "705798d308fb97ec04e4a7034825b59ffae55d4ec75cca54a3d726089ea9da97": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -13789,7 +13789,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "755l-m-r-v71-bios-20010510s-2m-ami-634ea751dc942932632985.zip",
   "screens": 9,
-  "text": "a8fc8157133bf88f"
+  "text": "05c85f15a783528f"
  },
  "72e21f2618f88bb11372808d5e87bdd1463dd9f8e24aaa46563f73ae9793a500": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -13819,7 +13819,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "a79301-6521511080d97879508911.zip",
   "screens": 9,
-  "text": "f883d5ef24931cc7"
+  "text": "939756f9fd42fe37"
  },
  "730e752cd73f56e55cee01d24dd81784f4ea9ad15811e7ec60170db780b934c6": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -13933,7 +13933,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "286-vip-m21502a-5ea32e1c44c94393681327.zip",
   "screens": 2,
-  "text": "a57981f7b910a2f9"
+  "text": "c0593ac7e75cad46"
  },
  "744d856830794b25258bdc940a32fc727833c9e6bcecf6108f226b0898a2a8e6": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -14195,7 +14195,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "570-v30-bios-19980728s-ami-634d348923924550034146.zip",
   "screens": 9,
-  "text": "6edaae4df4c30ac4"
+  "text": "02a7dc13d0899588"
  },
  "76a0d5dacb1b8f97a95ba3408ce7a8a7fd14ee0b7a65d44d760fd67e1ed9d978": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -14219,7 +14219,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "2115-653412205d333021906735.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "76d1330ea6cda35e95c4b013fb83558829b04edae31caa2221b909b24822f261": {
   "name": "roadrunner-6682601aec746842674626.zip",
@@ -14361,7 +14361,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "eisac-austi-61df0c4e19bb4184392186.bin",
   "screens": 2,
-  "text": "b600ca933d553791"
+  "text": "a807939311d154c1"
  },
  "77abfb6d2b6fc1f70279c9035c9962196212244ba09751c8f50b8c6463ceb4db": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -14671,7 +14671,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "tx0212g-5f874ad3ad982586698007.rom",
   "screens": 9,
-  "text": "8070a82334d91324"
+  "text": "6c947f63603f9cf4"
  },
  "79cad086f47b1331600366e7fb1d846069218ab8f4f7fd7c3e775c47cfb3f5ed": {
   "bios": "Award 4.5x setup code in file",
@@ -14883,7 +14883,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "lt5200-69275b294cb2f493565753.zip",
   "screens": 2,
-  "text": "75e3d511a6b09aa7"
+  "text": "7ecd91e86cb76e8d"
  },
  "7b67060b661c5dce25f0603aa30d3426a7b345f1dbd164c4035b473eb2481476": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -14923,7 +14923,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "fox-286-694a58132f371291357417.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "7bd7cd9815d6b64883ccc9be4141ef04bda1fb08f1d1ad3b010f65e84083ffa0": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -15351,7 +15351,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "x7dae1-64138bb038982027486007.704",
   "screens": 9,
-  "text": "c19fa00271ea2356"
+  "text": "a817b04292cddf65"
  },
  "7f71b738b5069c9c7f4f3f46856427d2270937ddc820a11e1e3127babd1df737": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -15429,7 +15429,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386-sis-z403736.bin-5f33aca969bc3749774741.bin",
   "screens": 3,
-  "text": "96d85fde461ff76f"
+  "text": "8c339975545261ea"
  },
  "803630d5983bce23a9570d78d7d54141a41a95771b7b524b4bd1e5e5df2d0e07": {
   "bios": "Award 4.5x setup code in LHA module 'stn.bin'",
@@ -15507,7 +15507,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "d70eip12-644a6480de1c0519079984.bin",
   "screens": 9,
-  "text": "e95bc735f7e8ba9e"
+  "text": "a454a210a74c7d3d"
  },
  "80c64a754886be0fdf11feb1ed56d153199e87349289c6a24a40c2f15a802309": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -15547,7 +15547,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp35096-651298bb55273044042581.exe.bin",
   "screens": 10,
-  "text": "9a295c104032844a"
+  "text": "04a516c16be0b59d"
  },
  "8100d24cf43b63d52c46556094fd7698ad44bf45ac07e113189c39f69b706ef8": {
   "bios": "UEFI firmware (AMI Aptio, ASUS), setup pages read from the i",
@@ -15707,7 +15707,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "bios-r02-06-0007-package-romley-platforms-67ffb37a5b2bf580486450.zip",
   "screens": 9,
-  "text": "b58a2a7413bcaefb"
+  "text": "625865b49dc2cff2"
  },
  "825efdbe0a37f290bbd649f569ad6479b51bd6e0ff2ef09d04f7d8fdbe98aad6": {
   "name": "mbe608-61dc075953c6f196629693.exe.bin",
@@ -15777,7 +15777,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "k7som020620-62617bb27ba31236508353.exe.bin",
   "screens": 9,
-  "text": "ee19263bb6f37a62"
+  "text": "53cc86310fe6778f"
  },
  "837b9ecf327a8c2a9df0deb0699d04afadb71c6665f071b07dce26ec2b8e446e": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -15795,7 +15795,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "dfi386-5f9ed986b2418174489336.zip",
   "screens": 3,
-  "text": "919ae4c558816ed8"
+  "text": "2f4d633c260b3b67"
  },
  "83a4d62ba940511e133c7fd20bfa72f07b83ef067ed23f3e0a0aa514a54c386e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -16093,7 +16093,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99-f8d-plus-v1-3-23-12-12-66129db12ecb3558827440.zip",
   "screens": 9,
-  "text": "e66d1ca6c47841df"
+  "text": "90482f900621f6cc"
  },
  "86051b2d22a6a740e9b26bd024f6f76e8af2478e571c56f39e0d3002c1363858": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -16150,8 +16150,8 @@
  "863a6fea0d41fd1a47df8d562fcae618ccb3faa159e6eed05d2713e98aa0e615": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
   "name": "915g14-640f668b533c1798201253.zip",
-  "screens": 5,
-  "text": "d1eb05a5fa442e05"
+  "screens": 9,
+  "text": "98c1c33c58792bb7"
  },
  "8645a9cf00ecbc9477d6da4f0dedac2e88ca7a0395f96ad08cff17c410a742ae": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -16173,7 +16173,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "a545ms10-605cbb49efe9e166554150.zip",
   "screens": 8,
-  "text": "16a1cde509afcc52"
+  "text": "72069e718671fddb"
  },
  "867cd4179e46a51fbfcb43b995109bd03831f3297277bb7aad4f030eefba7587": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -16269,13 +16269,13 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "bios10-61d83b07e2984104232810.exe.bin",
   "screens": 9,
-  "text": "ed9287dfbff536df"
+  "text": "3fb26d14e09104fe"
  },
  "8751f64e601ddfae77de2e26836f7bd4d9000d278f50c0ed784eef3bf4064fa9": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "7dvlc208-641383640e32c612729723.rom",
   "screens": 9,
-  "text": "6c571e08fef47242"
+  "text": "983ebf05374df172"
  },
  "876b58ca33732ffa79d3502144336f612cfd03b4dd5915c4888fa86dc7aa4878": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -16451,7 +16451,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "598-bios-19990226s-2m-ami-634d475ad2728857669617.zip",
   "screens": 9,
-  "text": "31197aafd40e5e2e"
+  "text": "71f6f3c3b52ca446"
  },
  "88ebdf45009c9e83022ac8e01d9d43e7b38145e6d5036648cb46078c6163660c": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -16475,7 +16475,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "act-ht12-6967fad4676f2645153756.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "88fbdbcf17b36bfa62b915121302db6f503dc379f2211f6387224b156dc07b87": {
   "name": "v68x1d4-61046bd9dd26a432972052.zip",
@@ -16683,7 +16683,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "0731s-654012f8af877549337865.zip",
   "screens": 9,
-  "text": "9df0b4e532672897"
+  "text": "01088e56ec671f62"
  },
  "8a74af35532137a927b6ae75ba45149f42beb10bc7ca555a3b30f51256558de2": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -16695,7 +16695,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "superwave-655a5a4a2171b135140789.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "8a840072cae712946b1a8632ea08b2f8e1084ba7e70933ca76ec4afa4d4560fe": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -16949,7 +16949,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "570v13j1-685d5150a8015384554189.zip",
   "screens": 9,
-  "text": "a29efabf141ba504"
+  "text": "801dc87d2877fada"
  },
  "8cd12a3e105e8f97e849058f5c028a5777fae743e03250ea7f2e132d68b4c16b": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -17397,7 +17397,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "x7dwn0-64138000004d4713397211.b19",
   "screens": 9,
-  "text": "a76bb1852a18d949"
+  "text": "6fe6faf1ac1f0e10"
  },
  "90a664369e28c210876076d653fab8199815bc9884a0c4d6dc90eeb063f5f305": {
   "bios": "Award 4.5x setup code in LHA module '2a59gsla.BIN'",
@@ -17461,7 +17461,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "x7dwu0-64137fa3346cb925839146.b19",
   "screens": 9,
-  "text": "93c7dcaeb331d69f"
+  "text": "0c58e1b2807acc4e"
  },
  "91402550f1090bcbf842fef9653375fba929a4431b2bc8dd16879672f93d788e": {
   "name": "bios-mitsubishi-1-57f-675355e2dd6a4816464640.zip",
@@ -17769,7 +17769,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99-v272v2-2-005-2024-3-6-686448583f585614991315.rar",
   "screens": 9,
-  "text": "e3733180559012b5"
+  "text": "a392b3e24617066b"
  },
  "940eac834ea77614e05ea91937670678e282b36b656fe913ff9ccda46e484c78": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -17792,8 +17792,8 @@
  "9414f124fc9a4c8238605c515d0e2d82daca5839a5df32aa988ce331f52c4d7f": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
   "name": "b5afgr15-64105eb9a01bb538282187.zip",
-  "screens": 5,
-  "text": "40b5bee8f9473dde"
+  "screens": 9,
+  "text": "98c1c33c58792bb7"
  },
  "942a99aa2e6b58630a7653de56e183ca644713bbaf9f8ec853581a142514059b": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -18001,7 +18001,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "qiyida-e5-a99-c226-stock-6a036ca15be2e982580623.bin",
   "screens": 9,
-  "text": "e3733180559012b5"
+  "text": "a392b3e24617066b"
  },
  "958e2501e4c9536672edf2658b1f31f6e09d2fb2a5bafec428c3288cafc9d3f1": {
   "bios": "Award 4.5x setup code in LHA module '6vx7.BIN'",
@@ -18135,7 +18135,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "a8ne1011-6373494bcc77c272641542.bin",
   "screens": 10,
-  "text": "17288bac836a7c86"
+  "text": "e0b53523c3beba2a"
  },
  "964c4b144e12b5a31c8d1dc7e512e7c2e78e84a15b18ea2dff3ba6a2660e264e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -18375,7 +18375,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ptm1230s-6a211da03f10d874276405.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "98406a6a4932b88d5761a209ef66be08f379dd44110e4e0857f2710468553ebf": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -18511,7 +18511,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp26834-649a9ef2c34af502840405.exe.bin",
   "screens": 10,
-  "text": "37e045d1f10898d0"
+  "text": "ae635a504355e14a"
  },
  "998502367df7ba64c00c641b1693fe1026bdb5ff5ba3b693e0f811df6120e064": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -18601,7 +18601,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "a77f20-65203e1dad87d618197933.bin",
   "screens": 9,
-  "text": "1f08bda301ae2b01"
+  "text": "9dd3c178878b661e"
  },
  "9a22aee8f390ac7426036689e75522668f934180d5814715d0567ba091dada42": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -18855,7 +18855,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "27256-dtk-pkm-3300-66ae5bee95d96213137265.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "9c24b0c0051c7ae46bc3dc75c891d3af4bcd9911276529e2c922fda090987e56": {
   "bios": "NCR's version of IBM's AT ROM BIOS (NCR 3230, 1992-97) with ",
@@ -18901,7 +18901,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "747-v30-bios-19990525s-2m-ami-634e589bda966869078160.zip",
   "screens": 8,
-  "text": "0ddcdc43c0c81469"
+  "text": "bfdb4d141d10363e"
  },
  "9c591ee910e7ea272e55b23766107e021ecd0df436941a7ac0afbf8f75262aa4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -19003,11 +19003,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "2k1012s-63595bda4445c920531278.zip",
   "screens": 9,
-  "text": "058cdea103803c37"
+  "text": "a0bcdcbde38a395e"
  },
  "9cec9f13e0b3da16fc328fd46718c10e3b83dea172c113750792e83019c61128": {
+  "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "emerson-xt-62e63e59cc5a6909096431.bin",
-  "result": "unsupported"
+  "screens": 2,
+  "text": "0fa34a3bee1eda30"
  },
  "9d06396c4d0cdfdd1384d78d0024e47ba993f58a937d2d3523a4626fbd3561ef": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -19031,7 +19033,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "k7asa020920-6193a9694d88d612573682.exe.bin",
   "screens": 8,
-  "text": "1ee2227fe90795c0"
+  "text": "40f854f792a244ad"
  },
  "9d262ee46b617380a43969ad309d267e5cfbc5e990c81642486e55989aeabc53": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -19109,7 +19111,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "286-utc-63ee15e9efdf1127051713.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "9dcb2a3ec5349bc14a80afad291978afb4976d434ddcc9efcc65c372688c938b": {
   "name": "pr-bios9-61b89f69d9d65517778726.exe.bin",
@@ -19245,7 +19247,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "peaktron-631ba3944422d559509906.zip",
   "screens": 2,
-  "text": "2073d80d85768d50"
+  "text": "0581e1cc8d558191"
  },
  "9f2c2dd0a5f75deed0498e10ab379af81a6a9a4d99c567c05fdb129b5bdd806c": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -19401,7 +19403,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "a8nse502-64cd84e97304b158539625.zip",
   "screens": 10,
-  "text": "92bf564047b8049d"
+  "text": "ccbfbf20531ed0c6"
  },
  "a0714638b7633c1c199e7fd34d6f21dabf7816b56434b36a5d3b42387cff83e7": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -19859,7 +19861,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "1007-005-674ce6410a67c951953952.zip",
   "screens": 10,
-  "text": "1de79a9361b2b135"
+  "text": "aecd1c4c904655f9"
  },
  "a41543c2d9c77643e8c5a6b21f695cc7a443fd5d1a16a4d4f1ba8e07b4ec0493": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -20133,7 +20135,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "810et123-63a5b70119c71067031661.exe.bin",
   "screens": 8,
-  "text": "75cd61e961a388e1"
+  "text": "3770614be8cd9577"
  },
  "a645ae8a17258da0e16b3a30fbce615f6cf311981207c1065177c955fb05ceb5": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -20243,7 +20245,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "6vmml-f3-6239e87ce1fa3447782840.zip",
   "screens": 8,
-  "text": "2a6dc714368dfd41"
+  "text": "3b03cea1b520da53"
  },
  "a6f96e36135ed78e2070e6a89cd728ff616d6f2760892b72f032d84a7e2c8d37": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
@@ -20457,7 +20459,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "mb-1316v-64f217b4221c8035041218.zip",
   "screens": 2,
-  "text": "2073d80d85768d50"
+  "text": "0581e1cc8d558191"
  },
  "a8af022deee19271b78c25bc12e4a12c33d2590877a457033ce7b137c3b38487": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -20673,7 +20675,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "a9622d-v15-64708e30176e4980103910.zip",
   "screens": 5,
-  "text": "2c9af0754abe3553"
+  "text": "b5a09bf99ee46f54"
  },
  "aa7880bcfbcaead5d34e475678ba09ff76db288b96a4c85979c77712daa9c413": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -20703,13 +20705,13 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp37378-68deee7d9c021520277054.exe.bin",
   "screens": 10,
-  "text": "308c1b28963720a9"
+  "text": "bf337a0042741fa1"
  },
  "aaade233e2b334e384878c7f7098fd4d1694904819ba31880336a3eddb9c00ce": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "octek-fox-ii-286-64c809405a2ed025031585.zip",
   "screens": 2,
-  "text": "4dd656eed14f9e71"
+  "text": "ad75df0d5eaf04ce"
  },
  "aab8e5219f3c2465467b97163c99d06b0308da72de80c37c9106a0cb41aee688": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -20859,7 +20861,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "s08-11-rom-65a6e9a1c21f0895387430.zip",
   "screens": 5,
-  "text": "c3e9260284f83f03"
+  "text": "34ca32a45dbfa35c"
  },
  "abea09fa1c68f6c6d874b11c48a3b088082659d460599739d9e37e23767c8560": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -21063,13 +21065,13 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp35113-64b157f149aaf792721624.exe.bin",
   "screens": 10,
-  "text": "e5740407c21336dd"
+  "text": "eb80468fa7a6602d"
  },
  "adfac3c3ba1292354f7e049016cdedeee42f4461f0dd13c659a774fa56f2079d": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "neatsx-013-5ea5e57319537063880785.zip",
   "screens": 3,
-  "text": "919ae4c558816ed8"
+  "text": "2f4d633c260b3b67"
  },
  "adff8d81c87c2ab04c7c3a457874b72a7851f87224e1e274d23a8368dbbaf465": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -21087,7 +21089,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dsml3069-6401e4114cb86320000041.rom",
   "screens": 9,
-  "text": "a2a7dcff6234f270"
+  "text": "8792ee00d4f5461d"
  },
  "ae3c3e35a41530c9435f61486964ad2f58556eeb4dd95f772ce8e5eac3500c7c": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -21375,7 +21377,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "trigem-286-s-62fb86d960dbc544421520.zip",
   "screens": 2,
-  "text": "1ac863bedc6164ab"
+  "text": "c81cdca57e1d7f41"
  },
  "b0813a896a9cfa96a4a3da4de3d6836276bce399f0cd9fdcc8f7464a355dc6bb": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -21845,7 +21847,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "flash-677afca12899d674456891.zip",
   "screens": 10,
-  "text": "e12664b084cdec27"
+  "text": "914a5f37ece83f6e"
  },
  "b432b0eaca3f6d74c4828bb2088666f07e8a5a90a6745ddc915a3fa98bbe87ae": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -21873,7 +21875,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "kt-w83c20x-63d7d0c9edd27898411302.zip",
   "screens": 2,
-  "text": "c077f4f23772de16"
+  "text": "4e05fe2e9e6a1ee9"
  },
  "b47b9ecf313495a963a75ed4bc3bd56145453313e2c7f8f8eae85efabc04d1f8": {
   "bios": "Award 4.5x setup code in file",
@@ -22041,7 +22043,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "m729new-634d24cf1e43b049744633.bin",
   "screens": 8,
-  "text": "7411abcaf1e19340"
+  "text": "5f47fff37e5edb6b"
  },
  "b60ef10a39767008ca8d4d354a91da9096f46ecf3d7e0ae8d4b0943b89b27aea": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -22107,13 +22109,13 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "p386-63c9aa13250b5758741316.zip",
   "screens": 3,
-  "text": "2dd23a471f4a9103"
+  "text": "ef7e6e4fb58c2c8a"
  },
  "b6a1e3d3c0f4854f5a2f0bf8459b5c39d2af816227e448ce5e3a71bb0d7e1900": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "2962-1-01-12-11-vent-m-rc6-304-63fce3d46709a530108395.exe.bin",
   "screens": 9,
-  "text": "3a3c2b6b744274ed"
+  "text": "3f151a81bf3e9141"
  },
  "b6c09938a7a8ae851200817e0c6f5c4c55e3edac22b77fe00e33d82b5c1c9481": {
   "bios": "Award 4.5x setup code in file",
@@ -22417,7 +22419,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "768vmr-bios-20001026s-2m-ami-634ee240a97e6592711119.zip",
   "screens": 9,
-  "text": "986f44c45e9f5fdf"
+  "text": "55e84947c9cedcf4"
  },
  "b931c038cc2388047224fae3a315c7ec0de5c7448be5040c69c2c46807efcc13": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -22459,7 +22461,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dublin-65ddc64714f8d484971675.zip",
   "screens": 9,
-  "text": "8243de35b6d6c737"
+  "text": "09582ce29e798e89"
  },
  "b9981fd06456bff060456539ad1f6c2371f5e2431a34daacc286c084850a908e": {
   "bios": "AMIBIOS 7 with the tabbed AMIBIOS SETUP UTILITY (text mode),",
@@ -22477,7 +22479,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386-gigabyte-628a1a848d1f8689303085.bin",
   "screens": 3,
-  "text": "6844b1c049cd2e38"
+  "text": "a79d031c86a84c16"
  },
  "b9a9ea86a47b49f75d98eb14a658694cd62aed2fdf55fda775a7249999fa0e4b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -22563,7 +22565,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c7820-65ef607d0dfc1466846571.zip",
   "screens": 9,
-  "text": "2b1172a3793a4b5c"
+  "text": "811eed3f268f6a62"
  },
  "ba50c241ace65549a439ba35c04d61e80c8c819b31f92303bc771a5d82ce3b8b": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -22623,7 +22625,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x999d4-67d983fb8c647319185289.zip",
   "screens": 9,
-  "text": "5454a6cab9225432"
+  "text": "9f8a2e2a515b6aac"
  },
  "baeffcae7657cc1551385f25b86a5e7b1100bcb3c71cbdf4ea6e3a6d0517997e": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -22665,7 +22667,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ecs-386s-64465b7b785c4519364203.zip",
   "screens": 3,
-  "text": "96d85fde461ff76f"
+  "text": "8c339975545261ea"
  },
  "bb52853d0759bd4c9903d4b909a8ecfb0e827e06f16c52efdce33f09abeeb143": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -22683,7 +22685,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "010213s-635a3bfa452a2436735208.zip",
   "screens": 8,
-  "text": "d87dc4879c2df276"
+  "text": "28a83853012997db"
  },
  "bb6e89f0ee4e395909ad19f098f171983bea225c0402548e9b314f4689379bd4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -22781,7 +22783,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "m787cl-v3-0-030630s-6256c472aa4ed166070775.exe.bin",
   "screens": 9,
-  "text": "98632455d7b171ab"
+  "text": "c98eb0c4881fcab9"
  },
  "bbf0f0e64558d689ff4f06228b12b166ec9ec946ace6db3ebd263f0ff63dec33": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -22913,7 +22915,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "c7211-65ec9d7c5037a096794315.zip",
   "screens": 9,
-  "text": "85b138938db4c071"
+  "text": "9eaa137641434b0a"
  },
  "bceaa524d57b3da33196e3e92417f0e1249601daedf02aff34d9ccff01513162": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -23009,7 +23011,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "286-motherboard-with-chips-82c235-chipset-685673e18e97b003194044.zip",
   "screens": 3,
-  "text": "e46dea970dd57908"
+  "text": "6834280b47ddd804"
  },
  "bd8f52195e4e203016d7d7246ddc3e6ff7a21f487fd41a4243d1becabe6be0b1": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -23229,7 +23231,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "shuttle-386sx-63b34c65dfcff958826063.zip",
   "screens": 2,
-  "text": "02440d478d95f6a8"
+  "text": "e4d45ce731c6bc2d"
  },
  "bec9cb415f5f2a18f1c05b451ea1781415f9e85c422667896322f97ad7cd43f7": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -23269,7 +23271,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "a8ne1013-630f2431baa29793394484.zip",
   "screens": 10,
-  "text": "38368d8dc8fcac07"
+  "text": "cbc5e793541dad61"
  },
  "bf093743c70142d6fb64b35ea609143f8a72340040a3ebaa59f4a306bb88e25f": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -23427,7 +23429,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "777vmr-bios-20001026s-2m-ami-634f01f591874001723660.zip",
   "screens": 9,
-  "text": "7f3e262d9b267164"
+  "text": "ee24afbfce8b989e"
  },
  "c0726dc65f94d0a16ed3129ef5a429cfc62d00dafe15131d8ad7f5777ab4df8c": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -23487,7 +23489,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "a76f20-65203ac66beaa203404205.bin",
   "screens": 9,
-  "text": "9fac5c4c7788acf9"
+  "text": "ccd1b0845d58a736"
  },
  "c0cd7c6f307a1ade182b0a99f859930c79c74ca2718c32d7a09b7c64742e9863": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -23713,7 +23715,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "020905-6192d75fea7d0861627064.zip",
   "screens": 9,
-  "text": "b721317078060146"
+  "text": "c6fcc0530a9ab2e5"
  },
  "c26e79614584cf8f155eb9c5cf4dc8542a168cc1368d4a1afd2b94803eff6ad3": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -23749,13 +23751,13 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-for-desk-flash-d1421-v4-06-r1-06-4-06-1-06-672c862384e18317942252.bup",
   "screens": 9,
-  "text": "c81c81156da55420"
+  "text": "e22e077dfb29bc44"
  },
  "c2c39b882d08021df8e516598d911bdc43ff8186184f17f09a819d16c11ad465": {
   "bios": "Phoenix BIOS before 4.0 (PhoenixBIOS 1.x, Phoenix SETUP Util",
   "name": "alrevo-63d7d9e0c8206403830081.bin",
-  "screens": 2,
-  "text": "8217250dfe592322"
+  "screens": 5,
+  "text": "1e166b7e3ede0771"
  },
  "c2deca00db04b2f62f08aa53a66eaeec6720b0fa7341e32cd85acb9117726dcf": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -23881,7 +23883,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "3vim002-63c04f17a5d38804391236.zip",
   "screens": 2,
-  "text": "f971b41b1c8ea5aa"
+  "text": "6731ff22a553f8a2"
  },
  "c437629c09aea092c9a20a16ca24278acae2ce5e1300800a898bef7a49eb9639": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -23899,7 +23901,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "x7da81-64138445c8cd5949114040.704",
   "screens": 9,
-  "text": "c19fa00271ea2356"
+  "text": "a817b04292cddf65"
  },
  "c458d5e77f97acc69bbe0b6f3ace6866644b643e6b2c27736a53ccd451dfb4cd": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -23939,7 +23941,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "P4P81019.rom",
   "screens": 10,
-  "text": "1950282280566203"
+  "text": "9ed41ed2675b9a73"
  },
  "c49e4455e4dbb4874998cabc63bb33b0934617569eb1ccab954963f6873906f9": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -24097,7 +24099,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "nr120102-682ebc7c5017c592515800.zip",
   "screens": 8,
-  "text": "f03d54ad94afb949"
+  "text": "04897ebe7d60c519"
  },
  "c66a92a4d03a139ade9201021eb2d0b7b69849ea57d4bba542878ff9733e812d": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -24139,13 +24141,13 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "9245v170-6755b612a52b3636045633.zip",
   "screens": 9,
-  "text": "cf6ec0e44a91d430"
+  "text": "18c4f70cbddd3abc"
  },
  "c6a7580019328511ee75fcd30b2c0f542b8b0a63ea0433ce641b656f6a56c32c": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "lm-103fs-2-1-652aa0c701a8a181950807.zip",
   "screens": 2,
-  "text": "71bc875cb14b1152"
+  "text": "c62efc9a2d70fd9c"
  },
  "c6a8d7ede3b7e85712bfdf8f496f554594fe1388a8f2984541526a99ec0efe02": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -24173,7 +24175,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "pc-m3-6865b0499df92758185514.zip",
   "screens": 9,
-  "text": "561eac7b64ef8720"
+  "text": "02c2affc50ae878d"
  },
  "c6dd895e98fee0d2722438f67bfd6f9dc0c3f35c515c9c1c22ddc5b0e64a0e25": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -24329,13 +24331,13 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "intertan-622236a4e8ff1706469157.zip",
   "screens": 2,
-  "text": "ca60eb71c8e54bf4"
+  "text": "34d5dc4ec4ae9208"
  },
  "c86535ec08e5a137948006268882152224fde11d4565c56eda569b9244c9d82d": {
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "sp37379-64b13d4c2443d511384928.exe.bin",
   "screens": 10,
-  "text": "616a5164c0cd57f1"
+  "text": "69c4cfbd7c50fcd6"
  },
  "c866f7e324405854e4af76ddacfb3c4ae985a85b773df368b2b40d32f65da48a": {
   "name": "10014cd0.zip-6099b3bf42f59724852618.zip",
@@ -24585,7 +24587,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ami1131-621145d3b9fef129686053.zip",
   "screens": 2,
-  "text": "e96c9b296f4e23fe"
+  "text": "18af897fe8c38fb8"
  },
  "ca6ba44ee9fbc0da97f685bf1867f567af0598f50d64be32726727418c1b41de": {
   "name": "xl7-turbo-65bc0ba138f65867523791.zip",
@@ -24661,7 +24663,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "pct-286-680f73cb819fc297527397.zip",
   "screens": 2,
-  "text": "d66a1ddb7d95c431"
+  "text": "986de7752e497d31"
  },
  "cb1b1d54496b9cf754af9e97df003def1358df55887228f7aed11ec5cf3368f1": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -24737,7 +24739,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "em440104a-66572ceb8d7f4242469377.zip",
   "screens": 9,
-  "text": "8d6ca333d33bf651"
+  "text": "82ed4fcf41919a56"
  },
  "cba2e3c0c612b2c294c12705c19e81cd58984af3fd0a94a66218abcd96132b7d": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -24746,8 +24748,10 @@
   "text": "3dca7dcf74d9db2d"
  },
  "cbae67ce12912ebbb5fc7ce3417251444e5b6636bea505874c1e22e80b242f42": {
+  "bios": "AMI 286 BIOS of about 1988 with built-in diagnostics and its",
   "name": "bt-1000-6a09ebd151087690469283.zip",
-  "result": "unsupported"
+  "screens": 1,
+  "text": "7ab8edd0a16ad0ca"
  },
  "cbbac431494e20a4ba20d53c213bb656ea5367251a04716dab6192de62c39776": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -24759,7 +24763,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "18dstn2a-63ff9f8bb9fd6210210154.zip",
   "screens": 6,
-  "text": "c08dded82a24169a"
+  "text": "264e2022936b60c4"
  },
  "cbc7a9ee764110cd1fb6064fe12ebb3d4b5e2308caa4f7e5812110d8ae557f41": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -24813,7 +24817,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "7788vi4-654d3d153664c350032800.zip",
   "screens": 9,
-  "text": "ee7a7157b83c080e"
+  "text": "64b8e063f726d8bb"
  },
  "cc21de01561e5a1b273db6f0043dd42e74683f3ddfcc30b9ad88266c8340e6b3": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -24921,7 +24925,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "040408-ms8158d-e-66183d476546d240101440.zip",
   "screens": 9,
-  "text": "9a15ad44985cfa20"
+  "text": "f46c5385e3ac096e"
  },
  "ccf136b2216892a1cf24ca0ae9c01167a78546ff1aec0fff19c6a6ff6db985f9": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -24963,7 +24967,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "011008s-6351a3819a3aa244692165.rom",
   "screens": 8,
-  "text": "be4faf1c29c57114"
+  "text": "1e4e363d5f60c548"
  },
  "cd3524024bfe0cf6d04b4370a445a233aac896211f9a7c636684077129e53749": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -25237,7 +25241,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "bios-67bb746a735b4542500740.bin",
   "screens": 5,
-  "text": "00c5046553903bdd"
+  "text": "8a7a82afa751f0da"
  },
  "cf959d5d05ca16400d787bdc26301facf8d1be883b5d80a04e1a54b17cfb6cb4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -25285,7 +25289,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "m587lmr-643daa28e28ef504047705.zip",
   "screens": 8,
-  "text": "a5e46204b039c582"
+  "text": "c14155c31b5de704"
  },
  "cfd40585fae4a741b1e2e48c0b8b0e0576ab41a7591497bdcec21f72fb205373": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -25351,7 +25355,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "0410s-635959743f914708877476.zip",
   "screens": 8,
-  "text": "a3095c86f4c33ddb"
+  "text": "ab0e77c47230ab3b"
  },
  "d0a58607c8971ceefb73ef0ab9176e782e4cb6fec8433cee03648a7b6637e918": {
   "bios": "UEFI firmware (AMI Aptio, ASRock), setup pages read from the",
@@ -25985,7 +25989,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "727-bios-19980603s-ami-634db1300757d566195810.zip",
   "screens": 8,
-  "text": "a843ad1811370a19"
+  "text": "92161fa989d3f4dc"
  },
  "d5ee6c1416fec34cab30f420edeb4eb42055dc753bf4b1127b918a31bd565da5": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26093,7 +26097,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "sst49lf004b-fujtisu-d1521-691a2fc66dd22386710892.bin",
   "screens": 9,
-  "text": "97628dfeee50ded7"
+  "text": "eb5354d926f358df"
  },
  "d6f96e9436194c0b4b7ed71363a64d479e3fad9dbae97ff69d1203ffd603fc55": {
   "bios": "Award 4.5x setup code in LHA module '2a69jd4d.BIN'",
@@ -26105,7 +26109,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "fts-d3161a1xflashbiosupdatedeskflashinstant-v4653r1230-1119314-694a54dc4ac4f083082515",
   "screens": 9,
-  "text": "44b012ab1ef52a7f"
+  "text": "13189ff9d2b98cc6"
  },
  "d724e9e05197159dec70ef713c7e1f6c46877c6e30a40d6b517405deb00ed0dd": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -26135,7 +26139,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "u3911-v2-641a0a1674a44303627986.zip",
   "screens": 2,
-  "text": "2073d80d85768d50"
+  "text": "0581e1cc8d558191"
  },
  "d76fdb54581c90f80f1bed155ca47586fd4bb87d6b20591837f0d33bddf1789e": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -26201,13 +26205,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "751-bios-19990210s-2m-ami-612cef69c737b054481249.zip",
   "screens": 9,
-  "text": "b233f5a079aa6378"
+  "text": "6dbb96803c402f7e"
  },
  "d7bece67c55524a9b67f6caf5203b5492780bcd2a1e8b12e15aa8069c46f27c5": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "990513s-6542b6f4b114c647161849.zip",
   "screens": 8,
-  "text": "90229b422c40b14c"
+  "text": "e9e4d23e424b9ce4"
  },
  "d7c06e6f785d25c6e133c899b9447783e9e7fb730b6d689106e25f074e3ff235": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26249,7 +26253,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "dpl129-66a65f0171eec372407081.exe.bin",
   "screens": 9,
-  "text": "09ccc74d1a56cb0e"
+  "text": "69b92938614e896e"
  },
  "d7fc6d752607b880c5d7b2ee485e851cc468129ce6751d48598f5e76a7914183": {
   "bios": "Acer BIOS with its BIOS Utility, captured by running the who",
@@ -26309,7 +26313,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "gigabyte-ga-486l-63299afb9583d231743148.zip",
   "screens": 3,
-  "text": "d1dd5462d150c407"
+  "text": "f26470a839071549"
  },
  "d867bb3ad22ec03fc367af75f30649ff55a3d641f3e8e8a271aef3ab44a33458": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26327,7 +26331,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "a73x12-651b429bcfbeb834789683.rom",
   "screens": 9,
-  "text": "dce6b2afd43b11e0"
+  "text": "4816310a27a410f9"
  },
  "d896bcca69448638c0146229c8528064d71c280e4a0e2c98864a72659e26d9f2": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -26399,7 +26403,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "ami-morse-kp386t-v1-1-bios-ver-1-01-063090-122490-am27c512-205dc-67fe69e504a23613711522.zip",
   "screens": 3,
-  "text": "5327ab67955296b6"
+  "text": "84b9f5ea9f21b3c7"
  },
  "d924c948c9d3bfbfebd50ea9058bf0e96ac06a29fefccdbe7f1810083d7bb600": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26423,7 +26427,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-q77m-d2h-f2-64eccd6cb2f70331515224.exe.bin",
   "screens": 9,
-  "text": "b26d728ed213f6fe"
+  "text": "cadae421109ef194"
  },
  "d94a444a02b776abfca69a2c3653cb2ab3b34d381848049279ecf42890f7930c": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -26474,8 +26478,10 @@
   "text": "b7be12c478e17912"
  },
  "d9b35c90a365636703969afeb8d1686b85cebf775b581ead180bfe6af5393403": {
+  "bios": "AMI 286 BIOS of about 1988 with built-in diagnostics and its",
   "name": "ev-1856-6373a0977fb07924346003.zip",
-  "result": "unsupported"
+  "screens": 1,
+  "text": "e4977ef391b29319"
  },
  "d9beeb61697ed7f615d499526fe315a122a971e32f15dad9f4d26b89c7398327": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -26487,7 +26493,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "e7110-65ef746986640459527505.zip",
   "screens": 9,
-  "text": "f85c9c166fb19476"
+  "text": "598304cdc22e98c2"
  },
  "d9ebdf34b4b30a41ed1a9984f507768b9d3eac3110c7da763188087757cee47f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26531,7 +26537,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "fts-flashbiosupdatediskd1214v406r112-406112-25849-644eb7a6ae7dc320010675.exe.bin",
   "screens": 9,
-  "text": "1cdb40f2ade8de67"
+  "text": "ebf6f368de8d4979"
  },
  "da66fb22f1af424f1d81ed8430f7d81263edb682023cde441d7d27b43e48266f": {
   "name": "PAPIG1-2.VBI",
@@ -26755,7 +26761,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "t0011069-635138999630766870-6a284e220f526426720846.zip",
   "screens": 9,
-  "text": "17e96b7f164675d4"
+  "text": "fc935ea996551786"
  },
  "dc545e247613dcd3a7782a34f3ac2eda364366a06ab52673765c4c147e445be7": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -26881,7 +26887,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "62601026-6192c582272fb165827121.zip",
   "screens": 8,
-  "text": "05eae6237cf63f0d"
+  "text": "5028b0f1f3ee8ccf"
  },
  "dd2e87ab565fefd9af636db21b7d4a8d4ad426409f0751dae35f34fe85a3793b": {
   "name": "cbm-pc10-bios-v2-05-380258-04-df00-65290e40eb835102451204.zip",
@@ -27003,7 +27009,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "p5vd2vm1302-631f1bf195426237925013.zip",
   "screens": 10,
-  "text": "d4831ee717a96444"
+  "text": "e614c3e3e1a0d8d4"
  },
  "de9b7eb91af2bb3904fc91e4599e050a537b8a5803ffd80c7112095427fde4a1": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -27027,7 +27033,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "m2nbpvmcsm-1101-beta-64ef09ca43c55031605554.zip",
   "screens": 10,
-  "text": "2d11a0de174d3162"
+  "text": "88d76833b5e4c573"
  },
  "deb8f47d14d8f7cb11645d8efdd0a48f5fd535b2f239d6b7e527b75b5397a57f": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27063,7 +27069,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "x7dwa0-641380d3e0168223378261.b19",
   "screens": 9,
-  "text": "92ea2d5180a8fd6e"
+  "text": "ed425a3ddb2ea687"
  },
  "df05bad17050aeb72b1fdab1572c06878d93ab363905ab78ab35a0a944fd823d": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27273,13 +27279,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "2k1127s-6547c7859e27e203255886.zip",
   "screens": 8,
-  "text": "352a8622fcac5a45"
+  "text": "c03f27ef7d61e92c"
  },
  "e0a7ac1b0d2c0c863738961d5f5071c99652e264450bbc467b5b531954603c3e": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "286-morse-kp286-5ea244d72ff98201939920.zip",
   "screens": 2,
-  "text": "fd7ff7e1edacf3cb"
+  "text": "b24383ce541da739"
  },
  "e0a7b7ceeaeb42ca5b00460b5f449d26f98346a9405c8ba0f6d4860248718f52": {
   "bios": "Award 4.5x setup code in LHA module '64109.BIN'",
@@ -27411,7 +27417,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "5txb-b01-61197dfbc996c330252452.zip",
   "screens": 8,
-  "text": "ba098250b68bfcbf"
+  "text": "a439f9b695741f5b"
  },
  "e20935a4c2d0519855ee7dc0786369ac1474cef931028c70b9dd9d5944587b43": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27457,7 +27463,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from",
   "name": "p5nd0701-647a64b62fd26274851603.bin",
   "screens": 10,
-  "text": "63de3d5b365d7849"
+  "text": "0d852f438798625d"
  },
  "e2ac341fa2bd65c68118e88e12960ea30c68b9cc3dfc7a324e4c4d32b109ce51": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -27532,8 +27538,10 @@
   "text": "750d531fa47b2b80"
  },
  "e387635b6347ba0f855f881e8f441fe1efdcadb5c265af2d25f8de935cb7a74b": {
+  "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "s87bios-5f0231ee3ba24078808344.zip",
-  "result": "unsupported"
+  "screens": 4,
+  "text": "bfac5d92a8864b03"
  },
  "e3ac85e379f3485f9026507bfdbc6bfe898a785ed7a0ced516fce630d6c16bad": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27641,7 +27649,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "pc-calc-386sx-6805f17f638f8982210654.bin",
   "screens": 3,
-  "text": "dcc73e2cade024f0"
+  "text": "1f868f1e4890672f"
  },
  "e4a300a64a304dc4a9ab6c2057ccf9ec3ef9ad9ae422f32d548e794cabf942ee": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -27739,7 +27747,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "cache-32a-68f550de39ee1720905074.zip",
   "screens": 3,
-  "text": "2dd23a471f4a9103"
+  "text": "ef7e6e4fb58c2c8a"
  },
  "e524515e151a25dc73dda327f703e28d81460da2995a17a1178dda8ddf3acc50": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -27769,7 +27777,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "x7dbr8p1-63f894e495447629378602.704",
   "screens": 9,
-  "text": "701ac0165f669f01"
+  "text": "1d55566c8f25ba8d"
  },
  "e54181bdf0ed271ecf37ee6cae3f01cc304334592f43445f55ac5f101dd79745": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -27835,7 +27843,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "a548ms10-605cd94463e28410126947.zip",
   "screens": 8,
-  "text": "5891c80d8e3b3385"
+  "text": "b20f36dd1d73fa31"
  },
  "e5b3ae2a1362bc643ef113b0de6bda9f406b0c271c5dc31786eb0e3d221cc7ac": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -27997,7 +28005,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "at29c010a-at-plcc32-67e01251a934c941613300.bin",
   "screens": 8,
-  "text": "83d4ef461f4eba0e"
+  "text": "f639e940431cfab6"
  },
  "e6c6869fc722fcf6adfb09a9c53ed1c7fbd79967603d79882a63426d19b57aca": {
   "bios": "Award 4.5x setup code in LHA module 'stn.bin'",
@@ -28133,7 +28141,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "k7vmmp-030314-6262950998ed2049012021.exe.bin",
   "screens": 9,
-  "text": "4e08a14828680bd9"
+  "text": "7546811acc8cceda"
  },
  "e78345f73f97515ed201b1ac85ac7bbdab6b0a426767f612b6f0570cf147dba0": {
   "bios": "Award 4.5x setup code in file",
@@ -28211,7 +28219,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "early486-63b87e708660d649850496.zip",
   "screens": 2,
-  "text": "7699730227db37f0"
+  "text": "e04307d82ec5d1ff"
  },
  "e84a9063f279b3b9a9e7394ad92948141397ad0bf8d2e488f558b384b59b5f83": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -28241,7 +28249,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "758l-m-r-bios-20010510s-2m-ami-634ecb68d3330862798817.zip",
   "screens": 9,
-  "text": "b005a5052e047a10"
+  "text": "27e7aebdda73a6b1"
  },
  "e87703445d79b48e2395833f23961382355450227ca86cfa4114ba78261ca1a8": {
   "bios": "AMI WinBIOS (94 generation), captured by running the whole R",
@@ -28495,7 +28503,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "x7dal1-641382b9ef95d742184555.704",
   "screens": 9,
-  "text": "2daba9f69dd8fb08"
+  "text": "be2274470988aa73"
  },
  "ea8e8c2920715afc14ed4a9ff2a0040214e8ffa238282ece5522a6f1b757a740": {
   "bios": "Award 4.5x setup code in file",
@@ -28709,7 +28717,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "rom-5f81b058b62ad568728988.bin",
   "screens": 2,
-  "text": "2a88533213405d92"
+  "text": "736fa9063831b1bc"
  },
  "ec8507148727ce9f3a47f89ec6a2fd2483ee71a79f215abc1b1c8fa2b3af4473": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -28727,7 +28735,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1382-v4-06-r1-06-1382-4-06-1-06-67142aab76290497337778.exe.bin",
   "screens": 9,
-  "text": "b5f66ee2780d7897"
+  "text": "2115f5e038f9768c"
  },
  "ec9f343c189fdb37026c63a37a64c762887bc5a14f0d0e879218a75b374f70c8": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -28739,7 +28747,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, started dir",
   "name": "2k1127s-6547bf5d82b72955087181.zip",
   "screens": 8,
-  "text": "8493924742f52d65"
+  "text": "cd77320cceab6828"
  },
  "eccd0fa552697a5508511baafe8e7f5e1c92403fb289379a28122aeb44e69459": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -28827,7 +28835,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-j4105n-h-f4a-6a566d3038e71409312662.zip",
   "screens": 9,
-  "text": "8257d880813f0180"
+  "text": "a21618f9a0ec2d7b"
  },
  "ede3ab2b9c78f108f6614c1ca287bde0ca161e48b95fe1ac4ca7fbfc8310e161": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -28857,7 +28865,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "1021-006-6286509fa3584147215848.zip",
   "screens": 10,
-  "text": "3ace0d9ad11473d4"
+  "text": "4007f831c69564e7"
  },
  "edf1d04f85bef8926fb4bc6c83e033778659274141d6b272003d8d99288b49d8": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -28927,13 +28935,13 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "586lmr-bios-20010514s-2m-ami-634d41d03733e212611370.zip",
   "screens": 9,
-  "text": "1881fee99c8ee57d"
+  "text": "65c7364def02e343"
  },
  "ee84b53601ff1503d08a29e9b474a00e6e8070ae20775aee85c68f7e4e66a566": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mb-bios-ga-h110m-s2h-f25c-6a80d311f0dfb603581026.zip",
   "screens": 9,
-  "text": "74997b7b15db1e71"
+  "text": "0d9510132b2cb8e1"
  },
  "ee8bfbebb976c9c75b4404187e89176169777283866004180a1bc667b676f3b3": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -29045,7 +29053,7 @@
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
   "name": "715-v30-bios-19990401s-ami-62189a585f63e662464244.zip",
   "screens": 8,
-  "text": "ea2af17413a0050a"
+  "text": "344f6993fc4a28cc"
  },
  "ef8776702967dca4752beb29faf6a5a062bd18ebe14a79ba7e0a04d0dabebc8f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -29289,7 +29297,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1236-v4-06-r1-04-1236-4-06-1-04-66f07879d6c6d924654465.exe.bin",
   "screens": 9,
-  "text": "107dc2693e719569"
+  "text": "d3612b2b771db8b5"
  },
  "f1077f6f2073d5c3648ba0abc8835869513057e029a6638f627b382b5cf318d2": {
   "name": "ibm-ps-2-model70-type-1-planar-676af0f89d3d7904184776.zip",
@@ -29505,7 +29513,7 @@
   "bios": "AMIBIOS 8, captured by running the whole ROM in an x86 emula",
   "name": "1021-005-631a4655a38d2012977325.zip",
   "screens": 10,
-  "text": "4c2f0e87fbd86ffe"
+  "text": "2eca85995cdbf1e7"
  },
  "f2dbea9ae8116fdd186db080ee4bfc886899cf964c2fe4c35e56ab0029aad70c": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -29595,7 +29603,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x10sba0-325-67f811a285c8e093263359.zip",
   "screens": 9,
-  "text": "cc759437ab2d59ea"
+  "text": "7a6d4d11f4332d50"
  },
  "f3d7bbbf1a8d3830f983495f18a93cc630c32fa3e04de2767ad991339190eb99": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -29761,7 +29769,7 @@
   "bios": "AMIBIOS 7 with AMI's new setup utility, captured by running ",
   "name": "s85drs14-6408ad92c54c9112522527.zip",
   "screens": 10,
-  "text": "60ef5092e09a9e82"
+  "text": "673e0bc4cfa86b6f"
  },
  "f53eaf0598561c18f408d14f7af3727b41fa53b37a815a01456bebd089a05429": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -29809,7 +29817,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1326-v4-06-r1-08-1326-4-06-1-08-66faf7c339fb0683122143.exe.bin",
   "screens": 9,
-  "text": "0cabed3dd1b83ae6"
+  "text": "d3612b2b771db8b5"
  },
  "f5a11af2b1a829f4393acaef07033139639c3228ccafb71f0451ad72eaffff66": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -29901,7 +29909,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "xi65bios-60b636aebe2f6286646943.bin",
   "screens": 2,
-  "text": "ee3a632cadc252dd"
+  "text": "525f70022a22c1d2"
  },
  "f6184efbce26fa7b729c1a75d4a724a8580924911dde2c6cee424cff24355f49": {
   "bios": "UEFI firmware (AMI Aptio, ASRock), setup pages read from the",
@@ -30151,7 +30159,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "a74i30tdg-651f0acc6ba3a190193201.bin",
   "screens": 9,
-  "text": "9fac5c4c7788acf9"
+  "text": "ccd1b0845d58a736"
  },
  "f7d9c6b3240d7a27b4b6b6b793654a821c6a175f1f32ace3474a1f86547276be": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -30261,7 +30269,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "c7z1709-107-688a1f0e47788081366244.zip",
   "screens": 9,
-  "text": "a930090172c58624"
+  "text": "031a58ee00ac3b2b"
  },
  "f8cfdc047c861ad2b0b8ec680e369bf1017b5686632a3f184022f819b9aaf5b7": {
   "bios": "Award 4.5x setup code in LHA module '6750SC2D.BIN'",
@@ -30363,7 +30371,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "x99m-gaming-d4-argb-69e52497e911a845868687.zip",
   "screens": 9,
-  "text": "5454a6cab9225432"
+  "text": "9f8a2e2a515b6aac"
  },
  "f983170a301b5b22062fb2dbef618b2c18518fddad373a77e81282958952b5b4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -30991,7 +30999,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "2469-107-630cb40126491528515134.zip",
   "screens": 9,
-  "text": "6df0215e64da5106"
+  "text": "9001f737567079a0"
  },
  "fec9bcf284913414c332e3af2140674e48f7f01a8986102862cf2858e412b197": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -31003,7 +31011,7 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "nmc27c512-69cc9b5ad7639879340132.bin",
   "screens": 3,
-  "text": "6d1fbf068e91fa20"
+  "text": "5ba28798f283ac82"
  },
  "fecee204f5560d4c065ffc814f52c4678fc661914a26f1ae617cce07be94111a": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -31027,13 +31035,13 @@
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "386sx20-634eabcd027d6040728305.bin",
   "screens": 3,
-  "text": "dcc73e2cade024f0"
+  "text": "1f868f1e4890672f"
  },
  "fef57661aff44da4c308e91debc2279977a071cfe687461e0de9edb1d9984aba": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
   "name": "hedaka-685e8fd817bb4969169982.bin",
   "screens": 2,
-  "text": "f971b41b1c8ea5aa"
+  "text": "6731ff22a553f8a2"
  },
  "fefb8d1c964cc5de3e4f3bae89a5d336a613961f07626a74e5b2980f4a1af20e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
