@@ -575,6 +575,17 @@ def test_a_century_of_20_set_by_post_brings_the_clock_into_2000() -> None:
         assert (emu.cmos[0x32], emu.cmos[9]) == (0x20, year)  # (not 2094)
 
 
+def test_int_1ah_windows_the_century_of_a_late_bios() -> None:
+    # mov cx,1901h / mov dx,0514h / mov ah,5 / int 1Ah: a 2001 BIOS sets its own date as 19/01
+    code = b"\xb9\x01\x19\xba\x14\x05\xb4\x05\xcd\x1a" + HALT
+    for date, century in ((b"05/14/01", 0x20), (b"05/14/92", 0x19)):
+        image = bytearray(rom(code))
+        image[-11:-3] = date
+        emu = bios_emu.BiosEmulator(bytes(image))
+        emu.run(0xF000, 0xFFF0)
+        assert (emu.cmos[0x32], emu.cmos[9]) == (century, 0x01)
+
+
 def test_a_classic_ami_setup_in_the_lower_64_kb_runs_at_e000() -> None:
     # the setup entry at E000:0100, then: mov ax,B800h / mov es,ax / mov byte es:[0],'E'
     image = bytearray(0x20000)

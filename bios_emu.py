@@ -3761,6 +3761,10 @@ class BiosEmulator:
                 # "Dec 31,1948")
                 self.cmos[0x32], self.cmos[9] = r(UC_X86_REG_CH), r(UC_X86_REG_CL)
                 self.cmos[8], self.cmos[7] = r(UC_X86_REG_DH), r(UC_X86_REG_DL)
+                if self.late_bios and self.cmos[0x32] == 0x19 and self.cmos[9] < 0x80:
+                    # (a BIOS of those years windows the century in its own INT 1Ah: Hi-Flex
+                    # POSTs of 2001 set their date as 19/01 and showed "May 14,1901")
+                    self.cmos[0x32] = 0x20
             self._set_cf(False)
         elif intno == 0x15 and ah == 0x88:  # extended memory size in KB
             uc.reg_write(UC_X86_REG_AX, self.cmos[0x17] | self.cmos[0x18] << 8)
