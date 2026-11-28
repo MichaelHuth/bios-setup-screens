@@ -2047,6 +2047,14 @@ def _unsupported_family(raw: bytes) -> str:
                     "image itself"
                 )
             return description
+    # (an option ROM first: Phoenix's own VGA BIOSes name "Phoenix Technologies" too and were
+    # called early Phoenix system BIOSes: AT3D.VBI, TRIO32_C000.ROM)
+    if (kind := _option_rom_kind(raw)) is not None:
+        return (
+            f"the BIOS of an expansion card ({kind}; an option ROM: 55 AA, no reset vector "
+            "at its end), not a mainboard BIOS: it has no setup program of the kind "
+            "rebuilt here"
+        )
     if len(raw) <= 0x10000 and b"Phoenix Technologies" in raw and b"SETUP" not in raw.upper():
         # (Tulip TC12/TC16, Intel DB403E, GS386CT: only CMOS error messages)
         return (
@@ -2057,12 +2065,6 @@ def _unsupported_family(raw: bytes) -> str:
         return (
             "an early Phoenix BIOS (286/386 era) with no setup program in the ROM: POST asks "
             "to run SETUP, which was a program on a diskette"
-        )
-    if (kind := _option_rom_kind(raw)) is not None:
-        return (
-            f"the BIOS of an expansion card ({kind}; an option ROM: 55 AA, no reset vector "
-            "at its end), not a mainboard BIOS: it has no setup program of the kind "
-            "rebuilt here"
         )
     if b"Dell System" in raw and len(raw) in (0x70000, 0x1F0000):  # (Dimension 4550,
         # Precision 350/T5500, OptiPlex 780: DELLXBIOS, PLUS)
