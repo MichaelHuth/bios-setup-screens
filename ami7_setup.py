@@ -385,10 +385,13 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 break
             if row in targets and row not in found:
                 found[row] = downs
+        # (Enter in a dialog opened from a page, Exit Saving Changes or Clear User Password,
+        # closes it: the page above came back as a page of its own)
+        above = {s.text() for t, s, _ in out if title == t or title.startswith(t + " > ")}
         for row, downs in sorted(found.items()):
             path = keys + DOWN * downs + ENTER
             sub, reason = self.capture(rights, path)
-            if sub.text() == screen.text():
+            if sub.text() == screen.text() or sub.text() in above:
                 continue
             out.append((f"{title} > {targets[row]}", sub, reason))
             self._open_submenus(rights, path, f"{title} > {targets[row]}", sub, out, levels - 1)
