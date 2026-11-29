@@ -462,6 +462,29 @@ def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
     ]
 
 
+def test_uefi_tabs_in_modules_of_their_own_are_joined() -> None:
+    # the setup module has Advanced only; Main and Exit are form sets of two other modules,
+    # each with its own string ids (1, 2 ... again) and form ids (1 again)
+    setup = object.__new__(uefi_setup.UefiSetup)
+    setup.S = {1: "Advanced", 2: "CPU Configuration"}
+    setup.forms = {1: (1, [{"kind": "text", "prompt": 2}])}
+
+    def module(title: str, prompt: str) -> tuple[list, object]:
+        fs = uefi_setup.FormSet(1, 0)
+        fs.forms = {1: (1, [{"kind": "action", "prompt": 2, "help": 0}])}
+        fs.first = 1
+        return [fs], lambda: {1: title, 2: prompt}
+
+    main, exit_ = module("Main", "System Date"), module("Exit", "Save Changes")
+    again = module("Advanced", "a second Advanced")  # (a tab name already there: left out)
+    tabs = setup._joined_tabs([("Advanced", 1)], [exit_, main, again])
+    assert [name for name, _ in tabs] == ["Main", "Advanced", "Exit"]
+    main_form = dict(tabs)["Main"]
+    assert setup.str(setup.forms[main_form][1][0]["prompt"]) == "System Date"
+    assert setup.str(setup.forms[dict(tabs)["Exit"]][1][0]["prompt"]) == "Save Changes"
+    assert setup.str(setup.forms[1][1][0]["prompt"]) == "CPU Configuration"
+
+
 def test_phoenix_static_prompt_ends_at_a_comment_or_translation() -> None:
     assert tc._one_line("CN Microcode update\r;add string into via.str") == "CN Microcode update"
     assert tc._one_line("PCI Interrupt Mapping INTD#:\r#@040") == "PCI Interrupt Mapping INTD#:"
