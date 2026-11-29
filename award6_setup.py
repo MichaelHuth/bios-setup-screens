@@ -237,6 +237,7 @@ class Award6:
         # (drawn by the extension module where it has the text, or from the language module)
         self.menu_level = b"Menu Level" in self.ext or b"Menu Level" in (self.lang or b"")
         self.levels: dict[int, int] | None = None
+        self.titles: dict[int, str] | None = None  # (page_titles, worked out once)
         if self.target_shift == 10 and self.main_page is not None:  # (Abit: lines repeat)
             self.items[self.main_page].sort(key=lambda item: (item[0], self._target(item[1])))
         if self.gigabyte and self.main_page is not None:
@@ -416,9 +417,34 @@ class Award6:
         return max(1, self.levels.get(page, 1))
 
     def page_titles(self) -> dict[int, str]:
+        """Each page's title; page() draws it, so it is worked out once (each label read
+        builds an interpreter: 40 pages of r7xda09 took 63 s)."""
+        if getattr(self, "titles", None) is None:
+            self.titles = self._page_titles()
+        assert self.titles is not None
+        return dict(self.titles)
+
+    def _page_titles(self) -> dict[int, str]:
         # (with a menu bar instead of a main menu, MSI MS-7548 for HP: all pages, as below)
         if not self.pages_only and not self.drawn_main:
-            return {t: label for _, label, t in self.main_entries() if t and t in self.items}
+            named = {t: label for _, label, t in self.main_entries() if t and t in self.items}
+            # then the pages their entries open (Press Enter), breadth first, named by the
+            # first entry that opens them: "Advanced BIOS Features > CPU Feature"
+            todo = list(named)
+            while todo:
+                page = todo.pop(0)
+                for _, e in self.items[page]:
+                    target = self._target(e)
+                    label = " ".join(self._label(e).split()).strip(" :")
+                    if (
+                        label
+                        and target in self.items
+                        and target not in named
+                        and target != self.main_page
+                    ):
+                        named[target] = f"{named[page]} > {label}"
+                        todo.append(target)
+            return named
         titles: dict[int, str] = (
             {}
         )  # the label of an entry that opens the page ("Onboard Device"), if any
@@ -710,7 +736,8 @@ class Award6:
 
     def page(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
         screen, it = self._frame("page")
-        title = self.page_titles().get(page, f"page {page}")
+        # (a sub-page shows its own name: "CPU Feature", not the path to it)
+        title = self.page_titles().get(page, f"page {page}").split(" > ")[-1]
         it.attr = it.scheme[0]
         it.col, it.row = (80 - len(title)) // 2, 1
         for ch in title.encode("latin-1", "replace"):
