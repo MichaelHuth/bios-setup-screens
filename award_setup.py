@@ -709,8 +709,17 @@ def main_menu(data: bytes) -> tuple[Screen, dict]:
         # the first entry's help line: a script that places itself (some versions keep other
         # data in this field of the main menu's entries, e.g. ABIT BH6)
         if n == 0 and help_ptr and seg[help_ptr] < 0x20 and seg[help_ptr] in it.ops:
-            it.attr = it.scheme[0]
-            it.run(help_ptr)
+            # (tried on a blank screen first: in 6241111a and mr4116 the field points into
+            # code, 07 EB F5 2E 8B ..., whose bytes were drawn after STANDARD CMOS SETUP)
+            trial = Screen()
+            try:
+                _make(data, trial).run(help_ptr)
+                drawn = "".join(trial.text().split())
+            except Exception:  # pylint: disable=broad-exception-caught
+                drawn = ""
+            if drawn.isascii() and drawn.isprintable() and sum(c.isalpha() for c in drawn) >= 4:
+                it.attr = it.scheme[0]
+                it.run(help_ptr)
     info = {
         "interpreter": f"F000:{interp_off:04X}",
         "frame_script": f"F000:{script:04X}",
