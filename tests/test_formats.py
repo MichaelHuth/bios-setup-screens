@@ -411,6 +411,68 @@ def test_award6_oem_pages_are_named_by_their_first_entries() -> None:
     }
 
 
+def test_award6_sub_menus_are_named_by_their_path() -> None:
+    # the main menu (page 8) opens pages 2 and 3; their Press Enter entries open 20 (four SATA
+    # drives share it: named by the first), 27 and, from 27, 21; 22 is opened by nothing
+    pages = {
+        8: [("Standard CMOS Features", 2), ("Advanced BIOS Features", 3), ("Save & Exit", 0)],
+        2: [("Date", 0), ("SATA 1 Master", 20), ("SATA 2 Master", 20)],
+        3: [("CPU  Feature", 27), ("Quick Boot", 0)],
+        20: [("Capacity", 0)],
+        27: [("Boot Sequence", 21), ("Back to the main menu", 8)],
+        21: [("1.", 0)],
+        22: [("Debug", 0)],
+    }
+    entries = {(page, i): entry for page, items in pages.items() for i, entry in enumerate(items)}
+    bios = object.__new__(award6_setup.Award6)
+    bios.items = {
+        page: [(i, (page, i)) for i in range(len(items))] for page, items in pages.items()
+    }
+    bios.pages_only, bios.drawn_main, bios.main_page = False, False, 8
+    bios._label = lambda e: entries[e][0]  # type: ignore[method-assign]
+    bios._target = lambda e: entries[e][1]  # type: ignore[method-assign]
+    assert bios.page_titles() == {
+        2: "Standard CMOS Features",
+        3: "Advanced BIOS Features",
+        20: "Standard CMOS Features > SATA 1 Master",
+        27: "Advanced BIOS Features > CPU Feature",
+        21: "Advanced BIOS Features > CPU Feature > Boot Sequence",
+    }
+
+
+def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
+    # form 3 is linked from Main > Favorites (two levels) and from Advanced (one): depth first
+    # it was "Main > Favorites > FAN Tuning", and Advanced's own entry was lost
+    setup = object.__new__(uefi_setup.UefiSetup)
+    names = {1: "Favorites", 2: "FAN Tuning", 3: "H/W Monitor", 4: "Fan 1"}
+    setup.S = names
+    ref = lambda sid, form: {"kind": "ref", "prompt": sid, "form": form}  # noqa: E731
+    setup.forms = {
+        10: ("", [ref(1, 11)]),
+        11: ("", [ref(2, 13)]),
+        12: ("", [ref(3, 13)]),
+        13: ("", [{"kind": "text", "prompt": 4}]),
+    }
+    setup.tabs = [("Main", 10), ("Advanced", 12)]
+    assert setup.page_list() == [
+        ("Main", 0, 10, 0),
+        ("Main > Favorites", 0, 11, 1),
+        ("Advanced", 1, 12, 0),
+        ("Advanced > H/W Monitor", 1, 13, 1),
+    ]
+
+
+def test_phoenix_static_prompt_ends_at_a_comment_or_translation() -> None:
+    assert tc._one_line("CN Microcode update\r;add string into via.str") == "CN Microcode update"
+    assert tc._one_line("PCI Interrupt Mapping INTD#:\r#@040") == "PCI Interrupt Mapping INTD#:"
+    assert tc._one_line("Processor 0 Type\rtxt fr\rProcesseur type 0") == "Processor 0 Type"
+    assert tc._one_line("SATA AHCI \r .txt kr\rSATA AHCI") == "SATA AHCI "
+    assert tc._one_line("Simultanceous Multi\rThreading") == "Simultanceous Multi Threading"
+    # a mode 01h list is filled at run time: its fields are no option texts
+    assert tc._options(lambda ref: "FAN2:", 0x01, [1, 2, 3, 4, 5, 6, 7, 8, 9]) == []
+    assert tc.RUNTIME_NAME.fullmatch("22222222222222222222")
+
+
 def test_hiflex_direct_start_takes_posts_monitor_setup() -> None:
     def call(at: int, to: int) -> bytes:
         return b"\xe8" + struct.pack("<h", to - (at + 3))
