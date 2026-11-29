@@ -47,6 +47,7 @@ ROWS = 17  # items per screen (rows 4-20)
 # fourth drives, "22222222222222222222" and "33333333333333333333")
 RUNTIME_NAME = re.compile(r"(\d)\1{7,}")
 RUNTIME_PROMPT = "(named at run time)"
+NAMED_ONLY = ("Exit", "Security")  # menus whose entries without a name open nothing
 TITLE_ATTR, BAR_ATTR, BAR_SEL_ATTR = 0x1F, 0x17, 0x71
 BODY_ATTR, ITEM_ATTR, VALUE_ATTR, SEL_ATTR = 0x70, 0x71, 0x71, 0x1F
 HELP_ATTR, KEYS_ATTR = 0x70, 0x30
@@ -292,9 +293,16 @@ def _options(strings: Strings, mode: int, fields: list[int]) -> list[str]:
 
 
 def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    template: bytes, strings: Strings, table: int, depth: int, seen: set[int], ptr: int = PTR
+    template: bytes,
+    strings: Strings,
+    table: int,
+    depth: int,
+    seen: set[int],
+    ptr: int = PTR,
+    named_only: bool = False,
 ) -> list[dict]:
-    """The items of a menu's table, in screen order; "sub" holds a sub-menu's items."""
+    """The items of a menu's table, in screen order; "sub" holds a sub-menu's items.
+    named_only: only entries with a name open a sub-menu (the Exit and Security menus)."""
     out: list[dict] = []
     if table in seen:
         return out
@@ -320,11 +328,19 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             item["options"] = _options(strings, mode, fields)
         if mode in VALUES:
             item["value"] = VALUES[mode]
-        if sub and mode not in PICK + DIALOG_MODES and depth < MAX_DEPTH:
+        # (in Exit and Security an entry without a name opens no menu: its table, read as
+        # one, gave other menus' items, "Exit (2)" with a drive's fields or the Boot options
+        # on 25 images; in Advanced such an entry can be real: 61c2166a's PCI/PNP ISA menus)
+        if (
+            sub
+            and (item["prompt"] or not named_only)
+            and mode not in PICK + DIALOG_MODES
+            and depth < MAX_DEPTH
+        ):
             # (a password box's or an Exit action's table, read as a menu, gave pages of
             # other menus' items, one named after the menu that replaced it: purca160's
             # Security showed Power's items, its Exit Saving Changes a drive's)
-            item["sub"] = _items(template, strings, sub, depth + 1, seen, ptr)
+            item["sub"] = _items(template, strings, sub, depth + 1, seen, ptr, named_only)
         out.append(item)
     return out
 
@@ -342,7 +358,9 @@ def menu_tree(
     for at, table in _table(template, bar, ptr):
         record = _record(template, at)
         title = strings(record[1][0]).strip() if record and record[1] else ""
-        menus.append((title, _items(template, strings, table, 0, set(), ptr) if table else []))
+        named_only = title in NAMED_ONLY
+        items = _items(template, strings, table, 0, set(), ptr, named_only) if table else []
+        menus.append((title, items))
     return menus
 
 
