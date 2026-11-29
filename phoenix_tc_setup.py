@@ -380,6 +380,12 @@ def _walk(items: list[dict], depth: int = 0) -> Iterator[tuple[int, dict]]:
             yield from _walk(item["sub"], depth + 1)
 
 
+def _informative(items: list[dict]) -> bool:
+    """A sub-menu of readings only (Hardware Monitor: CPU0 Temp, VCORE ... their values come at
+    run time) is a page too; a run-time list ("1.", "2." ...: boot devices) is not."""
+    return sum(1 for it in items if re.search("[A-Za-z]{3}", it["prompt"])) >= 2
+
+
 def _settable(item: dict) -> bool:
     return bool(item["options"] or item.get("value") or item.get("sub"))
 
@@ -545,7 +551,14 @@ class TrustedCoreSetup:
         for title, items in self.menus:
             unnamed = 0
             for depth, item in _walk(items):
-                if item["sub"] and depth < 2 and any(_settable(it) for it in item["sub"]):
+                if (
+                    item["sub"]
+                    and depth < 2
+                    and (
+                        any(_settable(it) for it in item["sub"])
+                        or (title != "Exit" and _informative(item["sub"]))
+                    )
+                ):
                     # (a dialog - Save Changes, a password - is a box, not a screen)
                     name = item["prompt"].rstrip(":").strip() or title
                     if name == RUNTIME_PROMPT:
