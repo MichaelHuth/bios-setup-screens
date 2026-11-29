@@ -2146,7 +2146,9 @@ def _award6_screens(
     chosen = _chosen_pages(pages, len(page_ids))
     result: Dict[str, Any] = {
         "bios": "Award 6.00PG: frames and help texts from the awardext module, menus and items "
-        "from the system BIOS, drawn with the ROM's screen-script interpreter",
+        "from the system BIOS, drawn with the ROM's screen-script interpreter; the sub-menus "
+        "the pages open (Press Enter) are pages too, and a page longer than the item box goes "
+        "on in further screens (n/m), as the setup scrolls it",
         "pages": {str(i + 1): titles[p] for i, p in enumerate(page_ids)},
         "note": "Values are the ROM's defaults; live readings (temperatures, fans, voltages) are "
         "empty; the placement of help texts is reconstructed. Images are attached.",
@@ -2206,7 +2208,7 @@ def _medallion_screens(
     result["bios"] = (
         "Award Medallion BIOS 6.0: items from the system BIOS, texts and the "
         "layout of the setup module's drawing code (menu bar, values in brackets, "
-        "Item Specific Help)"
+        "Item Specific Help); a page longer than the panel goes on in further screens (n/m)"
     )
     result["note"] = (
         "Values are the ROM's defaults; date and time show a sample (01/01/2000), "
@@ -2231,7 +2233,8 @@ def _menubar_screens(
     result: Dict[str, Any] = {
         "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from the awardext "
         "module, items from the system BIOS, labels, options and help texts from the "
-        "language module, drawn with the ROM's screen-script interpreter",
+        "language module, drawn with the ROM's screen-script interpreter; a page longer than "
+        "the panel goes on in further screens (n/m)",
         "pages": {str(i + 1): titles.get(p, f"page {p}") for i, p in enumerate(page_ids)},
         "note": "Values are the ROM's defaults; date and time show a sample (01/01/2000), live "
         "readings (memory, drives, temperatures, fans, voltages) are empty, and items "
@@ -2995,7 +2998,7 @@ def _uefi_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "UEFI firmware (AMI Aptio and others), setup pages read from the image "
         "without running it: the HII forms (IFR) and strings of the setup module, "
         "found in its firmware volumes after unpacking LZMA and Tiano sections; "
-        "drawn in the layout of AMI's text-mode setup"
+        "drawn in the layout of AMI's text-mode setup; sub-menus followed four levels deep"
     )
     result["note"] = (
         "Values are the defaults the forms name. Tab names of AMI Aptio 4 are "
@@ -3038,7 +3041,8 @@ def _gui_screens(
         "bios": f"UEFI firmware (AMI Aptio, {vendor}), setup pages read from the image without "
         "running it: the HII forms (IFR) and strings of the setup module, found in its "
         "firmware volumes after unpacking LZMA and Tiano sections; drawn in the setup's own "
-        f"{look}; the rows, tab strip and help text are drawn from the forms",
+        f"{look}; the rows, tab strip and help text are drawn from the forms; sub-menus "
+        "followed four levels deep",
         "pages": {str(i + 1): t for i, t in enumerate(titles)},
         "note": "The look is rebuilt from the firmware's own pictures and its forms, not "
         "captured from a screen: row positions, fonts and the tab strip are this reader's "
