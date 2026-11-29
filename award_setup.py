@@ -697,7 +697,9 @@ def main_menu(data: bytes) -> tuple[Screen, dict]:
     for n, e in enumerate(range(start, end, ITEM_SIZE)):
         text_ptr = struct.unpack_from("<H", seg, e + 0x0B)[0]
         help_ptr = struct.unpack_from("<H", seg, e + 0x17)[0]
-        if not _is_text(data, base, text_ptr):  # a hidden entry
+        # a hidden entry (no text, or flag 08h: qdi-hx's "------" under INTEGRATED PERIPHERALS
+        # left its last dash beside it on 210 boards)
+        if not _is_text(data, base, text_ptr) or struct.unpack_from("<H", seg, e)[0] & 8:
             continue
         it.col, it.row = seg[e + 0x11], seg[e + 0x12]
         it.attr = it.scheme[2] if n == 0 else it.scheme[0]  # first item selected
