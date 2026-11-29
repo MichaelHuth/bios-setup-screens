@@ -28,6 +28,7 @@ import functools
 import re
 import struct
 import uuid
+from collections.abc import Callable
 
 import tiano
 from textscreen import Screen
@@ -99,7 +100,9 @@ TAB_RULES = [
     ("Security", ("Administrator Password", "User Password", "Secure Boot")),
     ("Save & Exit", ("Save Changes", "Discard Changes", "Restore Defaults")),
 ]
-MAX_SUB_DEPTH = 2
+# (two levels left out "Chipset > PCH-IO Configuration > PCI Express Configuration > PCI
+# Express Root Port 1": four give 17 % more pages on 40 images, six only 0.2 % more again)
+MAX_SUB_DEPTH = 4
 
 
 def _known(name: str) -> bool:
@@ -1050,22 +1053,56 @@ class UefiSetup:
             _write(s, SPLIT + 2, BOTTOM - len(legend) + i, line, HELP_ATTR)
         return s, k  # (the next item: skipped hidden ones make a screen hold more items)
 
-    def screens(self) -> list[tuple[builtins.str, Screen, builtins.str]]:
-        """[(title, screen, note)]: each tab's first form, then the forms its sub-menus open
-        (MAX_SUB_DEPTH levels), long forms continued on further screens."""
-        out, seen = [], set()
+    def page_list(
+        self, clean: Callable[[builtins.str], builtins.str] | None = None
+    ) -> list[tuple[builtins.str, int, int, int]]:
+        """[(title, tab index, form id, depth)]: each tab's form, then the forms its sub-menus
+        open (MAX_SUB_DEPTH levels), depth first. A form reached on several paths is shown on
+        the shortest, the first at its depth (depth first, four levels gave "Advanced > H/W
+        Monitor" the title "Main > Main > My Favorite > FAN-Tastic Tuning"): claimed breadth
+        first. clean: how a link's prompt becomes a name (the graphical routes show "100%%"
+        as "100%")."""
+        tidy = clean or (lambda text: " ".join(text.split()))
+
+        def links(title: builtins.str, form_id: int) -> list[tuple[builtins.str, int]]:
+            found = []
+            for it in self.forms[form_id][1]:
+                name = link_name(tidy(self.str(it.get("prompt"))))
+                if it["kind"] == "ref" and "formset" not in it and name:
+                    found.append((f"{title} > {name}", it.get("form")))
+            return found
+
+        owner: dict[int, builtins.str] = {}
+        level = [(name or f"Tab {k + 1}", form_id) for k, (name, form_id) in enumerate(self.tabs)]
+        for _ in range(MAX_SUB_DEPTH + 1):
+            nxt = []
+            for title, form_id in level:
+                if form_id in owner or form_id not in self.forms:
+                    continue
+                owner[form_id] = title
+                nxt += links(title, form_id)
+            level = nxt
+        out: list[tuple[builtins.str, int, int, int]] = []
 
         def add(tab: int, title: builtins.str, form_id: int, depth: int) -> None:
-            if form_id in seen or form_id not in self.forms:
+            if owner.get(form_id) != title:
                 return
-            seen.add(form_id)
-            items = [
-                it
-                for it in self.forms[form_id][1]
-                if not (
-                    it["kind"] == "subtitle" and not self.str(it.get("prompt")).strip() and False
-                )
-            ]
+            del owner[form_id]  # (listed once, should two paths have one title)
+            out.append((title, tab, form_id, depth))
+            if depth < MAX_SUB_DEPTH:
+                for sub_title, sub_form in links(title, form_id):
+                    add(tab, sub_title, sub_form, depth + 1)
+
+        for k, (name, form_id) in enumerate(self.tabs):
+            add(k, name or f"Tab {k + 1}", form_id, 0)
+        return out
+
+    def screens(self) -> list[tuple[builtins.str, Screen, builtins.str]]:
+        """[(title, screen, note)]: the forms of page_list(), long forms continued on further
+        screens."""
+        out: list[tuple[builtins.str, Screen, builtins.str]] = []
+        for title, tab, form_id, depth in self.page_list():
+            items = self.forms[form_id][1]
             start, n = 0, 1
             while True:
                 screen, start = self._render(tab, items, start, depth == 0)
@@ -1073,12 +1110,4 @@ class UefiSetup:
                 if start >= len(items):
                     break
                 n += 1
-            if depth < MAX_SUB_DEPTH:
-                for it in items:
-                    name = link_name(" ".join(self.str(it.get("prompt")).split()))
-                    if it["kind"] == "ref" and "formset" not in it and name:
-                        add(tab, f"{title} > {name}", it.get("form"), depth + 1)
-
-        for k, (name, form_id) in enumerate(self.tabs):
-            add(k, name or f"Tab {k + 1}", form_id, 0)
         return out
