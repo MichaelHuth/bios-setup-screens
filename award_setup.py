@@ -23,6 +23,7 @@ ROM (HANDLER_SIGNATURES) rather than from its number. Unknown handlers stop the 
 
 from __future__ import annotations
 
+import functools
 import re
 import struct
 from dataclasses import dataclass, field
@@ -326,8 +327,11 @@ def _find(data: bytes) -> tuple[int, int, int]:
     return base, m.start() - base - 4, struct.unpack("<H", m.group(2))[0]
 
 
+@functools.lru_cache(maxsize=8)
 def _dispatch(data: bytes) -> tuple[int, dict]:
-    """(highest command number, command map) for this ROM's interpreter."""
+    """(highest command number, command map) for this ROM's interpreter. Cached: every
+    interpreter needs it, and the map is read from the handlers' disassembly (Award 6: one
+    interpreter per label read; callers copy the map before changing it)."""
     base = len(data) - 0x10000
     m = DISPATCH.search(data, base)
     assert m is not None
