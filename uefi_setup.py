@@ -792,6 +792,24 @@ def _renumber(fs: FormSet, offset: int) -> None:
     fs.first += offset
 
 
+def _restring(fs: FormSet, offset: int) -> None:
+    """Moves a form set's string ids up by offset (a form set from another module, with its
+    own string package, joining the setup's)."""
+
+    def moved(sid: int | None) -> int | None:
+        return sid + offset if sid else sid
+
+    fs.title, fs.help = moved(fs.title) or 0, moved(fs.help) or 0
+    for fid, (title, items) in list(fs.forms.items()):
+        for it in items:
+            for key in ("prompt", "help", "text2"):
+                if key in it:
+                    it[key] = moved(it[key])
+            if it.get("options"):
+                it["options"] = [(moved(text), value) for text, value in it["options"]]
+        fs.forms[fid] = (moved(title) or 0, items)
+
+
 # --- the setup ------------------------------------------------------------------------------
 
 
@@ -803,6 +821,7 @@ class UefiSetup:
             blobs: list = []
             _walk_volumes(rom, blobs, scan=scan)
             candidates = []  # (number of settings, form sets, strings) per module with forms
+            modules = []  # (form sets, strings) of every UEFI HII module with forms
             title, marked = "Aptio Setup Utility", False
             for blob in blobs:
                 for marker in ("Aptio Setup Utility", "InsydeH2O Setup Utility"):
@@ -817,6 +836,7 @@ class UefiSetup:
                     sets = [fs for f in forms for fs in _parse_ifr(f)]
                     strings = functools.partial(_strings, pkg)
                     framework = False
+                    modules.append((sets, strings))
                 else:  # Framework HII (EFI 1.10, before UEFI 2.1: Intel's own EFI of 2007-12)
                     forms = _fw_form_packages(blob)
                     packs = _fw_string_packages(blob) if forms else []
@@ -850,9 +870,9 @@ class UefiSetup:
         # the module with the most settings whose tabs have the usual names: not AMI's setup
         # browser ("Item Help", "Language" ...) nor Intel's reference code settings
         # ("IntelRCSetup", thousands of settings, linked from the setup's Advanced tab)
-        for _, sets, strings, _ in sorted(candidates, key=lambda c: -c[0]):
+        for _, all_sets, strings, _ in sorted(candidates, key=lambda c: -c[0]):
             self.S = strings()
-            sets = [fs for fs in sets if fs.first is not None]
+            sets = [fs for fs in all_sets if fs.first is not None]
             self.forms: dict[int, tuple[int, list]] = {}
             for k, fs in enumerate(sets):
                 if fs.first in self.forms:  # (Framework form sets all number their forms
@@ -875,11 +895,47 @@ class UefiSetup:
                 "the HII forms found are not a setup with the usual tabs (Main, "
                 "Advanced, Boot ...)"
             )
+        if len(tabs) <= 2:  # the other tabs in modules of their own (a74i30tdg: Main, Security
+            # and Exit each one, beside the Advanced one with 442 settings)
+            tabs = self._joined_tabs(tabs, [m for m in modules if m[0] is not all_sets])
         self.tabs = tabs  # [(name, form id)]
         copy = next(
             (t for t in self.S.values() if "American Megatrends" in t and "Copyright" in t), ""
         )
         self.copyright = copy.strip()[:78]
+
+    def _joined_tabs(
+        self, tabs: list[tuple[str, int]], modules: list[tuple[list[FormSet], Callable]]
+    ) -> list[tuple[str, int]]:
+        """The tabs with the form sets of other modules titled like a tab (Main, Boot,
+        Security, Exit ...; each name once), their form and string ids moved apart, in the
+        usual tab order."""
+        names = {name.lower() for name, _ in tabs}
+        joined = list(tabs)
+        for k, (sets, strings) in enumerate(modules):
+            texts: dict[int, builtins.str] | None = None
+            for fs in sets:
+                if fs.first is None:
+                    continue
+                if texts is None:
+                    texts = strings()
+                name = " ".join(texts.get(fs.title, "").split())
+                if not name or name.lower() not in TAB_ORDER or name.lower() in names:
+                    continue
+                offset = (k + 0x100) << 16
+                _renumber(fs, offset)
+                _restring(fs, offset)
+                self.S.update({sid + offset: text for sid, text in texts.items()})
+                for fid, form in fs.forms.items():
+                    self.forms.setdefault(fid, form)
+                joined.append((name, fs.first))
+                names.add(name.lower())
+        if len(joined) == len(tabs):
+            return tabs
+        return sorted(
+            joined,
+            key=lambda tab: TAB_ORDER.index(tab[0].lower()) if tab[0].lower() in TAB_ORDER else 0,
+        )
 
     def _name_tabs(self, sets: list[FormSet]) -> list[tuple[str, int]]:
         """The tabs in the order of their form sets (the setup's own order), each named by its
