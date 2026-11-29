@@ -9,6 +9,7 @@ codes positions with 4 bits for their table, version 2 (Tiano) with 5.
 
 from __future__ import annotations
 
+import collections
 import struct
 
 BITBUFSIZ = 32
@@ -226,6 +227,14 @@ class _Decoder:
         return bytes(out)
 
 
+# the last results, unpacked data or the error (an image's readers - the text route and each
+# board maker's graphical one - unpack the same sections again: an MSI image 1883 times,
+# 31 s of 37 s); at most CACHE_BYTES of input and output kept
+_CACHE: collections.OrderedDict[tuple[bytes, int], bytes | str] = collections.OrderedDict()
+_CACHE_SIZE = [0]
+CACHE_BYTES = 128 << 20
+
+
 def decompress(data: bytes, version: int = 0) -> bytes:
     """The data of an EFI (version 1) or Tiano (2) compressed stream; version 0 tries both, EFI
     first. Raises ValueError for data that is neither."""
@@ -234,10 +243,34 @@ def decompress(data: bytes, version: int = 0) -> bytes:
     comp_size, orig_size = struct.unpack_from("<II", data)
     if comp_size + 8 > len(data) or orig_size > 64 * 1024 * 1024:
         raise ValueError("bad header")
+    key = (bytes(data[: comp_size + 8]), version)
+    if key in _CACHE:
+        _CACHE.move_to_end(key)
+        found = _CACHE[key]
+        if isinstance(found, str):
+            raise ValueError(found)
+        return found
+    try:
+        result: bytes | str = _decompress(key[0], orig_size, version)
+    except ValueError as e:
+        result = str(e)
+    size = len(key[0]) + len(result)
+    if size <= CACHE_BYTES // 4:
+        _CACHE[key] = result
+        _CACHE_SIZE[0] += size
+        while _CACHE_SIZE[0] > CACHE_BYTES:
+            (old, _), gone = _CACHE.popitem(last=False)
+            _CACHE_SIZE[0] -= len(old) + len(gone)
+    if isinstance(result, str):
+        raise ValueError(result)
+    return result
+
+
+def _decompress(data: bytes, orig_size: int, version: int) -> bytes:
     errors = []
     for pbit in ((4, 5) if version == 0 else (4 if version == 1 else 5,)):
         try:
-            return _Decoder(data[: comp_size + 8], pbit).run(orig_size)
+            return _Decoder(data, pbit).run(orig_size)
         except (ValueError, IndexError) as e:
             errors.append(str(e))
     raise ValueError("; ".join(errors))
