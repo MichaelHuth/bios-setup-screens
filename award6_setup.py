@@ -435,7 +435,8 @@ class Award6:
                 page = todo.pop(0)
                 for _, e in self.items[page]:
                     target = self._target(e)
-                    label = " ".join(self._label(e).split()).strip(" :")
+                    # (a line or bullet drawn before the name: "─ IRQ Resources")
+                    label = " ".join(self._label(e).split()).strip(" :").lstrip("─━•·*- ")
                     if (
                         label
                         and target in self.items
