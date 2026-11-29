@@ -3054,7 +3054,8 @@ def _ami8_static_screens(path: Path, rom: bytes, pages: str | None, why: Excepti
 def _mr_screens(path: Path, rom: bytes, pages: str | None, screens: list | None = None) -> dict:
     if screens is None:
         screens = _cached_screens(rom, lambda: _with_post(mr_setup.MrBios(rom)))
-    titles = [t for t, _, _ in screens]
+    # (a6117tc10's Hi-Flex menu spaces its names with FFh, read as no-break spaces)
+    titles = [t.replace("\xa0", " ") for t, _, _ in screens]
     wanted = (pages or "all").strip().lower()
     if wanted in ("all", "main"):
         chosen = list(range(1, len(titles) + 1)) if wanted == "all" else [1]
@@ -3071,7 +3072,7 @@ def _mr_screens(path: Path, rom: bytes, pages: str | None, screens: list | None 
         "screens": {},
     }
     _add_post(result, path, getattr(screens, "post", None), wanted)
-    for i, (title, screen, _reason) in enumerate(screens, start=1):
+    for i, (title, (_, screen, _reason)) in enumerate(zip(titles, screens), start=1):
         if i not in chosen:
             continue
         title = _save(path, title, screen)
