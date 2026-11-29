@@ -335,7 +335,9 @@ class AwardMenuBar:
                 rows.append((e, row_of[parent], e in self.links))
         return rows
 
-    def screen(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
+    def screen(self, page: int, defaults: str = "setup", first_row: int = 0) -> tuple[Screen, dict]:
+        """The page from its row first_row on ("next_row": where the next screen of a
+        page longer than the panel starts, or None)."""
         screen = Screen()
         it = self._interp(screen)
         screen.fill(0, 0, 79, 24, SCHEME[0])
@@ -366,18 +368,23 @@ class AwardMenuBar:
 
         rows = self._rows(page)
         clock = self.clock_fields(page)
-        selectable = [e for e, row, _ in rows if not self._word(e) & 0x0004 and row is not None]
+        selectable = [
+            e
+            for e, row, _ in rows
+            if not self._word(e) & 0x0004 and row is not None and row >= first_row
+        ]
         selected = selectable[0] if selectable else None
         selected_row = next((row for e, row, _ in rows if e == selected), None)
-        items, help_item = [], selected
+        items, help_item, next_row = [], selected, None
         for e, row, linked in rows:
             flags = self._word(e)
             label = self.label(e)
             value = clock[e] if e in clock else self.value(e, defaults)
-            y = top + row
+            y = top + row - first_row
             if y > BOTTOM:
-                if not linked:
-                    items.append({"label": label, "value": value, "note": "further down, scroll"})
+                next_row = row if next_row is None else min(next_row, row)
+                continue
+            if y < top:  # (drawn on an earlier screen)
                 continue
             status = flags & 0x0004
             dependent = flags & 0x0800  # greyed out while its parent is on Auto
@@ -425,6 +432,7 @@ class AwardMenuBar:
         return screen, {
             "title": titles.get(page, f"page {page}"),
             "items": items,
+            "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
 

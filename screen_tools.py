@@ -2242,10 +2242,21 @@ def _menubar_screens(
     for c in chosen:
         if not isinstance(c, int) or not 1 <= c <= len(page_ids):
             continue
-        title = titles.get(page_ids[c - 1], f"page {page_ids[c - 1]}")
-        screen, _ = bios.screen(page_ids[c - 1], defaults or "setup")
-        title = _save(path, title, screen)
-        result["screens"][title] = screen.text()
+        page = page_ids[c - 1]
+        # (a page longer than the panel goes on in further screens, as the setup scrolls)
+        parts: list[Screen] = []
+        first_row = 0
+        while len(parts) < MAX_PAGE_PARTS:
+            screen, info = bios.screen(page, defaults or "setup", first_row)
+            parts.append(screen)
+            if info.get("next_row") is None or info["next_row"] <= first_row:
+                break
+            first_row = info["next_row"]
+        title = titles.get(page, f"page {page}")
+        for k, screen in enumerate(parts, 1):
+            shown = f"{title} ({k}/{len(parts)})" if len(parts) > 1 else title
+            shown = _save(path, shown, screen)
+            result["screens"][shown] = screen.text()
     return result
 
 

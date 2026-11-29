@@ -290,7 +290,9 @@ class AwardMedallion:
                 self._put(screen, col, 1, name, c[4])
             col += len(name) + 3
 
-    def screen(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
+    def screen(self, page: int, defaults: str = "setup", first_row: int = 0) -> tuple[Screen, dict]:
+        """The page from its row first_row on ("next_row": where the next screen of a
+        page longer than the panel starts, or None)."""
         c, screen = self.colors, Screen()
         self._frame(screen)
         submenu = page in self.parents
@@ -308,17 +310,28 @@ class AwardMedallion:
         entries = [e for e in self.items.get(page, []) if not self._word(e) & 0x10]
         widths = [len(self.label(e)) for e in entries if not self._word(e) & 0x12]
         value_col = max([w for w in widths if w < 0x2C] or [20]) + 6
-        selected = next((e for e in entries if not self._word(e) & 0x02), None)
-        row, items = top, []
+        # each entry's row on the whole page (flag 20h: a blank line before it)
+        rows: list[int] = []
+        lrow = 0
         for n, e in enumerate(entries):
+            if n and self._word(e) & 0x20:
+                lrow += 1
+            rows.append(lrow)
+            lrow += 1
+        selected = next(
+            (e for e, n in zip(entries, rows) if not self._word(e) & 0x02 and n >= first_row),
+            None,
+        )
+        items: list[dict] = []
+        next_row: int | None = None
+        for e, lrow in zip(entries, rows):
             flags = self._word(e)
-            if n and flags & 0x20:
-                row += 1
+            row = top + lrow - first_row
             label, value = self.label(e), self.value(e, defaults)
             if row > BOTTOM:
-                items.append(
-                    {"label": label.strip(), "value": value, "note": "further down, scroll"}
-                )
+                next_row = lrow if next_row is None else next_row
+                continue
+            if row < top:  # (drawn on an earlier screen)
                 continue
             if self._word(e + 0x11) >> 11:
                 screen.put(2, row, 0x10, c[0])
@@ -333,7 +346,6 @@ class AwardMedallion:
                 if value is not None
                 else {"label": label.strip()}
             )
-            row += 1
         if selected is not None:
             lines = []
             for part in self.string(self._word(selected + 0x17)).split("\n"):
@@ -343,5 +355,6 @@ class AwardMedallion:
         return screen, {
             "title": title,
             "items": items,
+            "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
