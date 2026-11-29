@@ -289,7 +289,16 @@ def _options(strings: Strings, mode: int, fields: list[int]) -> list[str]:
     if any(refs[i + 2] == refs[i + 1] + 1 == refs[i] + 2 for i in range(len(refs) - 2)):
         name = strings.after(fields[0])
         return [name] if name and name != strings(fields[1]) else []
-    return [o for o in (strings(f) for f in refs if _text_start(strings, f)) if o]
+    return [o for o in (_one_line(strings(f)) for f in refs if _text_start(strings, f)) if o]
+
+
+def _one_line(text: str) -> str:
+    """A prompt or option as one line: a CR before a comment, a marker or the next
+    language's stub ends it ("CN Microcode update<CR>;add string into via.str",
+    "INTD#:<CR>#@040", "Processor 0 Type<CR>txt fr", "SATA AHCI <CR> .txt kr"); other CRs
+    break a long prompt in two ("Simultanceous Multi<CR>Threading"). (Help texts keep their
+    line breaks.)"""
+    return " ".join(re.split(r"\r(?=[;#\r]| *\.?txt )", text)[0].split("\r"))
 
 
 def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -316,7 +325,7 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         ):
             continue  # (no prompt, or the end of a text: not a record but a word table)
         item: dict = {
-            "prompt": strings(fields[0]).strip() if fields else "",
+            "prompt": _one_line(strings(fields[0])).strip() if fields else "",
             "help": strings(fields[1]) if len(fields) > 1 and mode not in (TEXT, INFO) else "",
             "options": [],
             "mode": mode,
@@ -400,11 +409,11 @@ class TrustedCoreSetup:
                 mode, length = template[q], template[q + 1]
                 fields = [_u16(template, q + 2 + 2 * k) for k in range((length - 2) // 2)]
                 q += length
-                if mode in PICK and fields and (prompt := strings(fields[0])):
+                if mode in PICK and fields and (prompt := _one_line(strings(fields[0]))):
                     options = _options(strings, mode, fields)
                     help_text = strings(fields[1]) if len(fields) > 1 else ""
                     self.items.append({"prompt": prompt, "help": help_text, "options": options})
-                elif mode in VALUES and fields and (prompt := strings(fields[0])):
+                elif mode in VALUES and fields and (prompt := _one_line(strings(fields[0]))):
                     self.items.append(
                         {"prompt": prompt, "help": "", "options": [], "value": VALUES[mode]}
                     )
