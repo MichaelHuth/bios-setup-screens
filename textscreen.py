@@ -61,11 +61,16 @@ LOW_GLYPHS = " ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬�
 TO_CP437 = {ch: i for i, ch in enumerate(LOW_GLYPHS) if i} | {"⌂": 0x7F}
 
 
+_GLYPHS = {
+    b: LOW_GLYPHS[b] if b < 0x20 else "⌂" if b == 0x7F else bytes([b]).decode("cp437")
+    for b in range(256)
+}
+
+
 def cp437_to_unicode(data: bytes) -> str:
-    return "".join(
-        LOW_GLYPHS[b] if b < 0x20 else "⌂" if b == 0x7F else bytes([b]).decode("cp437")
-        for b in data
-    )
+    # (byte by byte this was a third of an Award 6.00PG image's time: every label read
+    # builds a screen's text)
+    return bytes(data).decode("latin-1").translate(_GLYPHS)
 
 
 def unicode_to_cp437(text: str) -> bytes:
