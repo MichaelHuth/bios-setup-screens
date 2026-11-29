@@ -8,6 +8,7 @@ VGA BIOS.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -123,25 +124,33 @@ class Screen:
             return path
         h = self.char_height
         img = Image.new("RGB", (self.cols * 9, self.rows * h))
-        px = img.load()
-        assert px is not None
         for row in range(self.rows):
             for col in range(self.cols):
                 ch, attr = self.chars[row][col], self.attrs[row][col]
-                fg = self.palette[attr & 0x0F]
-                bg = self.palette[(attr >> 4) & (0x07 if self.blink else 0x0F)]  # bit 7 = blink
-                glyph = self.font[ch * h : ch * h + h]
-                x0, y0 = col * 9, row * h
-                for y in range(h):
-                    bits = glyph[y]
-                    for x in range(8):
-                        px[x0 + x, y0 + y] = fg if bits & (0x80 >> x) else bg
-                    # VGA repeats column 8 into column 9 for the line-drawing characters
-                    px[x0 + 8, y0 + y] = fg if (0xC0 <= ch <= 0xDF and bits & 1) else bg
+                fg = tuple(self.palette[attr & 0x0F])
+                bg = tuple(self.palette[(attr >> 4) & (0x07 if self.blink else 0x0F)])  # (blink)
+                img.paste(_cell(self.font, h, ch, fg, bg), (col * 9, row * h))
         if scale > 1:
             img = img.resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
         img.save(path)
         return path
+
+
+@functools.lru_cache(maxsize=4096)
+def _cell(font: bytes, h: int, ch: int, fg: tuple[int, ...], bg: tuple[int, ...]) -> Image.Image:
+    """One character cell, 9 x h pixels (drawn once per glyph and colors: pixel by pixel a
+    page took 22 ms)."""
+    cell = Image.new("RGB", (9, h))
+    px = cell.load()
+    assert px is not None
+    glyph = font[ch * h : ch * h + h]
+    for y in range(h):
+        bits = glyph[y]
+        for x in range(8):
+            px[x, y] = fg if bits & (0x80 >> x) else bg
+        # VGA repeats column 8 into column 9 for the line-drawing characters
+        px[8, y] = fg if (0xC0 <= ch <= 0xDF and bits & 1) else bg
+    return cell
 
 
 def color_attr(fg: str | int = "lightgray", bg: str | int = "black") -> int:
