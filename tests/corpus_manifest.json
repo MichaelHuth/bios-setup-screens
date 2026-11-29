@@ -557,7 +557,7 @@
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
   "name": "pcdl1009-652c7344b75ce856733457.bin",
   "screens": 10,
-  "text": "a4d57dd41c2d1a58"
+  "text": "a2a2ad6048c0e5ab"
  },
  "0525eb061e32252c75f805295679297f668f22a8cb2d2e5a2c0ad994772f76b5": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -1393,7 +1393,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "m801w10-67f2e98f1b4b6618306447.zip",
   "screens": 10,
-  "text": "ecd2eff000c47517"
+  "text": "d27fdcac347077a5"
  },
  "0bd9a0864305a69e90d8342912f40ac7434b52f46309ac6fbf87c44cc652ce9c": {
   "bios": "Award Medallion BIOS 6.0: items from the system BIOS, texts ",
@@ -3319,7 +3319,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "ms6318hp-65a1f02c82894150505584.bin",
   "screens": 10,
-  "text": "a32b7c0a51a43d2a"
+  "text": "686cd5592e3ca582"
  },
  "1c58bf9ddc0ec4d1b0e2bad9451882a8b8795df1a199fdf64d79c45a28297b6a": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -6691,7 +6691,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "pc-am2rd790-r7ls223-634055505108793750-64b2b96557a48072545888.zip",
   "screens": 10,
-  "text": "1eb20e2c50f760eb"
+  "text": "84a19c68db238729"
  },
  "374e562d2975dd355800251104b521abdaf1e5fd72d08a1e7c6d27eddfb3e290": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -9037,7 +9037,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "motherboard-bios-ga-945plm-ds2-rev21-f6-695e0697db23e262274633",
   "screens": 10,
-  "text": "1658580f5a888116"
+  "text": "39f7b4bcd40982ee"
  },
  "49e5f8b149b252f6a331d7a64af4830bbf0afa14d2a607edc1e9b5ca8da99431": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -12625,7 +12625,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "r6t-059a-68bce1663f77a948086358.zip",
   "screens": 10,
-  "text": "d605167d5d22cbc7"
+  "text": "50e3b77fbb361998"
  },
  "6943c1dc4e954db1f1c1adf8982465f4b9d8284a18672b0507468f112aa7db5f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -13869,7 +13869,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "sd36u017-630d08cfa981b619606692.bin",
   "screens": 10,
-  "text": "38f081bd4126afb2"
+  "text": "5f378e94ac5a5088"
  },
  "73c385ac69b089333a85bde910f5e1004bcd754f70dae0122239dfd02519101a": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -15909,7 +15909,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "5vk36707-6363cbf90bb0d825027876.bin",
   "screens": 10,
-  "text": "c86a70750ca7d5f4"
+  "text": "9da105a44ab00f60"
  },
  "84d2c91a339a55c3a1dd161871dddf425a9c27260403f63aa3a0266cd36a45a7": {
   "bios": "Award 4.5x setup code in file",
@@ -26527,7 +26527,7 @@
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
   "name": "n5cdc26-65dd17efc42b2860297816.zip",
   "screens": 10,
-  "text": "81f51ad4473c226a"
+  "text": "2057bcddfc68bffc"
  },
  "da5a7f3ecf5f3d97ece43c02acc27162f3607f7101d845c86f7f4c3811c18621": {
   "bios": "AMIBIOS 7 with AMI's new setup utility, captured by running ",
