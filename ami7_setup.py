@@ -46,6 +46,8 @@ MAX_ENTRIES = 30  # Down presses before giving up on the cursor coming back
 SUB_LEVELS = 3
 CURSOR_BG = 4  # red
 TABBED_CURSOR = 0x7F  # the tabbed setup's selected entry: white on grey
+# a long page: further screens at most, Down presses per step, steps, new rows for a screen
+MAX_SCROLL, SCROLL_STEP, MAX_SCROLL_STEPS, FULL_SCROLL = 6, 8, 20, 14
 MAX_DOWNS = 40  # Down presses looking for the ► entries of a tabbed page
 ARROW = chr(0x10)  # ► in the screen's CP437 codes
 
@@ -91,6 +93,19 @@ def listed_entry(screen: Screen, first: int = 3) -> str:
 def page_rows(screen: Screen) -> set[str]:
     """The items a page of the list menu shows: its left panel without the frame."""
     rows = (bytes(screen.chars[row][1:53]).decode("cp437").strip() for row in range(4, 22))
+    return {row for row in rows if row}
+
+
+def more_below(screen: Screen) -> bool:
+    """The page's scroll bar ends in a down arrow (1Fh): its list goes on below."""
+    return any(
+        screen.chars[row][col] == 0x1F for row in range(3, screen.rows - 2) for col in range(48, 54)
+    )
+
+
+def _item_rows(screen: Screen) -> set[str]:
+    """The rows of the item panel without its scroll bar (whose thumb moves as it scrolls)."""
+    rows = (bytes(screen.chars[row][1:51]).decode("cp437").strip() for row in range(4, 22))
     return {row for row in rows if row}
 
 
@@ -357,6 +372,9 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         if not self.tabbed:
             super()._open_submenus(rights, keys, title, screen, out, levels)
             return
+        if not self.plain:  # the page just added goes on below its panel (tg810es' Advanced)
+            for n, (more, why) in enumerate(self._scrolled(rights, keys, screen), 2):
+                out.append((f"{title} ({n})", more, why))
         if levels <= 0:
             return
         if self.plain:
@@ -416,6 +434,46 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             sub, reason = self.capture(rights, keys + DOWN * downs + ENTER)
             if not plain_tab(sub) and sub.text() not in (screen.text(), here.text()):
                 out.append((f"{title} > {label}", sub, reason))
+
+    def _scrolled(self, rights: int, keys: list[int], page: Screen) -> list[tuple[Screen, str]]:
+        """The further screens of a page whose list goes on below its panel (s85div4l's
+        Advanced BIOS Features: 13 more items), scrolled with Down (PgDn could change a
+        value); a screen is kept when it shows rows not seen yet, until the list ends or
+        the cursor is back at the top."""
+        out: list[tuple[Screen, str]] = []
+        shown, here, downs = _item_rows(page), page, 0
+        pending: tuple[Screen, str] | None = None
+        for _ in range(MAX_SCROLL_STEPS):
+            if not more_below(here) or len(out) >= MAX_SCROLL:
+                break
+            downs += SCROLL_STEP
+            before = here
+            here, reason = self.capture(rights, keys + DOWN * downs)
+            if here.text() == before.text():  # (the cursor stays on the last item: the arrow
+                break  # is drawn while the list is longer than the panel)
+            if here.text() == page.text():  # the cursor went round to the top: the last
+                # item lies before, one Down at a time from the step before
+                last = None
+                for k in range(downs - SCROLL_STEP + 1, downs):
+                    near, why = self.capture(rights, keys + DOWN * k)
+                    if near.text() == page.text():
+                        break
+                    last = (near, why)
+                if last is not None and _item_rows(last[0]) - shown:
+                    pending = last
+                break
+            new = _item_rows(here) - shown
+            if not new:  # (the cursor still moves inside the panel)
+                continue
+            pending = (here, reason)
+            # a screen of new rows, or the last one: kept (fewer overlapping screens)
+            if len(new) >= FULL_SCROLL or not more_below(here):
+                out.append(pending)
+                shown |= _item_rows(here)
+                pending = None
+        if pending is not None and len(out) < MAX_SCROLL:
+            out.append(pending)
+        return out
 
     def entries(self, rights: int, keys: list[int], screen: Screen) -> list[tuple[list, str]]:
         """[(keys from the menu's start, label)] of the entries marked with ► that the cursor
@@ -491,6 +549,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                     continue
                 seen.add(page.text())
                 out.append((title, page, reason))
+                for n, (more, why) in enumerate(self._scrolled(rights, keys, page), 2):
+                    out.append((f"{title} ({n})", more, why))
                 if depth + 1 < SUB_LEVELS:
                     deeper += [
                         (rights, keys + downs + ENTER, f"{title} > {label}")
