@@ -784,10 +784,12 @@ class Award6:
                 and last[1]
                 and lrow > 0
                 and (drawn[1] == last[1] or (not drawn[1] and drawn[0] == last[0]))
+                and not self._target(e)
             ):
                 # another field with the same label (the parts of the date and the time),
                 # or with none on the same line (later BIOSes number lines, not items): its
-                # value goes beside the last one
+                # value goes beside the last one. Not an entry that opens a page (ms6318hp:
+                # four drives labelled "None", the name filled in at run time, were one line)
                 if value and row - 1 >= top:
                     it.attr, it.col, it.row = it.scheme[1], value_col + 1, row - 1
                     for ch in value:
