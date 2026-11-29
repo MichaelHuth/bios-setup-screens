@@ -644,6 +644,7 @@ def _frame_title(data: bytes, table: tuple[int, int, int]) -> str:
         for words in (line.strip(" ║│") for line in screen.text().splitlines()[:4])
         if words.isupper()
         and len(words) > 5
+        and re.search("[A-Z]{3}", words)  # (not data: "\xa0\xa0Γ≈√Φ╚" is upper case too)
         and "AWARD SOFTWARE" not in words
         and not words.startswith("ROM ")
     ]
