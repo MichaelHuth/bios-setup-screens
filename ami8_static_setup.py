@@ -39,7 +39,7 @@ BOX_ATTR, HILITE_ATTR, COPY_ATTR = 0x71, 0x7F, 0x17
 LEFT, RIGHT, TOP, BOTTOM = 0, 54, 2, 23  # box columns and rows
 VALUE_COL = 36
 MENU_ATTR, MENU_TITLE_ATTR, MENU_ITEM_ATTR, MENU_SEL_ATTR = 0x1F, 0x1F, 0x1E, 0x4F  # "menu" layout
-MAX_DEPTH = 2
+MAX_DEPTH = 4  # sub-menu levels (two left out 3.5 % of the pages on 40 images; six add none)
 H = bytes.fromhex
 
 
@@ -558,7 +558,7 @@ class AmiBios8Static:
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(title, screen, note)]: each tab (or the main menu and its entries), then the pages
-        their sub-menus open (two levels), long pages continued on further screens."""
+        their sub-menus open (MAX_DEPTH levels), long pages continued on further screens."""
         out, seen = [], set()
         menu = self.layout == "menu"
 
