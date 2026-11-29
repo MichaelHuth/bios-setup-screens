@@ -35,6 +35,7 @@ TABLE_LIST = re.compile(
     rb"\xbe(..)\x57\x26\x8b\x1c", re.S
 )  # mov si,list / push di / mov bx,es:[si]
 LABEL_COL, VALUE_OFFSET, PER_COLUMN = 3, 29, 8
+HELP_BORDER = 54  # the column of the line between the items and the Item Help panel
 # menu bar names (OEM setups, HP) and what the first entry of the page they open says
 # (a Main tab may start with the BIOS information instead of the date: ga-m57sli-rh's; the
 # Boot tab with its diagnostic screen or quiet boot option: sap42, r002)
@@ -757,7 +758,9 @@ class Award6:
                 it.attr = it.scheme[2] if first else it.scheme[1]
                 first = False
                 it.col = LABEL_COL + VALUE_OFFSET
-                for ch in value:
+                # (within the item box: a boot priority list's padded options, "Pri.Master:"
+                # and blanks, wiped the Item Help panel)
+                for ch in value[: max(0, HELP_BORDER - it.col)]:
                     it.putc(ch)
                 value_col = it.col
             items.append(
