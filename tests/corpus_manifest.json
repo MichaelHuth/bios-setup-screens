@@ -439,7 +439,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "20jz46usa-691772eb008aa939970336",
   "screens": 9,
-  "text": "7cc339b05f17c7de"
+  "text": "ddd9d42e83640601"
  },
  "043821869e1e3b6df7f304f430ed29a9fae2f53835b0a51496014702d8a0755f": {
   "bios": "AMIBIOS 7 with the tabbed AMIBIOS SETUP UTILITY (text mode),",
@@ -2481,7 +2481,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "flash-bios-update-disk-d1357-v4-06-r1-08-1357-4-06-1-08-66fc42aaabd77456933480.exe.bin",
   "screens": 9,
-  "text": "0f3810ba578173cf"
+  "text": "7f3edcf3fb19d05d"
  },
  "14fa4bd1c61214623b1226f8e78f6168addad831fb882b1ef897c7651659a895": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -9007,7 +9007,7 @@
   "bios": "Phoenix TrustedCore/SecureCore (about 2006-10), setup read f",
   "name": "networking-bios-ga-6kieh-6kiel-f11-66465a33a1648661730695.exe.bin",
   "screens": 9,
-  "text": "dd875c9dd62bb19b"
+  "text": "d8dea32bc9c52e2e"
  },
  "4995943ca876bc68622af828d9a44a6932b3b4f01130f208cbceeab95c70008b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -10323,7 +10323,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "ph855-4-02-03-6664d2da98d2c317259751.zip",
   "screens": 9,
-  "text": "b8d9bbb65fc584fd"
+  "text": "a3925e01ea5f4310"
  },
  "552d61ce375a699503e7a134bacc9da8c5bb2f3b0623cd56c73b73c2faef955f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -29019,7 +29019,7 @@
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "ph81x-1-02-06-665c88799ea17543347279.zip",
   "screens": 9,
-  "text": "23c6eb1351cc2b60"
+  "text": "3c2f15dfb9cadc9f"
  },
  "ef5a38b8b9b1f03a3c891876941614bf943b69a9cbfe76a075b60e30d4541932": {
   "bios": "Award 4.5x setup code in LHA module 'TZF1103B.BIN'",
