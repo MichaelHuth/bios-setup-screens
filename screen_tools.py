@@ -90,6 +90,7 @@ MAX_IMAGES = 8  # attached images: with the ZIP and the user's own file, Discord
 MAX_SINGLE = 4  # up to this many screens are attached singly, more on contact sheets
 MAX_TEXT = 9  # screens whose text goes back to the AI (the rest: titles only)
 MAX_SCREENS = 400  # screens rendered in one call at most (all go into the ZIP)
+MAX_PAGE_PARTS = 8  # screens of one scrolling Award 6.00PG page at most
 MAX_ROM = 32 << 20  # largest flash image taken out of a ZIP archive
 MAX_UNPACKED = 256 << 20  # the most an archive may unpack to, all its members together
 
@@ -2159,14 +2160,24 @@ def _award6_screens(
             # sp43099 showed their Exit page's entries in a box as a "MAIN MENU")
         if c == "main":
             screen, _ = bios.main_menu()
-            title = "MAIN MENU"
+            parts = [("MAIN MENU", screen)]
         elif 1 <= c <= len(page_ids):
-            screen, _ = bios.page(page_ids[c - 1], defaults or "setup")
-            title = titles[page_ids[c - 1]]
+            # (a page longer than the item box goes on in further screens, as the setup
+            # scrolls it: 20000 items on 3025 pages were not drawn)
+            parts, first_row = [], 0
+            while len(parts) < MAX_PAGE_PARTS:
+                screen, info = bios.page(page_ids[c - 1], defaults or "setup", first_row)
+                parts.append((titles[page_ids[c - 1]], screen))
+                if info.get("next_row") is None or info["next_row"] <= first_row:
+                    break
+                first_row = info["next_row"]
+            if len(parts) > 1:
+                parts = [(f"{t} ({k}/{len(parts)})", s) for k, (t, s) in enumerate(parts, 1)]
         else:
             continue
-        title = _save(path, title, screen)
-        result["screens"][title] = screen.text()
+        for title, screen in parts:
+            title = _save(path, title, screen)
+            result["screens"][title] = screen.text()
     return result
 
 

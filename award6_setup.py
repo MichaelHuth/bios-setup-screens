@@ -753,7 +753,9 @@ class Award6:
             self._write(it, (80 - len(help_text)) // 2, 22, help_text)
         return screen, {"items": [label for _, label, _, _ in shown], "help": help_text}
 
-    def page(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
+    def page(self, page: int, defaults: str = "setup", first_row: int = 0) -> tuple[Screen, dict]:
+        """The page drawn from its row first_row on (a page longer than the item box goes
+        on in further screens, as the setup scrolls it: "next_row" says where, or None)."""
         screen, it = self._frame("page")
         # (a sub-page shows its own name: "CPU Feature", not the path to it)
         title = self.page_titles().get(page, f"page {page}").split(" > ")[-1]
@@ -763,7 +765,7 @@ class Award6:
             it.putc(ch)
         top, bottom = self._top(screen), 21
         items: list[dict[str, str | None]] = []
-        row, first = top, True
+        lrow, first, next_row = 0, True, None  # (lrow: the item's row on the whole page)
         last, value_col = None, 0
         for line, e in self.items.get(page, []):
             flags = struct.unpack_from("<H", self.seg, e)[0]
@@ -771,32 +773,35 @@ class Award6:
                 continue  # PRO-263 sets it on items it shows)
             if self.gigabyte and 0 < struct.unpack_from("<H", self.seg, e + 2)[0] < 0x100:
                 continue  # (GA-P55M-UD2: an item labelled with a value's text, "Enabled")
+            row = top + lrow - first_row
             if row > bottom:
-                items.append({"label": self._label(e), "value": "(further down, scroll)"})
+                next_row = lrow if next_row is None else next_row
                 continue
             value = self._value(e, flags, defaults)
             drawn = (line, self._drawn_label(e).split("  ")[0])
             if (
                 last
                 and last[1]
-                and row > top
+                and lrow > 0
                 and (drawn[1] == last[1] or (not drawn[1] and drawn[0] == last[0]))
             ):
                 # another field with the same label (the parts of the date and the time),
                 # or with none on the same line (later BIOSes number lines, not items): its
                 # value goes beside the last one
-                row -= 1
-                if value:
-                    it.attr, it.col, it.row = it.scheme[1], value_col + 1, row
+                if value and row - 1 >= top:
+                    it.attr, it.col, it.row = it.scheme[1], value_col + 1, row - 1
                     for ch in value:
                         it.putc(ch)
                     value_col = it.col
-                items.append(
-                    {"label": self._label(e), "value": value.decode("cp437") if value else None}
-                )
-                row += 1
+                if row - 1 >= top:
+                    items.append(
+                        {"label": self._label(e), "value": value.decode("cp437") if value else None}
+                    )
                 continue
             last = drawn
+            lrow += 1
+            if row < top:  # (above this screen: drawn on an earlier one)
+                continue
             it.attr, it.col, it.row = it.scheme[0], LABEL_COL, row
             self._run_label(it, e)
             value_col = LABEL_COL + VALUE_OFFSET
@@ -823,10 +828,10 @@ class Award6:
                 for help_line in textwrap.wrap(self._help(e), 22)[: bottom - line_no + 1]:
                     self._write(it, 56, line_no, help_line)
                     line_no += 1
-            row += 1
         return screen, {
             "title": title,
             "items": items,
+            "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
 
