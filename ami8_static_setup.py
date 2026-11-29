@@ -559,15 +559,43 @@ class AmiBios8Static:
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(title, screen, note)]: each tab (or the main menu and its entries), then the pages
         their sub-menus open (MAX_DEPTH levels), long pages continued on further screens."""
-        out, seen = [], set()
+        out = []
         menu = self.layout == "menu"
 
-        def add(tab: int, title: str, ptr: int, depth: int) -> None:
-            if ptr in seen:
-                return
-            seen.add(ptr)
+        def subs(title: str, ptr: int) -> list[tuple[str, int]]:
             # labels are padded for the value column ("SATA3          :")
-            title = " > ".join(" ".join(part.split()).rstrip(" :") for part in title.split(" > "))
+            return [
+                (f"{title} > {' '.join(e[1].split()).rstrip(' :')}", e[2])
+                for e in self._page(ptr)
+                if e[0] == "sub" and e[2] is not None
+            ]
+
+        # a page reached on several paths is shown on the shortest (claimed breadth first, as
+        # in uefi_setup.page_list), drawn in tab order; a title another page has is taken
+        # only if no other path names the page (ax480a7's Chipset has two "ATI RX480 NB
+        # Configuration" entries, the second the first one's "PCI Express Configuration")
+        owner: dict[int, str] = {}
+        later: list[tuple[str, int, int]] = []
+        level = [(" ".join(name.split()).rstrip(" :"), ptr, 0) for name, ptr in self.tabs]
+        for unique in (True, False):  # (then the pages left, titles alike: 7514v26's DIMM
+            while level:  # SPD pages for XMP and for EPP memory, each with sub-pages)
+                nxt = []
+                for title, ptr, depth in level:
+                    if ptr in owner:
+                        continue
+                    if unique and title in owner.values():
+                        later.append((title, ptr, depth))
+                        continue
+                    owner[ptr] = title
+                    if depth < MAX_DEPTH:
+                        nxt += [(t, p, depth + 1) for t, p in subs(title, ptr)]
+                level = nxt
+            level = later
+
+        def add(tab: int, title: str, ptr: int, depth: int) -> None:
+            if owner.get(ptr) != title:
+                return
+            del owner[ptr]  # (drawn once, should two paths have one title)
             entries = self._page(ptr)
             start, n = 0, 1
             while True:
@@ -582,12 +610,11 @@ class AmiBios8Static:
                     break
                 start, n = start + 18, n + 1
             if depth < MAX_DEPTH:
-                for e in entries:
-                    if e[0] == "sub" and e[2] is not None:
-                        add(tab, f"{title} > {e[1].strip(' :')}", e[2], depth + 1)
+                for sub_title, sub_ptr in subs(title, ptr):
+                    add(tab, sub_title, sub_ptr, depth + 1)
 
         if menu:
             out.append(("Main Menu", self._render_main(), "static"))
         for k, (name, ptr) in enumerate(self.tabs):
-            add(k, name, ptr, 0)
+            add(k, " ".join(name.split()).rstrip(" :"), ptr, 0)
         return out
