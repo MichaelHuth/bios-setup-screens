@@ -2136,7 +2136,11 @@ def _option_rom_kind(raw: bytes) -> str | None:
 def _award6_screens(
     path: Path, bios: "award6_setup.Award6", pages: str | None, defaults: str
 ) -> dict:
-    titles = bios.page_titles()
+    # (the reader keeps the ROM's bytes as latin-1; on screen they are code page 437: ABIT's
+    # "µGuru Utility" was titled "æGuru Utility")
+    titles = {
+        p: t.encode("latin-1", "replace").decode("cp437") for p, t in bios.page_titles().items()
+    }
     page_ids = list(titles)
     chosen = _chosen_pages(pages, len(page_ids))
     result: Dict[str, Any] = {
