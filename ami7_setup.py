@@ -391,8 +391,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         for row, downs in sorted(found.items()):
             path = keys + DOWN * downs + ENTER
             sub, reason = self.capture(rights, path)
-            if sub.text() == screen.text() or sub.text() in above:
-                continue
+            if sub.text() == screen.text() or sub.text() in above or not sub.text().strip():
+                continue  # (blank: Enter in Exit Discarding Changes left the setup, 6etxdr)
             out.append((f"{title} > {targets[row]}", sub, reason))
             self._open_submenus(rights, path, f"{title} > {targets[row]}", sub, out, levels - 1)
 
