@@ -715,7 +715,25 @@ class Award6:
         # page frame script)
         single = self.drawn_page and not by_order and len(entries) > PER_COLUMN
         pages_seen = actions_seen = 0
-        for n, (index, label, target) in enumerate(entries):
+        # an action flagged 08h is not shown (where Load Fail-Safe Defaults has it, 175 of 255
+        # images have no F6: Fail-Safe Defaults on their pages; unflagged, 1263 of 1269 have
+        # it); a flagged page only where a shown entry has its line (drawn over it: "PC Health
+        # Statusefaults"), as POST may show it when it finds the hardware. Not where pages are
+        # drawn by code (USI PRO-263 flags the items it shows). Placed by order, the others
+        # close up; placed by line, the line stays empty
+        table = self.items[self.main_page]
+        flagged = [
+            not self.drawn_page and bool(struct.unpack_from("<H", self.seg, e)[0] & 8)
+            for _, e in table
+        ]
+        by_line = not by_order and not self.split
+        taken = {index for (index, _, _), hidden in zip(entries, flagged) if not hidden}
+        shown = [
+            (index, label, target, e)
+            for (index, label, target), (_, e), hidden in zip(entries, table, flagged)
+            if not hidden or (target and not (by_line and index in taken))
+        ]
+        for n, (index, label, target, e) in enumerate(shown):
             index = n if by_order else index
             if self.split:  # Gigabyte, Abit: the pages in the left column, actions right
                 if target:
@@ -728,12 +746,12 @@ class Award6:
             it.col, it.row = col, row
             it.putc(0x10 if target and target in self.items else 0x20)  # ► opens a page
             it.putc(0x20)
-            self._run_label(it, self.items[self.main_page][n][1])
-        help_text = self._help(self.items[self.main_page][0][1])[:76]
+            self._run_label(it, e)
+        help_text = self._help(table[0][1])[:76]
         if help_text:  # bottom box of the main menu: centered on its middle line
             it.attr = it.scheme[0]
             self._write(it, (80 - len(help_text)) // 2, 22, help_text)
-        return screen, {"items": [label for _, label, _ in entries], "help": help_text}
+        return screen, {"items": [label for _, label, _, _ in shown], "help": help_text}
 
     def page(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
         screen, it = self._frame("page")
