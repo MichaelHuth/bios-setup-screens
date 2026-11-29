@@ -385,11 +385,13 @@ def _is_text(data: bytes, base: int, ptr: int) -> bool:
 
 
 def _menu_tables(
-    data: bytes, base: int, any_script: bool = False, max_items: int = 40
+    data: bytes, base: int, any_script: bool = False, max_items: int = 40, last_off: bool = False
 ) -> list[tuple[int, int, int]]:
     """Descriptor records (item table start, end, frame script) found in segment F000. The
     frame script must start with a drawing command unless any_script (the main menu is
-    recognised by its texts; some versions start its script with other commands)."""
+    recognised by its texts; some versions start its script with other commands). Every item
+    is on the screen; last_off: in a table of eight or more the last may be off it (mvp3g5's
+    CHIPSET FEATURES SETUP: "- 5 V" in column 220; it is not drawn)."""
     found = []
     seg = data[base:]
     for i in range(0, len(seg) - 6, 1):
@@ -400,12 +402,10 @@ def _menu_tables(
             or not 2 <= (end - start) // ITEM_SIZE <= max_items
         ):
             continue
-        ok = True
-        for e in range(start, end, ITEM_SIZE):
-            col, row = seg[e + 0x11], seg[e + 0x12]
-            if col >= 80 or row >= 25:
-                ok = False
-                break
+        off = [
+            e for e in range(start, end, ITEM_SIZE) if seg[e + 0x11] >= 80 or seg[e + 0x12] >= 25
+        ]
+        ok = not off or (last_off and off == [end - ITEM_SIZE] and (end - start) // ITEM_SIZE >= 8)
         if (
             ok
             and script < 0xFFF0
@@ -528,8 +528,8 @@ def setup_page(
     items, first = [], True
     for e in range(start, end, ITEM_SIZE):
         flags, label_ptr = struct.unpack_from("<HH", seg, e)
-        if flags & 8:  # not drawn
-            continue
+        if flags & 8 or seg[e + 0x11] >= 80 or seg[e + 0x12] >= 25:  # not drawn (or off the
+            continue  # screen, see _menu_tables)
         cmos, mask, opt_ptr = (
             seg[e + 8],
             struct.unpack_from("<H", seg, e + 9)[0],
@@ -589,7 +589,8 @@ def pages(data: bytes) -> list[tuple[int, int, int]]:
     base, _, _ = _find(data)
     seg = data[base:]
     out, standard = [], []
-    tables = _menu_tables(data, base, max_items=MAX_ITEMS)  # (6lm7a's chipset page: 52 items)
+    # (6lm7a's chipset page: 52 items)
+    tables = _menu_tables(data, base, max_items=MAX_ITEMS, last_off=True)
     # the STANDARD CMOS SETUP page has more items (46 on 2A69KM2R: each hard disk's fields are
     # items without a label of their own), fewer labels, and its frame script may start with
     # another command (12h there)
