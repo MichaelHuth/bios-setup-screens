@@ -609,7 +609,9 @@ def pages(data: bytes) -> list[tuple[int, int, int]]:
             # a real page has a title in its frame script (or items that name it); random
             # data matching the table layout does not
             title = page_title(data, (s, e, sc))
-            if title.startswith("page F000:"):
+            # (the setup's own heading as the only title is the main menu's frame: r582005
+            # showed it as an empty page, garbage in its top row)
+            if title.startswith("page F000:") or title == "CMOS SETUP UTILITY":
                 continue
             if not _frame_title(data, (s, e, sc)) and title in framed:
                 continue  # (named by its items after a page that names itself)
