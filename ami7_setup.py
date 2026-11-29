@@ -12,7 +12,7 @@ Worked out on an MSI 865PE Neo2-P BIOS (A6728IMS V3.9, AMIBIOS 07.00, Intel 865 
 - the setup draws in 640x480 graphics with the VGA font (read back as 25 rows of text). The
   selected entry has a red background; the menus are walked by following it: Down until it
   is back on the first entry (Right first for the second column of the main menu), Enter on
-  the entries marked with ►, which open pages, and on those pages' ► entries (two levels).
+  the entries marked with ►, which open pages, and on those pages' ► entries (SUB_LEVELS).
 
 AMIBIOS 6 (core 06/26) with the same modules: Gateway 2000's 430TX board (0AAGT046)
 answers its error pause ("RUN SETUP") with ESC, not F1, and draws a tabbed setup without
@@ -41,7 +41,9 @@ MAX_LIST, MAX_LIST_DOWNS = 20, 40
 ARROW = ""
 F1, F2, DEL, ESC = [0x3B, 0xBB], [0x3C, 0xBC], [0x53, 0xD3], [0x01, 0x81]
 MAX_ENTRIES = 30  # Down presses before giving up on the cursor coming back
-SUB_LEVELS = 2  # pages of the main menu and the pages they open
+# pages of the main menu, the pages they open and theirs (two left out Standard CMOS Features >
+# IDE Device Config > Primary IDE Master ... on 13 boards; 1.4 s more on s85div4l)
+SUB_LEVELS = 3
 CURSOR_BG = 4  # red
 TABBED_CURSOR = 0x7F  # the tabbed setup's selected entry: white on grey
 MAX_DOWNS = 40  # Down presses looking for the ► entries of a tabbed page

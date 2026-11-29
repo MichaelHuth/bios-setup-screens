@@ -2808,7 +2808,7 @@ def _ami7_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "in an x86 emulator (chipset from the compressed modules, memory sized from "
         "SPD data; POST stops at its error pause and F1 starts setup; the setup "
         "drawn in graphics is read back as text; the main menu's two columns and "
-        "the pages their ► entries open (two levels), found by following the "
+        "the pages their ► entries open (three levels), found by following the "
         "cursor with Down and Enter)"
     )
     if screens and screens[0][0] == "Main":  # the tabbed text-mode setup (ASRock)
