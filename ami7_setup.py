@@ -449,14 +449,18 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             downs += SCROLL_STEP
             before = here
             here, reason = self.capture(rights, keys + DOWN * downs)
-            if here.text() == before.text():  # (the cursor stays on the last item: the arrow
+            if phoenix_setup._look(here) == phoenix_setup._look(
+                before
+            ):  # (the cursor stays on the last item: the arrow
                 break  # is drawn while the list is longer than the panel)
-            if here.text() == page.text():  # the cursor went round to the top: the last
+            if phoenix_setup._look(here) == phoenix_setup._look(
+                page
+            ):  # the cursor went round to the top: the last
                 # item lies before, one Down at a time from the step before
                 last = None
                 for k in range(downs - SCROLL_STEP + 1, downs):
                     near, why = self.capture(rights, keys + DOWN * k)
-                    if near.text() == page.text():
+                    if phoenix_setup._look(near) == phoenix_setup._look(page):
                         break
                     last = (near, why)
                 if last is not None and _item_rows(last[0]) - shown:
