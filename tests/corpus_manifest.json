@@ -5347,7 +5347,7 @@
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "m6mi05-617e7a44bc95d214705132.exe.bin",
   "screens": 10,
-  "text": "accce451ca18f4a1"
+  "text": "026a8b1a7ed3cbb7"
  },
  "2d72402c4292e59120f51c6f4c4f4845d8a2ef1ce0084f548fd6c27e6386cc88": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -12708,8 +12708,8 @@
  "69f2248258a7dd36ac4a73d8eef262aca0c50d8e1c274ad41ff7d48ab52a623b": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "unknown-486-vip-653c0588f3f5d284779426.bin",
-  "screens": 8,
-  "text": "6671e5c0b2551b8d"
+  "screens": 10,
+  "text": "59744d08ad0b1193"
  },
  "6a160ae44181e2352eeacf012986cfe38340481d4ad63a0a5edadffa2bcf0d70": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -15167,7 +15167,7 @@
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "55hi2m10b-698f777870514318420394.EXE.bin",
   "screens": 10,
-  "text": "f0172144e7410242"
+  "text": "f45e29206c45f3fd"
  },
  "7de211efcfaacc8649551140d297c17ee927898a9e8c877fa0a1559706811c08": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -18750,8 +18750,8 @@
  "9b2212f266eb9508db22f4491c5e02f9aaf570167036299c36bfe281d19fc788": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "881032j-61d60e2b03bf5372694890.zip",
-  "screens": 8,
-  "text": "f2802e9a525b4330"
+  "screens": 9,
+  "text": "c5e23332d1504ba4"
  },
  "9b3ebced35bf93379ec16981537bbf307599d9329b9d672d17c485cfce434c68": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -19776,8 +19776,8 @@
  "a33d7d69f45fc25fe2d76fbf1a4d6e8f0d2f09c3ccd7d7125115b021d940860d": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "881avio-01-08-96-31e-63d1341e2953e579484921.zip",
-  "screens": 8,
-  "text": "696a32c74df12ac1"
+  "screens": 9,
+  "text": "ad52e11b1b06d93d"
  },
  "a33ffa6d1ef6dd58c6f7c5a929345bb6becd4f3412a9a26458b90d739ea83118": {
   "bios": "AMIBIOS with the Easy Setup (text mode, menu bar), captured ",
@@ -29030,8 +29030,8 @@
  "ef6458e632f633e3bbb47859678434335a7668d317813500987d2b9478e0fc1c": {
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "pci450-a-66d74957eaec1527669909.zip",
-  "screens": 8,
-  "text": "9879de8ae7b3d779"
+  "screens": 10,
+  "text": "f674b391020baaea"
  },
  "ef65752068c6441724a7e047df8c973bcc542e1c58dd96de1c05e8716b23ade2": {
   "bios": "AMIBIOS 7 with AMI's new setup utility, captured by running ",
@@ -29725,7 +29725,7 @@
   "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "theretroweb-motherboardid-9781-68c55a6f58be8761711123.zip",
   "screens": 10,
-  "text": "79136846ba060e87"
+  "text": "025595215b992a48"
  },
  "f4af8ab135b263662f0f518f9d1c2b52def56e01dc36cd7e8cb7659bf2af3a1c": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
