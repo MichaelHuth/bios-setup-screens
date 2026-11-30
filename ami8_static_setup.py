@@ -40,6 +40,7 @@ LEFT, RIGHT, TOP, BOTTOM = 0, 54, 2, 23  # box columns and rows
 VALUE_COL = 36
 MENU_ATTR, MENU_TITLE_ATTR, MENU_ITEM_ATTR, MENU_SEL_ATTR = 0x1F, 0x1F, 0x1E, 0x4F  # "menu" layout
 MAX_DEPTH = 4  # sub-menu levels (two left out 3.5 % of the pages on 40 images; six add none)
+RUN_TIME_NAME = "(named at run time)"  # a sub-menu without a label (as in uefi_setup)
 H = bytes.fromhex
 
 
@@ -563,9 +564,10 @@ class AmiBios8Static:
         menu = self.layout == "menu"
 
         def subs(title: str, ptr: int) -> list[tuple[str, int]]:
-            # labels are padded for the value column ("SATA3          :")
+            # labels are padded for the value column ("SATA3          :"); a blank one is a
+            # name POST fills in (d07-0038's drives under Drive Configuration)
             return [
-                (f"{title} > {' '.join(e[1].split()).rstrip(' :')}", e[2])
+                (f"{title} > {' '.join(e[1].split()).rstrip(' :') or RUN_TIME_NAME}", e[2])
                 for e in self._page(ptr)
                 if e[0] == "sub" and e[2] is not None
             ]
