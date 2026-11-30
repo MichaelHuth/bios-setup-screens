@@ -25,6 +25,7 @@ from __future__ import annotations
 import collections
 import re
 import zlib
+from collections.abc import Callable
 
 import ami_setup
 import bios_emu
@@ -38,6 +39,8 @@ F_KEYS = {1: [0x3B, 0xBB], 2: [0x3C, 0xBC]}
 DEL = [0x53, 0xD3]
 MAX_TABS = 10
 SUB_LEVELS = 2  # sub-menus and the sub-menus they open
+# a long page: further screens at most, Down presses per step, steps, new rows for a screen
+MAX_SCROLL, SCROLL_STEP, SCROLL_STEPS, SCROLL_FULL = 6, 8, 20, 12
 MAX_STATES = 64  # saved machine states (about 1.5 MB each) that later captures start from
 WAITING = ("waiting for a key", "polling the keyboard")
 NO = [0x31, 0xB1]  # N
@@ -316,6 +319,73 @@ class PhoenixSetup:
             self._open_submenus(rights, path, f"{title} > {label}", sub, out, levels - 1)
 
 
+def _arrow_col(screen: Screen) -> int | None:
+    """The column of the down arrow (1Fh) that ends a page's scroll bar, if it has one."""
+    for row in range(3, screen.rows - 2):
+        for col in range(screen.cols):
+            if screen.chars[row][col] == 0x1F:
+                return col
+    return None
+
+
+def _look(screen: Screen) -> tuple[bytes, ...]:
+    """Characters and colours: the cursor moving inside the panel changes only the colours
+    (881032j's Green PC Features has no help panel whose text follows it)."""
+    return tuple(bytes(line) for line in screen.chars + screen.attrs)
+
+
+def _rows_left_of(screen: Screen, col: int) -> set[str]:
+    """The item rows left of the scroll bar (not the help panel beside it, nor the bar)."""
+    rows = (
+        bytes(screen.chars[row][:col]).decode("cp437").strip(" \u2591\u2502\u2551")
+        for row in range(3, screen.rows - 3)
+    )
+    return {row for row in rows if row}
+
+
+def scrolled(first: Screen, grab: Callable[[int], tuple[Screen, str]]) -> list[tuple[Screen, str]]:
+    """The further screens of a page whose list goes on below (its scroll bar ends in a
+    down arrow): grab(n) is the page after n more Down presses (PgDn would change a
+    value). A screen is kept with SCROLL_FULL new rows or at the end; a step that changes
+    nothing ends it (the arrow stays while the list is longer than the panel), and a wrap
+    to the top is retraced one Down at a time (as ami7_setup does)."""
+    col = _arrow_col(first)
+    if col is None:
+        return []
+    out: list[tuple[Screen, str]] = []
+    shown, here, downs = _rows_left_of(first, col), first, 0
+    pending: tuple[Screen, str] | None = None
+    for _ in range(SCROLL_STEPS):
+        if _arrow_col(here) is None or len(out) >= MAX_SCROLL:
+            break
+        downs += SCROLL_STEP
+        before = here
+        here, reason = grab(downs)
+        if _look(here) == _look(before):
+            break
+        if _look(here) == _look(first):
+            last = None
+            for k in range(downs - SCROLL_STEP + 1, downs):
+                near, why = grab(k)
+                if _look(near) == _look(first):
+                    break
+                last = (near, why)
+            if last is not None and _rows_left_of(last[0], col) - shown:
+                pending = last
+            break
+        new = _rows_left_of(here, col) - shown
+        if not new:
+            continue
+        pending = (here, reason)
+        if len(new) >= SCROLL_FULL or _arrow_col(here) is None:
+            out.append(pending)
+            shown |= _rows_left_of(here, col)
+            pending = None
+    if pending is not None and len(out) < MAX_SCROLL:
+        out.append(pending)
+    return out
+
+
 BOX_MENU = "\u2561 Basic Options \u255e"
 BOX_PAGES = ("Shadow RAM", "Advanced Options", "PCI Options")
 
@@ -432,6 +502,23 @@ class PhoenixTextSetup(PhoenixSetup):
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.states = {}
 
+    def _pressed(self, keys: list[int]) -> tuple[Screen, str]:
+        """The screen after these keys from the main menu."""
+        self.emu.restore(self.start)
+        self.emu.press_keys(keys, paced=True)
+        screen = self.emu.resume()
+        return screen, self.emu.stopped_reason
+
+    def _open_submenus(
+        self, rights: int, keys: list[int], title: str, screen: Screen, out: list, levels: int
+    ) -> None:
+        # (the page just added goes on below its panel: 881032j's Green PC Features)
+        for n, (more, why) in enumerate(
+            scrolled(screen, lambda d: self.capture(rights, keys + DOWN * d)), 2
+        ):
+            out.append((f"{title} ({n})", more, why))
+        super()._open_submenus(rights, keys, title, screen, out, levels)
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         if self.box_entries:
             out = [("Basic Options", self.main, self.emu.stopped_reason)]
@@ -445,10 +532,15 @@ class PhoenixTextSetup(PhoenixSetup):
         if self.bullets and not self.fkeys:
             out = [("Main Menu", self.main, self.emu.stopped_reason)]
             for n, label in enumerate(self.bullets):
-                self.emu.restore(self.start)
-                self.emu.press_keys(DOWN * n + ENTER, paced=True)
-                screen = self.emu.resume()
-                out.append((label, screen, self.emu.stopped_reason))
+                opened = DOWN * n + ENTER
+                screen, reason = self._pressed(opened)
+                out.append((label, screen, reason))
+
+                def grab(d: int, opened: list[int] = opened) -> tuple[Screen, str]:
+                    return self._pressed(opened + DOWN * d)
+
+                for k, (more, why) in enumerate(scrolled(screen, grab), 2):
+                    out.append((f"{label} ({k})", more, why))
             return out
         if not self.fkeys:
             return super().screens()
