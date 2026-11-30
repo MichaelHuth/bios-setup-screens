@@ -32,6 +32,7 @@ import time
 import ami
 import bios_emu
 import phoenix_setup
+from textscreen import Screen
 
 TITLE = "BIOS SETUP UTILITY"
 POST_SECONDS = 90  # POST and its keys together (see AmiBios8)
@@ -157,3 +158,16 @@ class AmiBios8(phoenix_setup.PhoenixSetup):
     def _before_keys(self) -> None:
         if self.queue_count is not None:  # stale clock refreshes for the page shown
             self.emu.uc.mem_write(self.queue_count, bytes(2))
+
+    def _open_submenus(
+        self, rights: int, keys: list[int], title: str, screen: Screen, out: list, levels: int
+    ) -> None:
+        # (the page just added goes on below its panel: p4pvm1018's Advanced > PCIPnP)
+        for n, (more, why) in enumerate(
+            phoenix_setup.scrolled(
+                screen, lambda d: self.capture(rights, keys + phoenix_setup.DOWN * d)
+            ),
+            2,
+        ):
+            out.append((f"{title} ({n})", more, why))
+        super()._open_submenus(rights, keys, title, screen, out, levels)
