@@ -54,7 +54,10 @@ RUN_TIME_NAME = "(named at run time)"  # a sub-menu whose name is only a format 
 
 def link_name(name: str) -> str:
     """A sub-menu link's name for a page title: one the setup fills in (ASRock's SATA ports,
-    "%s") is named as such."""
+    "%s") is named as such. Intel's prompts mark their links ("» Boot Display Options"):
+    the mark is left out."""
+    if name.startswith("»"):
+        name = name[1:].strip() or name
     return RUN_TIME_NAME if name and not PRINTF.sub("", name).strip(" :-") else name
 
 
