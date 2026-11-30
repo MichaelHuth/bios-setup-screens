@@ -60,6 +60,7 @@ import mylex_setup
 import novell_setup
 import ncr_setup
 import prompt_setup
+import pulldown_setup
 import quadtel_setup
 import ami_qa_setup
 import uefi_setup
@@ -89,6 +90,7 @@ MAX_IMAGES = 8  # attached images: with the ZIP and the user's own file, Discord
 MAX_SINGLE = 4  # up to this many screens are attached singly, more on contact sheets
 MAX_TEXT = 9  # screens whose text goes back to the AI (the rest: titles only)
 MAX_SCREENS = 400  # screens rendered in one call at most (all go into the ZIP)
+MAX_PAGE_PARTS = 8  # screens of one scrolling Award 6.00PG page at most
 MAX_ROM = 32 << 20  # largest flash image taken out of a ZIP archive
 MAX_UNPACKED = 256 << 20  # the most an archive may unpack to, all its members together
 
@@ -251,13 +253,24 @@ _rendered: contextvars.ContextVar[list[tuple[str, Path]]] = contextvars.ContextV
 _style: contextvars.ContextVar[str] = contextvars.ContextVar("_style", default="")
 
 
-def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = False) -> None:
+def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = False) -> str:
+    """Render the screen for the reply; the title it goes under, made unique: a second page
+    of the same title (MSI's UEFI setups have two "Advanced" forms) is "Title (2)", so that
+    its text does not replace the first's in the result's screens."""
     try:
         rendered = _rendered.get()
     except LookupError:  # (outside a bios_setup_screens call)
         rendered = []
     if len(rendered) >= MAX_SCREENS:
-        return
+        return title
+    taken = {t for t, _ in rendered}
+    if title in taken:
+        # (a continuation is already "Title (2)": count on from the base title)
+        base = re.sub(r" \(\d+\)$", "", title)
+        n = 2
+        while f"{base} ({n})" in taken:
+            n += 1
+        title = f"{base} ({n})"
     page = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")  # e.g. PNP/PCI CONFIGURATION
     out = path.parent / workspace._safe_name(f"{path.stem}.setup.{page}.png")
     if any(
@@ -272,6 +285,7 @@ def _save(path: Path, title: str, screen: Screen | Image.Image, first: bool = Fa
         rendered.insert(0, (title, out))
     else:
         rendered.append((title, out))
+    return title
 
 
 def _attach_screens(result: dict, rendered: list[tuple[str, Path]]) -> None:
@@ -285,7 +299,15 @@ def _attach_screens(result: dict, rendered: list[tuple[str, Path]]) -> None:
         workspace.bundle(out)
     # (the POST screen first costs no page its text)
     shown_text = MAX_TEXT + rendered[0][0].startswith(POST_TITLE)
-    texts = {t for t, _ in rendered[:shown_text]}
+    # the pages of the main menu or menu bar first, then their continuations ("Main (2/2)"),
+    # then sub-pages ("Advanced > CPU"), each in screen order: in screen order alone the sub-
+    # pages of the first entry took all nine (AMIBIOS 8: Standard BIOS Features and its IDE
+    # drives, none of Advanced BIOS Features ... Frequency/Voltage Control)
+    order = sorted(
+        (t.count(" > "), i > 0 and bool(re.search(r"\(\d+(/\d+)?\)$", t)), i, t)
+        for i, (t, _) in enumerate(rendered)
+    )
+    texts = {t for *_, t in order[:shown_text]}
     result["screens"] = {t: s for t, s in result.get("screens", {}).items() if t in texts}
     zip_note = (
         f"one ZIP file with all {len(rendered)} screen images at full size and your "
@@ -636,11 +658,15 @@ def _trimmed(data: bytes) -> bytes | None:
     if mr_setup.is_mr_bios(data) and data[-16] == 0xEA:
         return data  # (MR BIOS V3.30 is 92 KB of ROM as it is: MR_FICU.BIO, MR_TYAN1.BIO)
     extra = len(data) % 0x10000
-    for part in (data[extra:], data[: len(data) - extra]):
+    # all of it in front, all behind, then both (Dell's .HDR: a 54h-byte "$RBU" header and 8
+    # bytes behind, PowerEdge 840's SS-A06.HDR)
+    for head in (extra, 0, *range(4, extra, 4)):
+        part = data[head : len(data) - extra + head]
         if len(part) >= 16 and (
             part[-16] in (0xEA, 0xE9) or part[-16:-13] in (b"\x0f\x09\xe9", b"\x90\x90\xe9")
         ):  # (UEFI)
-            return part
+            if head in (0, extra) or data.startswith(b"$RBU"):
+                return part
     return None
 
 
@@ -1170,17 +1196,11 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             if not images and bio and (image := _intel_bio([archive.read(i) for i in bio])):
                 return image
             headed = [i for i in archive.infolist() if _near_flash_size(i.file_size)]
-            if (
-                not images
-                and headed
-                and (
-                    image := _trimmed(  # a header in front (ASRock:
-                        archive.read(max(headed, key=lambda i: i.file_size))
-                    )
-                )
-                is not None
-            ):  # 8 MB + 4 KB)
-                return image
+            # a header in front (ASRock: 8 MB + 4 KB; Dell's .HDR: 92 bytes), the largest
+            # first: beside DLLs of such sizes in a Dell update (PowerEdge 840's payload)
+            for member in sorted(headed, key=lambda i: -i.file_size) * (not images):
+                if (image := _trimmed(archive.read(member))) is not None:
+                    return image
             for disk in [
                 i for i in archive.infolist() if _floppy_header(i.file_size) is not None
             ] * (not images):
@@ -1640,9 +1660,11 @@ def _paired_halves(raw: bytes) -> bytes:
     blank blocks (DP511A: 128 KB of 256 KB, a mark left in the third block)."""
     if len(raw) >= 0x20000 and not len(raw) % 0x10000 and raw[-16] != 0xEA:
         for block in range(len(raw) // 0x10000 - 1, 0, -1):
+            if raw[block * 0x10000 - 16] != 0xEA:  # (before counting: 32 MB UEFI images)
+                continue
             tail = raw[block * 0x10000 :]
             common = collections.Counter(tail).most_common(1)[0][1]
-            if raw[block * 0x10000 - 16] == 0xEA and common >= 0.99 * len(tail):
+            if common >= 0.99 * len(tail):
                 raw = raw[: block * 0x10000]
                 break
     while (
@@ -1839,6 +1861,8 @@ def _setup_screens(
                 return _texas_micro_screens(path, raw, pages)
             if prompt_setup.family(raw) is not None:  # a prompt, a key and a screen
                 return _prompt_screens(path, raw, pages)
+            if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
+                return _pulldown_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
                 return _tandon_screens(path, raw, pages)
             if chips_setup.is_chips_scat(raw):  # C&T's own BIOS for SCAT 286 boards
@@ -1961,6 +1985,11 @@ UNSUPPORTED_FAMILIES = [
         "included, is packed by IBM's boot block)",
     ),
     (
+        b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
+        "an IBM SurePath BIOS (IBM's own core of 1993-95, ValuePoint and PS/1; F1 or F2 "
+        "at POST runs its setup)",
+    ),
+    (
         b"PhoenixBIOS 4.0",
         "a PhoenixBIOS 4.0 (menu-bar setup: Main, Advanced, Security, Power, Boot, Exit)",
     ),
@@ -2019,6 +2048,14 @@ def _unsupported_family(raw: bytes) -> str:
                     "image itself"
                 )
             return description
+    # (an option ROM first: Phoenix's own VGA BIOSes name "Phoenix Technologies" too and were
+    # called early Phoenix system BIOSes: AT3D.VBI, TRIO32_C000.ROM)
+    if (kind := _option_rom_kind(raw)) is not None:
+        return (
+            f"the BIOS of an expansion card ({kind}; an option ROM: 55 AA, no reset vector "
+            "at its end), not a mainboard BIOS: it has no setup program of the kind "
+            "rebuilt here"
+        )
     if len(raw) <= 0x10000 and b"Phoenix Technologies" in raw and b"SETUP" not in raw.upper():
         # (Tulip TC12/TC16, Intel DB403E, GS386CT: only CMOS error messages)
         return (
@@ -2030,11 +2067,22 @@ def _unsupported_family(raw: bytes) -> str:
             "an early Phoenix BIOS (286/386 era) with no setup program in the ROM: POST asks "
             "to run SETUP, which was a program on a diskette"
         )
-    if (kind := _option_rom_kind(raw)) is not None:
+    if b"Dell System" in raw and len(raw) in (0x70000, 0x1F0000):  # (Dimension 4550,
+        # Precision 350/T5500, OptiPlex 780: DELLXBIOS, PLUS)
         return (
-            f"the BIOS of an expansion card ({kind}; an option ROM: 55 AA, no reset vector "
-            "at its end), not a mainboard BIOS: it has no setup program of the kind "
-            "rebuilt here"
+            f"a Dell BIOS without its boot block ({len(raw) // 1024} KB, the part its update "
+            "writes: the flash chip's top 64 KB, which starts the machine, stays on the "
+            "board and is not in this file, so the BIOS cannot be run here)"
+        )
+    if (  # (PS/2 Model 70 and 55SX: model byte F8h, Micro Channel)
+        raw[-16:-15] == b"\xea"
+        and raw[-2] == 0xF8
+        and b"IBM" in raw
+        and not re.search(rb"(?i)setup", raw)
+    ):
+        return (
+            "an IBM PS/2 BIOS (Micro Channel: its model byte is F8h), which has no setup "
+            "program in the ROM: those machines are configured with the Reference Diskette"
         )
     if (  # (IBM 5160, Sanyo SPC-400D, Ericsson Portable, Corona PPC-400, Amstrad PC1640)
         len(raw) <= 0x10000
@@ -2089,30 +2137,49 @@ def _option_rom_kind(raw: bytes) -> str | None:
 def _award6_screens(
     path: Path, bios: "award6_setup.Award6", pages: str | None, defaults: str
 ) -> dict:
-    titles = bios.page_titles()
+    # (the reader keeps the ROM's bytes as latin-1; on screen they are code page 437: ABIT's
+    # "µGuru Utility" was titled "æGuru Utility")
+    titles = {
+        p: t.encode("latin-1", "replace").decode("cp437") for p, t in bios.page_titles().items()
+    }
     page_ids = list(titles)
     chosen = _chosen_pages(pages, len(page_ids))
     result: Dict[str, Any] = {
         "bios": "Award 6.00PG: frames and help texts from the awardext module, menus and items "
-        "from the system BIOS, drawn with the ROM's screen-script interpreter",
+        "from the system BIOS, drawn with the ROM's screen-script interpreter; the sub-menus "
+        "the pages open (Press Enter) are pages too, and a page longer than the item box goes "
+        "on in further screens (n/m), as the setup scrolls it",
         "pages": {str(i + 1): titles[p] for i, p in enumerate(page_ids)},
         "note": "Values are the ROM's defaults; live readings (temperatures, fans, voltages) are "
         "empty; the placement of help texts is reconstructed. Images are attached.",
         "screens": {},
     }
     for c in chosen:
-        if c == "main" and getattr(bios, "pages_only", False):
-            continue  # (no main menu of its own)
+        if c == "main" and (
+            getattr(bios, "pages_only", False) or getattr(bios, "drawn_main", False)
+        ):
+            continue  # (no main menu of its own; a menu bar drawn by code: HP's sp43069,
+            # sp43099 showed their Exit page's entries in a box as a "MAIN MENU")
         if c == "main":
             screen, _ = bios.main_menu()
-            title = "MAIN MENU"
+            parts = [("MAIN MENU", screen)]
         elif 1 <= c <= len(page_ids):
-            screen, _ = bios.page(page_ids[c - 1], defaults or "setup")
-            title = titles[page_ids[c - 1]]
+            # (a page longer than the item box goes on in further screens, as the setup
+            # scrolls it: 20000 items on 3025 pages were not drawn)
+            parts, first_row = [], 0
+            while len(parts) < MAX_PAGE_PARTS:
+                screen, info = bios.page(page_ids[c - 1], defaults or "setup", first_row)
+                parts.append((titles[page_ids[c - 1]], screen))
+                if info.get("next_row") is None or info["next_row"] <= first_row:
+                    break
+                first_row = info["next_row"]
+            if len(parts) > 1:
+                parts = [(f"{t} ({k}/{len(parts)})", s) for k, (t, s) in enumerate(parts, 1)]
         else:
             continue
-        _save(path, title, screen)
-        result["screens"][title] = screen.text()
+        for title, screen in parts:
+            title = _save(path, title, screen)
+            result["screens"][title] = screen.text()
     return result
 
 
@@ -2141,7 +2208,7 @@ def _medallion_screens(
     result["bios"] = (
         "Award Medallion BIOS 6.0: items from the system BIOS, texts and the "
         "layout of the setup module's drawing code (menu bar, values in brackets, "
-        "Item Specific Help)"
+        "Item Specific Help); a page longer than the panel goes on in further screens (n/m)"
     )
     result["note"] = (
         "Values are the ROM's defaults; date and time show a sample (01/01/2000), "
@@ -2166,7 +2233,8 @@ def _menubar_screens(
     result: Dict[str, Any] = {
         "bios": "Phoenix-AwardBIOS 6.00PG with the menu-bar setup: frame from the awardext "
         "module, items from the system BIOS, labels, options and help texts from the "
-        "language module, drawn with the ROM's screen-script interpreter",
+        "language module, drawn with the ROM's screen-script interpreter; a page longer than "
+        "the panel goes on in further screens (n/m)",
         "pages": {str(i + 1): titles.get(p, f"page {p}") for i, p in enumerate(page_ids)},
         "note": "Values are the ROM's defaults; date and time show a sample (01/01/2000), live "
         "readings (memory, drives, temperatures, fans, voltages) are empty, and items "
@@ -2177,10 +2245,21 @@ def _menubar_screens(
     for c in chosen:
         if not isinstance(c, int) or not 1 <= c <= len(page_ids):
             continue
-        title = titles.get(page_ids[c - 1], f"page {page_ids[c - 1]}")
-        screen, _ = bios.screen(page_ids[c - 1], defaults or "setup")
-        _save(path, title, screen)
-        result["screens"][title] = screen.text()
+        page = page_ids[c - 1]
+        # (a page longer than the panel goes on in further screens, as the setup scrolls)
+        parts: list[Screen] = []
+        first_row = 0
+        while len(parts) < MAX_PAGE_PARTS:
+            screen, info = bios.screen(page, defaults or "setup", first_row)
+            parts.append(screen)
+            if info.get("next_row") is None or info["next_row"] <= first_row:
+                break
+            first_row = info["next_row"]
+        title = titles.get(page, f"page {page}")
+        for k, screen in enumerate(parts, 1):
+            shown = f"{title} ({k}/{len(parts)})" if len(parts) > 1 else title
+            shown = _save(path, shown, screen)
+            result["screens"][shown] = screen.text()
     return result
 
 
@@ -2212,7 +2291,7 @@ def _ami_screens(path: Path, rom: bytes, pages: str | None, defaults: str, color
             warnings.append(
                 f"{title}: emulation stopped early ({reason}); the screen may be " "incomplete"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     if warnings:
         result["warnings"] = warnings
@@ -2241,12 +2320,26 @@ class _Screens(list):
 
 def _with_post(bios: Any) -> _Screens:
     """bios.screens(), and the screen POST showed when it took its first key (DEL, F1 at
-    the error pause), where the emulator ran POST to get to setup."""
-    post = getattr(getattr(bios, "emu", None), "post_screen", None)
+    the error pause), where the emulator ran POST to get to setup. Where that is a setup page
+    (POST went into setup by itself), the last POST screen cleared before it."""
+    emu = getattr(bios, "emu", None)
+    post = getattr(emu, "post_screen", None)
     screens = _Screens(bios.screens())
-    if post is not None and all(post.text() != s.text() for _, s, _ in screens):
+    pages = {_clockless(s.text()) for _, s, _ in screens}
+    if post is None or _clockless(post.text()) in pages:
+        post = getattr(emu, "cleared_screen", None)
+    if post is not None and _clockless(post.text()) not in pages:
         screens.post = post
     return screens
+
+
+CLOCK = re.compile(r"\b\d\d:\d\d:\d\d\b")
+
+
+def _clockless(text: str) -> str:
+    """A screen's text without its times of day (a setup page taken as the POST screen shows
+    other seconds than the same page later: Intel's Easy Setup images)."""
+    return CLOCK.sub("", text)
 
 
 POST_TITLE = "POST screen"
@@ -2544,6 +2637,24 @@ def _prompt_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _pulldown_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(pulldown_setup.PulldownSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        'A BIOS with a pull-down menu setup ("586 System BIOS 1998": General, Peripherals, '
+        "PnP/PCI, Hard Disk, Misc., Exit), captured by running the whole ROM in an x86 "
+        "emulator (POST stops at the CMOS error and F1 starts the setup; each tab's list "
+        "with Enter, the dialog of each entry marked ► with Enter)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, "
+        "memory and drives are what POST found in the emulator. Where the image's reset "
+        "vector jumps into a block of zeros (a damaged dump), POST was started at F000:E05B. "
+        "Images are attached."
+    )
+    return result
+
+
 def _chips_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(chips_setup.ChipsSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -2670,9 +2781,10 @@ def _hiflex_direct_screens(path: Path, rom: bytes, pages: str | None, why: Excep
     )
     result["note"] = (
         "Values are AMIBIOS's Optimal settings, but POST was skipped: what POST "
-        "measures is missing or wrong (memory sizes 0, no drives, the CPU line), and "
-        "chipset values may differ from a real board. Pages whose item list only POST "
-        "builds are left out. Images are attached."
+        "measures is missing or made up (memory sizes and the diskette drive come from "
+        "a default CMOS, the CPU line is empty), and chipset values may differ from a "
+        "real board. Pages whose item list only POST builds are left out. Images are "
+        "attached."
     )
     return result
 
@@ -2721,7 +2833,7 @@ def _ami7_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "in an x86 emulator (chipset from the compressed modules, memory sized from "
         "SPD data; POST stops at its error pause and F1 starts setup; the setup "
         "drawn in graphics is read back as text; the main menu's two columns and "
-        "the pages their ► entries open (two levels), found by following the "
+        "the pages their ► entries open (three levels), found by following the "
         "cursor with Down and Enter)"
     )
     if screens and screens[0][0] == "Main":  # the tabbed text-mode setup (ASRock)
@@ -2886,7 +2998,7 @@ def _uefi_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "UEFI firmware (AMI Aptio and others), setup pages read from the image "
         "without running it: the HII forms (IFR) and strings of the setup module, "
         "found in its firmware volumes after unpacking LZMA and Tiano sections; "
-        "drawn in the layout of AMI's text-mode setup"
+        "drawn in the layout of AMI's text-mode setup; sub-menus followed four levels deep"
     )
     result["note"] = (
         "Values are the defaults the forms name. Tab names of AMI Aptio 4 are "
@@ -2929,7 +3041,8 @@ def _gui_screens(
         "bios": f"UEFI firmware (AMI Aptio, {vendor}), setup pages read from the image without "
         "running it: the HII forms (IFR) and strings of the setup module, found in its "
         "firmware volumes after unpacking LZMA and Tiano sections; drawn in the setup's own "
-        f"{look}; the rows, tab strip and help text are drawn from the forms",
+        f"{look}; the rows, tab strip and help text are drawn from the forms; sub-menus "
+        "followed four levels deep",
         "pages": {str(i + 1): t for i, t in enumerate(titles)},
         "note": "The look is rebuilt from the firmware's own pictures and its forms, not "
         "captured from a screen: row positions, fonts and the tab strip are this reader's "
@@ -2941,7 +3054,7 @@ def _gui_screens(
     for i, (title, image, text) in enumerate(drawn, start=1):
         if i not in chosen:
             continue
-        _save(path, title, image)
+        title = _save(path, title, image)
         result["screens"][title] = text
     return result
 
@@ -2967,7 +3080,8 @@ def _ami8_static_screens(path: Path, rom: bytes, pages: str | None, why: Excepti
 def _mr_screens(path: Path, rom: bytes, pages: str | None, screens: list | None = None) -> dict:
     if screens is None:
         screens = _cached_screens(rom, lambda: _with_post(mr_setup.MrBios(rom)))
-    titles = [t for t, _, _ in screens]
+    # (a6117tc10's Hi-Flex menu spaces its names with FFh, read as no-break spaces)
+    titles = [t.replace("\xa0", " ") for t, _, _ in screens]
     wanted = (pages or "all").strip().lower()
     if wanted in ("all", "main"):
         chosen = list(range(1, len(titles) + 1)) if wanted == "all" else [1]
@@ -2984,10 +3098,10 @@ def _mr_screens(path: Path, rom: bytes, pages: str | None, screens: list | None 
         "screens": {},
     }
     _add_post(result, path, getattr(screens, "post", None), wanted)
-    for i, (title, screen, _reason) in enumerate(screens, start=1):
+    for i, (title, (_, screen, _reason)) in enumerate(zip(titles, screens), start=1):
         if i not in chosen:
             continue
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     return result
 
@@ -3033,7 +3147,7 @@ def _winbios_screens(path: Path, rom: bytes, pages: str | None, defaults: str, c
             warnings.append(
                 f"{title}: emulation stopped early ({reason}); the screen may be " "incomplete"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = winbios_setup.plain_text(screen)
     if warnings:
         result["warnings"] = warnings
@@ -3060,8 +3174,9 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
     result: Dict[str, Any] = {
         "bios": f"Award 4.5x setup code in {source}",
         "pages": {str(i + 1): t for i, t in enumerate(titles)},
-        "note": "Values are the ROM's defaults; the STANDARD CMOS SETUP page (date, time, drives) "
-        "is not rebuilt. Images are attached to your reply.",
+        "note": "Values are the ROM's defaults; on the STANDARD CMOS SETUP page the memory "
+        "sizes, which POST measures, are left open (and a hard disk's type may show as a "
+        "number). Images are attached to your reply.",
         "screens": {},
     }
     warnings = []
@@ -3090,7 +3205,7 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
             warnings.append(
                 f"{title}: stopped at unknown screen commands {info['unknown_commands']}"
             )
-        _save(path, title, screen)
+        title = _save(path, title, screen)
         result["screens"][title] = screen.text()
     if warnings:
         result["warnings"] = warnings

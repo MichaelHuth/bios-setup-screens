@@ -10,6 +10,7 @@ import struct
 
 import pytest
 
+import acer_setup
 import ami
 import award6_setup
 import award_cf_bug
@@ -18,8 +19,14 @@ import award_setup
 import bios_summary
 import hfjump_setup
 import phoenix
+import phx2
 import phoenix_tc_setup as tc
+import pulldown_setup
+import screen_tools
+import sqx
 import uefi_setup
+import winbios_setup
+from textscreen import Screen
 from builders import (
     AmiModule,
     FfvFile,
@@ -76,6 +83,28 @@ def test_ami_cim_x_modules_are_stored_whatever_their_flag() -> None:
     image[at + 7] = 0  # (the flag says compressed)
     modules = ami.extract(bytes(image))[1]
     assert modules[0]["data"] == b"CIM-X" * 50 and not modules[0]["compressed"]
+
+
+def test_ami_cpu_signature_is_one_the_post_modules_table_lists() -> None:
+    def post(*tables: list[tuple[int, int]]) -> dict:
+        data = bytearray(0x100)
+        for k, entries in enumerate(tables):
+            at = 0x80 + 0x40 * k
+            search = b"\x24\xf0\x0a\xc9\x74\x02\x0c\x0f\xbb" + struct.pack("<H", at) + b"\xe8\0\0"
+            data[0x10 + 0x10 * k : 0x10 + 0x10 * k + len(search)] = search
+            table = b"".join(struct.pack("<HHH", s, f, 0) for s, f in entries + [(0xFFFF, 0x121)])
+            data[at : at + 4] = struct.pack("<HH", at + 4 + len(table) - 6, 0x0A00)
+            data[at + 4 : at + 4 + len(table)] = table
+        return {"id": 0, "data": bytes(data)}
+
+    # the newest ordinary processor (an OverDrive, 1xxxh, not); any stepping (Fh)
+    table = [(0x051F, 0x15C2), (0x153F, 0x15D3), (0x054F, 0x15D3), (0x053F, 0x15D3)]
+    assert ami.cpu_signature([post(table)]) == (0x0541, False)
+    assert ami.cpu_signature([post([(0x0430, 0x0329)])]) == (0x0430, False)
+    assert ami.cpu_signature([post([])]) is None  # (the unknown CPU only)
+    # Intel's table empty, AMD's lists Athlons
+    assert ami.cpu_signature([post([], [(0x060F, 0x15D2), (0x064F, 0x15D2)])]) == (0x0641, True)
+    assert ami.cpu_signature([{"id": 1, "data": post([(0x051F, 0x15CB)])["data"]}]) is None
 
 
 def test_ami_broken_pointer_is_an_error_not_a_crash() -> None:
@@ -382,6 +411,91 @@ def test_award6_oem_pages_are_named_by_their_first_entries() -> None:
     }
 
 
+def test_award6_sub_menus_are_named_by_their_path() -> None:
+    # the main menu (page 8) opens pages 2 and 3; their Press Enter entries open 20 (four SATA
+    # drives share it: named by the first), 27 and, from 27, 21; 22 is opened by nothing
+    pages = {
+        8: [("Standard CMOS Features", 2), ("Advanced BIOS Features", 3), ("Save & Exit", 0)],
+        2: [("Date", 0), ("SATA 1 Master", 20), ("SATA 2 Master", 20)],
+        3: [("CPU  Feature", 27), ("Quick Boot", 0)],
+        20: [("Capacity", 0)],
+        27: [("Boot Sequence", 21), ("Back to the main menu", 8)],
+        21: [("1.", 0)],
+        22: [("Debug", 0)],
+    }
+    entries = {(page, i): entry for page, items in pages.items() for i, entry in enumerate(items)}
+    bios = object.__new__(award6_setup.Award6)
+    bios.items = {
+        page: [(i, (page, i)) for i in range(len(items))] for page, items in pages.items()
+    }
+    bios.pages_only, bios.drawn_main, bios.main_page = False, False, 8
+    bios._label = lambda e: entries[e][0]  # type: ignore[method-assign]
+    bios._target = lambda e: entries[e][1]  # type: ignore[method-assign]
+    assert bios.page_titles() == {
+        2: "Standard CMOS Features",
+        3: "Advanced BIOS Features",
+        20: "Standard CMOS Features > SATA 1 Master",
+        27: "Advanced BIOS Features > CPU Feature",
+        21: "Advanced BIOS Features > CPU Feature > Boot Sequence",
+    }
+
+
+def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
+    # form 3 is linked from Main > Favorites (two levels) and from Advanced (one): depth first
+    # it was "Main > Favorites > FAN Tuning", and Advanced's own entry was lost
+    setup = object.__new__(uefi_setup.UefiSetup)
+    names = {1: "Favorites", 2: "FAN Tuning", 3: "H/W Monitor", 4: "Fan 1"}
+    setup.S = names
+    ref = lambda sid, form: {"kind": "ref", "prompt": sid, "form": form}  # noqa: E731
+    setup.forms = {
+        10: ("", [ref(1, 11)]),
+        11: ("", [ref(2, 13)]),
+        12: ("", [ref(3, 13)]),
+        13: ("", [{"kind": "text", "prompt": 4}]),
+    }
+    setup.tabs = [("Main", 10), ("Advanced", 12)]
+    assert setup.page_list() == [
+        ("Main", 0, 10, 0),
+        ("Main > Favorites", 0, 11, 1),
+        ("Advanced", 1, 12, 0),
+        ("Advanced > H/W Monitor", 1, 13, 1),
+    ]
+
+
+def test_uefi_tabs_in_modules_of_their_own_are_joined() -> None:
+    # the setup module has Advanced only; Main and Exit are form sets of two other modules,
+    # each with its own string ids (1, 2 ... again) and form ids (1 again)
+    setup = object.__new__(uefi_setup.UefiSetup)
+    setup.S = {1: "Advanced", 2: "CPU Configuration"}
+    setup.forms = {1: (1, [{"kind": "text", "prompt": 2}])}
+
+    def module(title: str, prompt: str) -> tuple[list, object]:
+        fs = uefi_setup.FormSet(1, 0)
+        fs.forms = {1: (1, [{"kind": "action", "prompt": 2, "help": 0}])}
+        fs.first = 1
+        return [fs], lambda: {1: title, 2: prompt}
+
+    main, exit_ = module("Main", "System Date"), module("Exit", "Save Changes")
+    again = module("Advanced", "a second Advanced")  # (a tab name already there: left out)
+    tabs = setup._joined_tabs([("Advanced", 1)], [exit_, main, again])
+    assert [name for name, _ in tabs] == ["Main", "Advanced", "Exit"]
+    main_form = dict(tabs)["Main"]
+    assert setup.str(setup.forms[main_form][1][0]["prompt"]) == "System Date"
+    assert setup.str(setup.forms[dict(tabs)["Exit"]][1][0]["prompt"]) == "Save Changes"
+    assert setup.str(setup.forms[1][1][0]["prompt"]) == "CPU Configuration"
+
+
+def test_phoenix_static_prompt_ends_at_a_comment_or_translation() -> None:
+    assert tc._one_line("CN Microcode update\r;add string into via.str") == "CN Microcode update"
+    assert tc._one_line("PCI Interrupt Mapping INTD#:\r#@040") == "PCI Interrupt Mapping INTD#:"
+    assert tc._one_line("Processor 0 Type\rtxt fr\rProcesseur type 0") == "Processor 0 Type"
+    assert tc._one_line("SATA AHCI \r .txt kr\rSATA AHCI") == "SATA AHCI "
+    assert tc._one_line("Simultanceous Multi\rThreading") == "Simultanceous Multi Threading"
+    # a mode 01h list is filled at run time: its fields are no option texts
+    assert tc._options(lambda ref: "FAN2:", 0x01, [1, 2, 3, 4, 5, 6, 7, 8, 9]) == []
+    assert tc.RUNTIME_NAME.fullmatch("22222222222222222222")
+
+
 def test_hiflex_direct_start_takes_posts_monitor_setup() -> None:
     def call(at: int, to: int) -> bytes:
         return b"\xe8" + struct.pack("<h", to - (at + 3))
@@ -451,3 +565,141 @@ def test_the_bios_summary_reports_the_award_cf_bug() -> None:
     image[0x2000 : 0x2000 + len(CF_MASK)] = CF_MASK
     bugs = bios_summary.summarize(bytes(image))["known_bugs"]
     assert bugs[0]["verdict"].startswith("affected")
+
+
+def test_pulldown_setup_reads_its_bar_and_list_and_where_post_starts() -> None:
+    lines = [
+        " ┌" + "─" * 76 + "┐",
+        " │    General    Peripherals    PnP/PCI    Hard Disk    Misc.     Exit        │",
+        " └─╔══════════════════════════════╗" + "─" * 43 + "┘",
+        "░░░║                              ║",
+        "░░░║  Load Default CMOS Setting   ║",
+        "░░░║  Set Date                 ►  ║",
+        "░░░║  [√] Internal Cache          ║",
+        "░░░╚══════════════════════════════╝",
+    ]
+    screen = Screen()
+    for row, line in enumerate(lines):
+        for col, ch in enumerate(line):
+            screen.put(col, row, 0x10 if ch == "►" else ch.encode("cp437")[0], 0x07)
+    assert pulldown_setup.menu_bar(screen) == [
+        "General",
+        "Peripherals",
+        "PnP/PCI",
+        "Hard Disk",
+        "Misc.",
+        "Exit",
+    ]
+    entries = pulldown_setup.pulldown_entries(screen)
+    assert entries == [
+        "Load Default CMOS Setting",
+        "Set Date                 ►",
+        "[√] Internal Cache",
+    ]
+    # a reset vector's near jump into zeros (a damaged dump): POST from F000:E05B
+    rom = bytearray(0x10000)
+    rom[0xFFF0:0xFFF3] = b"\xe9\x00\xc0"
+    assert pulldown_setup._entry(bytes(rom)) == 0xE05B
+    rom[0xBFF3] = 0xFA
+    assert pulldown_setup._entry(bytes(rom)) == 0xFFF0
+
+
+def test_acers_setup_utility_menu_and_page_titles() -> None:
+    menu = Screen()
+    rows = {
+        0: "Setup Utility",
+        8: "    \x07 System Information     \xe2",
+        9: "    \x07 Disk Drives            \xe2",
+        16: "      Load Default Settings  \xe2",
+        17: "      Abort Settings Change  \xe2",
+        24: "     <ALT+H>  Key Help",
+    }
+    for row, text in rows.items():
+        for col, ch in enumerate(text.encode("latin-1")):
+            menu.put(col + 20, row, ch, 0x1F)
+    assert acer_setup.utility_entries(menu) == [
+        "System Information",
+        "Disk Drives",
+        "Load Default Settings",
+        "Abort Settings Change",
+    ]
+    page = Screen()
+    for col, ch in enumerate(b"\xc4" * 28 + b" System Information " + b"\xc4" * 28):
+        page.put(col + 1, 1, ch, 0x1F)
+    assert acer_setup.utility_title(page) == "System Information"
+
+
+def test_sqx_distance_tables_have_a_bit_count_per_code() -> None:
+    # 48/50/52 codes with a base each and one past the end; the 8 MB table 54 without it
+    for mb, codes in ((1, 48), (2, 50), (4, 52), (8, 54)):
+        bases, extra = sqx.BASE[mb]
+        assert len(extra) == codes
+        assert len(bases) == codes + (mb != 8)
+
+
+def test_a_micro_channel_ps2_bios_is_named_as_one_without_setup() -> None:
+    raw = bytearray(b"\xff" * 0x20000)
+    raw[0x100:0x110] = b"IBM 1981, 1987 "
+    raw[-16:] = bytes.fromhex("ea5be000f030342f31312f383800f834")  # model byte F8h
+    assert "Reference Diskette" in screen_tools._unsupported_family(bytes(raw))
+    raw[0x200:0x205] = b"SETUP"  # (a setup in the ROM: not this case)
+    assert "Reference Diskette" not in screen_tools._unsupported_family(bytes(raw))
+
+
+def test_an_ibm_surepath_bios_is_named() -> None:
+    raw = bytearray(b"\xff" * 0x20000)
+    raw[0x1D14E:0x1D16B] = b"SurePath(tm) BIOS Version 1.2"
+    assert "IBM SurePath BIOS" in screen_tools._unsupported_family(bytes(raw))
+    raw[0x100:0x110] = b"IBM PC Co. BIOS "  # (the later core keeps its own name)
+    assert "IBM PC Company BIOS" in screen_tools._unsupported_family(bytes(raw))
+
+
+def test_a_dell_image_short_of_its_boot_block_is_named_as_one() -> None:
+    raw = bytearray(0x70000)  # 448 KB of a 512 KB chip
+    raw[0x1000:0x100B] = b"Dell System"
+    assert "without its boot block (448 KB" in screen_tools._unsupported_family(bytes(raw))
+    raw += bytes(0x10000)  # (the whole chip: not this case)
+    assert "boot block" not in screen_tools._unsupported_family(bytes(raw))
+
+
+def test_winbios_entry_is_the_longest_run_of_calls_before_the_setup_loader() -> None:
+    runtime = bytearray(0x10000)
+    sig, loader = 0xC016, 0xBFE4
+    runtime[sig : sig + 8] = b"AMIBIOSS"
+    runtime[loader : loader + 6] = b"\xb8\x02\x00\xbf" + struct.pack("<H", sig)  # mov ax,2
+
+    def call(at: int, to: int) -> bytes:
+        return b"\xe8" + struct.pack("<H", (to - at - 3) & 0xFFFF)
+
+    runtime[0xA6C1:0xA6C5] = b"\x90\x90\x1f\x07"  # POST: one call, then the loader
+    runtime[0xA6C5:0xA6C8] = call(0xA6C5, 0xC084)
+    runtime[0xA6C8:0xA6CB] = call(0xA6C8, loader)
+    setup = bytearray(b"\xe9\x00\x00")  # (a jmp before the run)
+    for code in (
+        call(0xBF58, 0xA62B),
+        b"\x9c",  # pushf
+        call(0xBF5C, 0xC08A),
+        b"\xb8\x00\x10",  # mov ax,1000h
+        call(0xBF62, 0xC093),
+        call(0xBF65, 0xC084),
+        call(0xBF68, loader),
+    ):
+        setup += code
+    runtime[0xBF55 : 0xBF55 + len(setup)] = setup
+    assert winbios_setup.find_entry(bytes(runtime)) == 0xBF58
+
+
+def test_phoenix_release_6_type_2_loader_is_found_from_its_two_calls() -> None:
+    # je over "call <mov ax, cs:[7FE5h] / ret>" and "call <jmp to the decompressor>"
+    seg = bytearray(0x10000)
+
+    def near(at: int, opcode: int, to: int) -> None:
+        seg[at] = opcode
+        seg[at + 1 : at + 3] = ((to - at - 3) & 0xFFFF).to_bytes(2, "little")
+
+    seg[0x7C7B:0x7C7D] = b"\x74\x06"
+    near(0x7C7D, 0xE8, 0x77E0)
+    near(0x7C80, 0xE8, 0x343F)
+    seg[0x77E0:0x77E5] = b"\x2e\xa1\xe5\x7f\xc3"
+    near(0x343F, 0xE9, 0x79E6)
+    assert phx2._decompressor(bytes(0x10000) + bytes(seg)) == (0xF79E6, 0x7FE5)

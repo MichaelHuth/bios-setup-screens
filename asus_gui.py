@@ -605,23 +605,7 @@ def _page_list(su: U.UefiSetup) -> list[tuple[str, int, int, int]]:
     """(title, tab index, form id, depth) in the order and with the titles and the depth that
     UefiSetup.screens() uses; depth == 0 is a tab's own form, which is the only case where the
     setup shows the whole tab strip."""
-    out: list[tuple[str, int, int, int]] = []
-    seen: set[int] = set()
-
-    def add(tab: int, title: str, form_id: int, depth: int) -> None:
-        if form_id in seen or form_id not in su.forms:
-            return
-        seen.add(form_id)
-        out.append((title, tab, form_id, depth))
-        if depth < U.MAX_SUB_DEPTH:
-            for it in su.forms[form_id][1]:
-                name = U.link_name(_clean(su.str(it.get("prompt"))))
-                if it["kind"] == "ref" and "formset" not in it and name:
-                    add(tab, f"{title} > {name}", it.get("form"), depth + 1)
-
-    for k, (name, form_id) in enumerate(su.tabs):
-        add(k, name or f"Tab {k + 1}", form_id, 0)
-    return out
+    return su.page_list(_clean)
 
 
 def _draw_tabs(
@@ -834,9 +818,21 @@ def pages(rom: bytes) -> list[tuple[str, Image.Image, str]]:
     fonts = skin.fonts()
     geo = skin.geo
     height = geo["items"][3] - geo["items"][1]
+    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    width = geo["items"][2] - geo["items"][0]
     out: list[tuple[str, Image.Image, str]] = []
     for title, tab, form_id, _depth in _page_list(su):
         rows = rows_of(su, su.forms[form_id][1], geo)
+        # a heading wider than the list (X99-A's password description, its Extreme
+        # Overvoltage note) goes on as further lines, not across the help box
+        wrapped: list[Row] = []
+        for r in rows:
+            if r.kind == "head" and measure.textlength(r.prompt, font=fonts["head"]) > width:
+                for line in _wrap(r.prompt, fonts["head"], measure, width):
+                    wrapped.append(Row("head", line, "", r.help, r.h, False))
+            else:
+                wrapped.append(r)
+        rows = wrapped
         chunks = _split(rows, height)
         for n, chunk in enumerate(chunks, 1):
             # the help box holds the help of the first selectable item of this page, as in _render

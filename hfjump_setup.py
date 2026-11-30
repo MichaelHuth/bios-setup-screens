@@ -246,6 +246,12 @@ class Direct:
         if sup >= 0:
             uc.mem_write(0x50166, bytes(uc.mem_read((base2 + sup + 4) & 0xFFFFF, 0x4C)))
         _install_vectors(emu, m2["data"], base2, _real(m2, rom)[1])
+        # the CMOS copy POST leaves at 5000:0000 for the client, which shows it rather than
+        # reading the CMOS (base memory from its word 15h, drives from 10h, extended memory
+        # from 35h in 64 KB units; empty, ms6385 showed 0 Kb and no diskette drives)
+        copy = bytearray(emu.cmos[:0x80])
+        copy[0x35:0x37] = ((emu.cmos[0x30] | emu.cmos[0x31] << 8) // 64).to_bytes(2, "little")
+        uc.mem_write(0x50000, bytes(copy))
         _key_state(emu)
         for m in mods:
             if m.get("data"):

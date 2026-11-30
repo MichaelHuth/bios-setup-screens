@@ -5,6 +5,7 @@ Minimal LHA (LZH) support: find -lh0-/-lh4-/-lh5-/-lh6-/-lh7- archive headers in
 
 from __future__ import annotations
 
+import functools
 import struct
 
 NC = 510  # literal/length alphabet: 256 bytes + 254 match lengths
@@ -126,7 +127,19 @@ MAX_OUT = 64 << 20
 
 def decompress(data: bytes, out_size: int, method: bytes, partial: bool = False) -> bytes:
     """The unpacked data; with partial, what the blocks before a broken one gave (EXB130's
-    self-extracting Award image: its last block's table does not decode)."""
+    self-extracting Award image: its last block's table does not decode). The last results
+    are kept: the readers of one image unpack the same modules again (an Award 6.00PG
+    image: 59 times, 1.7 s of 2.8 s); a packed input over 1 MB is not kept (the bot's memory)."""
+    if len(data) > CACHED_INPUT:
+        return _decompress.__wrapped__(bytes(data), out_size, bytes(method), partial)
+    return _decompress(bytes(data), out_size, bytes(method), partial)
+
+
+CACHED_INPUT = 1 << 20
+
+
+@functools.lru_cache(maxsize=32)
+def _decompress(data: bytes, out_size: int, method: bytes, partial: bool) -> bytes:
     if out_size > MAX_OUT:  # (the size comes from the file: no room is made for just anything)
         raise ValueError(f"an LHA member of {out_size} bytes")
     dicbit = METHODS[method]

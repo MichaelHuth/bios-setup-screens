@@ -27,12 +27,15 @@ from __future__ import annotations
 
 import re
 import struct
+import time
 
 import ami
 import bios_emu
 import phoenix_setup
+from textscreen import Screen
 
 TITLE = "BIOS SETUP UTILITY"
+POST_SECONDS = 90  # POST and its keys together (see AmiBios8)
 QUEUE = re.compile(
     re.escape(bytes([0x2E, 0x83, 0x3E]))
     + b"(..)"
@@ -104,12 +107,19 @@ class AmiBios8(phoenix_setup.PhoenixSetup):
                 f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                 "so its POST cannot run"
             )
+        # (90 s for POST and its keys together: the boards that get there need under a minute
+        # under load; one that loops took 150 s before the static reader answered, ev0260c)
+        deadline = time.monotonic() + POST_SECONDS
+        emu.max_seconds = POST_SECONDS
         screen = emu.run(0xF000, 0xFFF0)
         setup_key = DEL
         for _ in range(4):
             text = screen.text()
             if TITLE in text:
                 break
+            if (left := deadline - time.monotonic()) < 1:
+                break
+            emu.max_seconds = int(left)
             if emu.stopped_reason not in (
                 "waiting for a key",
                 "polling the keyboard",
@@ -148,3 +158,16 @@ class AmiBios8(phoenix_setup.PhoenixSetup):
     def _before_keys(self) -> None:
         if self.queue_count is not None:  # stale clock refreshes for the page shown
             self.emu.uc.mem_write(self.queue_count, bytes(2))
+
+    def _open_submenus(
+        self, rights: int, keys: list[int], title: str, screen: Screen, out: list, levels: int
+    ) -> None:
+        # (the page just added goes on below its panel: p4pvm1018's Advanced > PCIPnP)
+        for n, (more, why) in enumerate(
+            phoenix_setup.scrolled(
+                screen, lambda d: self.capture(rights, keys + phoenix_setup.DOWN * d)
+            ),
+            2,
+        ):
+            out.append((f"{title} ({n})", more, why))
+        super()._open_submenus(rights, keys, title, screen, out, levels)

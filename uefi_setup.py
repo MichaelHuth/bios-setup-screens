@@ -28,6 +28,7 @@ import functools
 import re
 import struct
 import uuid
+from collections.abc import Callable
 
 import tiano
 from textscreen import Screen
@@ -53,11 +54,13 @@ RUN_TIME_NAME = "(named at run time)"  # a sub-menu whose name is only a format 
 
 def link_name(name: str) -> str:
     """A sub-menu link's name for a page title: one the setup fills in (ASRock's SATA ports,
-    "%s") is named as such."""
+    "%s") is named as such. Intel's prompts mark their links ("» Boot Display Options"):
+    the mark is left out."""
+    if name.startswith("»"):
+        name = name[1:].strip() or name
     return RUN_TIME_NAME if name and not PRINTF.sub("", name).strip(" :-") else name
 
 
-ROWS_PER_SCREEN = BOTTOM - TOP - 1
 TAB_ORDER = ("main", "advanced", "chipset", "power", "boot", "security", "save & exit", "exit")
 # Aptio's form set titles are blank (the tab names are in AMI's setup data): named by what their
 # first form holds
@@ -100,7 +103,9 @@ TAB_RULES = [
     ("Security", ("Administrator Password", "User Password", "Secure Boot")),
     ("Save & Exit", ("Save Changes", "Discard Changes", "Restore Defaults")),
 ]
-MAX_SUB_DEPTH = 2
+# (two levels left out "Chipset > PCH-IO Configuration > PCI Express Configuration > PCI
+# Express Root Port 1": four give 17 % more pages on 40 images, six only 0.2 % more again)
+MAX_SUB_DEPTH = 4
 
 
 def _known(name: str) -> bool:
@@ -310,6 +315,11 @@ def _string_packages(blob: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
+# a terminal colour sequence in a string (ASUS X99: "\x1b[1;37;mTotal Adaptive Mode CPU Core
+# Voltage", the escape also written out as the four characters \x1b): not text
+ANSI_COLOUR = re.compile(r"(?:\x1b|\\x1b)\[[0-9;]*[A-Za-z]")
+
+
 def _strings(pkg: bytes) -> dict[int, str]:
     """String ID -> text from a string package's SIBT blocks."""
     off = struct.unpack_from("<I", pkg, 8)[0]
@@ -319,12 +329,12 @@ def _strings(pkg: bytes) -> dict[int, str]:
         end = at
         while end + 1 < len(pkg) and pkg[end : end + 2] != b"\0\0":
             end += 2
-        return pkg[at:end].decode("utf-16-le", "replace"), end + 2
+        return ANSI_COLOUR.sub("", pkg[at:end].decode("utf-16-le", "replace")), end + 2
 
     def scsu(at: int) -> tuple[str, int]:
         end = pkg.find(b"\0", at)
         end = len(pkg) if end < 0 else end
-        return pkg[at:end].decode("latin-1"), end + 1
+        return ANSI_COLOUR.sub("", pkg[at:end].decode("latin-1")), end + 1
 
     while p < len(pkg):
         t = pkg[p]
@@ -785,6 +795,24 @@ def _renumber(fs: FormSet, offset: int) -> None:
     fs.first += offset
 
 
+def _restring(fs: FormSet, offset: int) -> None:
+    """Moves a form set's string ids up by offset (a form set from another module, with its
+    own string package, joining the setup's)."""
+
+    def moved(sid: int | None) -> int | None:
+        return sid + offset if sid else sid
+
+    fs.title, fs.help = moved(fs.title) or 0, moved(fs.help) or 0
+    for fid, (title, items) in list(fs.forms.items()):
+        for it in items:
+            for key in ("prompt", "help", "text2"):
+                if key in it:
+                    it[key] = moved(it[key])
+            if it.get("options"):
+                it["options"] = [(moved(text), value) for text, value in it["options"]]
+        fs.forms[fid] = (moved(title) or 0, items)
+
+
 # --- the setup ------------------------------------------------------------------------------
 
 
@@ -796,6 +824,7 @@ class UefiSetup:
             blobs: list = []
             _walk_volumes(rom, blobs, scan=scan)
             candidates = []  # (number of settings, form sets, strings) per module with forms
+            modules = []  # (form sets, strings) of every UEFI HII module with forms
             title, marked = "Aptio Setup Utility", False
             for blob in blobs:
                 for marker in ("Aptio Setup Utility", "InsydeH2O Setup Utility"):
@@ -810,6 +839,7 @@ class UefiSetup:
                     sets = [fs for f in forms for fs in _parse_ifr(f)]
                     strings = functools.partial(_strings, pkg)
                     framework = False
+                    modules.append((sets, strings))
                 else:  # Framework HII (EFI 1.10, before UEFI 2.1: Intel's own EFI of 2007-12)
                     forms = _fw_form_packages(blob)
                     packs = _fw_string_packages(blob) if forms else []
@@ -843,9 +873,9 @@ class UefiSetup:
         # the module with the most settings whose tabs have the usual names: not AMI's setup
         # browser ("Item Help", "Language" ...) nor Intel's reference code settings
         # ("IntelRCSetup", thousands of settings, linked from the setup's Advanced tab)
-        for _, sets, strings, _ in sorted(candidates, key=lambda c: -c[0]):
+        for _, all_sets, strings, _ in sorted(candidates, key=lambda c: -c[0]):
             self.S = strings()
-            sets = [fs for fs in sets if fs.first is not None]
+            sets = [fs for fs in all_sets if fs.first is not None]
             self.forms: dict[int, tuple[int, list]] = {}
             for k, fs in enumerate(sets):
                 if fs.first in self.forms:  # (Framework form sets all number their forms
@@ -868,11 +898,47 @@ class UefiSetup:
                 "the HII forms found are not a setup with the usual tabs (Main, "
                 "Advanced, Boot ...)"
             )
+        if len(tabs) <= 2:  # the other tabs in modules of their own (a74i30tdg: Main, Security
+            # and Exit each one, beside the Advanced one with 442 settings)
+            tabs = self._joined_tabs(tabs, [m for m in modules if m[0] is not all_sets])
         self.tabs = tabs  # [(name, form id)]
         copy = next(
             (t for t in self.S.values() if "American Megatrends" in t and "Copyright" in t), ""
         )
         self.copyright = copy.strip()[:78]
+
+    def _joined_tabs(
+        self, tabs: list[tuple[str, int]], modules: list[tuple[list[FormSet], Callable]]
+    ) -> list[tuple[str, int]]:
+        """The tabs with the form sets of other modules titled like a tab (Main, Boot,
+        Security, Exit ...; each name once), their form and string ids moved apart, in the
+        usual tab order."""
+        names = {name.lower() for name, _ in tabs}
+        joined = list(tabs)
+        for k, (sets, strings) in enumerate(modules):
+            texts: dict[int, builtins.str] | None = None
+            for fs in sets:
+                if fs.first is None:
+                    continue
+                if texts is None:
+                    texts = strings()
+                name = " ".join(texts.get(fs.title, "").split())
+                if not name or name.lower() not in TAB_ORDER or name.lower() in names:
+                    continue
+                offset = (k + 0x100) << 16
+                _renumber(fs, offset)
+                _restring(fs, offset)
+                self.S.update({sid + offset: text for sid, text in texts.items()})
+                for fid, form in fs.forms.items():
+                    self.forms.setdefault(fid, form)
+                joined.append((name, fs.first))
+                names.add(name.lower())
+        if len(joined) == len(tabs):
+            return tabs
+        return sorted(
+            joined,
+            key=lambda tab: TAB_ORDER.index(tab[0].lower()) if tab[0].lower() in TAB_ORDER else 0,
+        )
 
     def _name_tabs(self, sets: list[FormSet]) -> list[tuple[str, int]]:
         """The tabs in the order of their form sets (the setup's own order), each named by its
@@ -958,7 +1024,7 @@ class UefiSetup:
             return "hh:mm:ss"
         return ""
 
-    def _render(self, tab: int, items: list, start: int, top: bool) -> tuple[Screen, bool]:
+    def _render(self, tab: int, items: list, start: int, top: bool) -> tuple[Screen, int]:
         s = Screen(80, 25)
         for row in range(25):
             for c in range(80):
@@ -1005,6 +1071,11 @@ class UefiSetup:
                 _write(s, 4, row, prompt[: SPLIT - 5], HILITE_ATTR if first else ITEM_ATTR)
                 if first:
                     help_id, first = it.get("help"), False
+            elif not prompt and not self._value_text(it):
+                # (neither name nor value: a hidden setting - 137 Aptio boards drew "[]"
+                # lines under their last items, Acer P01-B0L 2 under Integrated Peripherals)
+                k += 1
+                continue
             else:
                 _write(s, 2, row, prompt[: VALUE_COL - 3], HILITE_ATTR if first else ITEM_ATTR)
                 value = self._value_text(it)
@@ -1039,37 +1110,63 @@ class UefiSetup:
         ]
         for i, line in enumerate(legend):
             _write(s, SPLIT + 2, BOTTOM - len(legend) + i, line, HELP_ATTR)
-        return s, k < len(items)
+        return s, k  # (the next item: skipped hidden ones make a screen hold more items)
 
-    def screens(self) -> list[tuple[builtins.str, Screen, builtins.str]]:
-        """[(title, screen, note)]: each tab's first form, then the forms its sub-menus open
-        (MAX_SUB_DEPTH levels), long forms continued on further screens."""
-        out, seen = [], set()
+    def page_list(
+        self, clean: Callable[[builtins.str], builtins.str] | None = None
+    ) -> list[tuple[builtins.str, int, int, int]]:
+        """[(title, tab index, form id, depth)]: each tab's form, then the forms its sub-menus
+        open (MAX_SUB_DEPTH levels), depth first. A form reached on several paths is shown on
+        the shortest, the first at its depth (depth first, four levels gave "Advanced > H/W
+        Monitor" the title "Main > Main > My Favorite > FAN-Tastic Tuning"): claimed breadth
+        first. clean: how a link's prompt becomes a name (the graphical routes show "100%%"
+        as "100%")."""
+        tidy = clean or (lambda text: " ".join(text.split()))
+
+        def links(title: builtins.str, form_id: int) -> list[tuple[builtins.str, int]]:
+            found = []
+            for it in self.forms[form_id][1]:
+                name = link_name(tidy(self.str(it.get("prompt"))))
+                if it["kind"] == "ref" and "formset" not in it and name:
+                    found.append((f"{title} > {name}", it.get("form")))
+            return found
+
+        owner: dict[int, builtins.str] = {}
+        level = [(name or f"Tab {k + 1}", form_id) for k, (name, form_id) in enumerate(self.tabs)]
+        for _ in range(MAX_SUB_DEPTH + 1):
+            nxt = []
+            for title, form_id in level:
+                if form_id in owner or form_id not in self.forms:
+                    continue
+                owner[form_id] = title
+                nxt += links(title, form_id)
+            level = nxt
+        out: list[tuple[builtins.str, int, int, int]] = []
 
         def add(tab: int, title: builtins.str, form_id: int, depth: int) -> None:
-            if form_id in seen or form_id not in self.forms:
+            if owner.get(form_id) != title:
                 return
-            seen.add(form_id)
-            items = [
-                it
-                for it in self.forms[form_id][1]
-                if not (
-                    it["kind"] == "subtitle" and not self.str(it.get("prompt")).strip() and False
-                )
-            ]
-            start, n = 0, 1
-            while True:
-                screen, more = self._render(tab, items, start, depth == 0)
-                out.append((title if n == 1 else f"{title} ({n})", screen, "static"))
-                if not more:
-                    break
-                start, n = start + ROWS_PER_SCREEN, n + 1
+            del owner[form_id]  # (listed once, should two paths have one title)
+            out.append((title, tab, form_id, depth))
             if depth < MAX_SUB_DEPTH:
-                for it in items:
-                    name = link_name(" ".join(self.str(it.get("prompt")).split()))
-                    if it["kind"] == "ref" and "formset" not in it and name:
-                        add(tab, f"{title} > {name}", it.get("form"), depth + 1)
+                for sub_title, sub_form in links(title, form_id):
+                    add(tab, sub_title, sub_form, depth + 1)
 
         for k, (name, form_id) in enumerate(self.tabs):
             add(k, name or f"Tab {k + 1}", form_id, 0)
+        return out
+
+    def screens(self) -> list[tuple[builtins.str, Screen, builtins.str]]:
+        """[(title, screen, note)]: the forms of page_list(), long forms continued on further
+        screens."""
+        out: list[tuple[builtins.str, Screen, builtins.str]] = []
+        for title, tab, form_id, depth in self.page_list():
+            items = self.forms[form_id][1]
+            start, n = 0, 1
+            while True:
+                screen, start = self._render(tab, items, start, depth == 0)
+                out.append((title if n == 1 else f"{title} ({n})", screen, "static"))
+                if start >= len(items):
+                    break
+                n += 1
         return out

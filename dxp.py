@@ -6,7 +6,8 @@ Returns the raw diskette image (boot sector first, zero padded to the size the
 boot sector's BPB describes), or raises ValueError for images this code does
 not understand.
 
-Format, as recovered from the self-extractor: after a 512-byte header the packed area is a flat chain of
+Format, as recovered from the self-extractor: after a 512-byte header the packed area is a flat
+chain of
 records `[u16 size][size bytes]`, one record per track, tiling the area to EOF.
 size == 1 -> the track is the single following byte repeated; size >= the track
 size -> the track is stored raw; otherwise the record is a dynamic-Huffman

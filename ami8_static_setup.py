@@ -39,7 +39,8 @@ BOX_ATTR, HILITE_ATTR, COPY_ATTR = 0x71, 0x7F, 0x17
 LEFT, RIGHT, TOP, BOTTOM = 0, 54, 2, 23  # box columns and rows
 VALUE_COL = 36
 MENU_ATTR, MENU_TITLE_ATTR, MENU_ITEM_ATTR, MENU_SEL_ATTR = 0x1F, 0x1F, 0x1E, 0x4F  # "menu" layout
-MAX_DEPTH = 2
+MAX_DEPTH = 4  # sub-menu levels (two left out 3.5 % of the pages on 40 images; six add none)
+RUN_TIME_NAME = "(named at run time)"  # a sub-menu without a label (as in uefi_setup)
 H = bytes.fromhex
 
 
@@ -108,8 +109,19 @@ def _find_base(slab: bytes) -> tuple | None:
             )
             if hits >= len(ptrs) - 1 and (best is None or hits > best[3]):
                 best = (base, m.start(), ptrs, hits)
-    if best:
+    if best and len(best[2]) >= 5:
         return best[:3] + ("tabs",)
+    # four "tabs" may be a sub-menu's entries in a build with the Award-style main menu
+    # (Soltek 915G and B5AFGR15, 2004: Voltage Control, APM, Soltek and PCI options)
+    menu = _menu_layout(slab, starts)
+    if best and (menu is None or len(menu[2]) < 5):
+        return best[:3] + ("tabs",)
+    return menu
+
+
+def _menu_layout(slab: bytes, starts: set[int]) -> tuple | None:
+    """(base, offset of the main menu, its page pointers, "menu") of the later layout, or None
+    (see _find_base)."""
     targets = [
         struct.unpack_from("<H", slab, m.start() + 4)[0]
         for m in re.finditer(re.escape(H("42")) + b".." + re.escape(H("01")), slab, re.S)
@@ -228,6 +240,8 @@ class AmiBios8Static:
             "CMOS Setup Utility",
         )
         image = _defaults_at(self.slab)
+        # (no default image, svap09ib: each list shows its first option there is)
+        self.first_listed = image is None
         self.defaults = (self.slab[image : image + 0x200] if image is not None else b"").ljust(
             0x200, b"\xff"
         )
@@ -297,6 +311,8 @@ class AmiBios8Static:
         count = slab[q]
         opts = struct.unpack_from(f"<{count}H", slab, q + 1)
         v = self._value(loc)
+        if self.first_listed:  # (FFFFh: an option not offered on this board)
+            v = next((k for k, o in enumerate(opts) if o != 0xFFFF), count)
         text = S(opts[v]).strip() if v < count and opts[v] != 0xFFFF else ""
         return S(prompt).strip(), text, hlp
 
@@ -516,23 +532,72 @@ class AmiBios8Static:
                 row += 1
             k += 1
         if help_id is not None:
-            for i, line in enumerate(self.S(help_id).split("\n")[:16]):
+            lines = self.S(help_id).split("\n")
+            if any(len(line) > 21 for line in lines):
+                # (lines broken for a wider column, 22 characters: "does not gaurantee PCI"
+                # lost its last letter) wrapped again by words, paragraph by paragraph (one
+                # ends at a blank line or with a line ending in a full stop)
+                lines = []
+                for paragraph in re.split(r"(\n[ \t]*\n)|(?<=\.)\n", self.S(help_id)):
+                    if paragraph is None:
+                        continue
+                    if not paragraph.strip():  # (a blank line between two: kept)
+                        lines.append("")
+                        continue
+                    line = ""
+                    for word in paragraph.split():
+                        if line and len(line) + 1 + len(word) > 21:
+                            lines.append(line)
+                            line = word
+                        else:
+                            line = f"{line} {word}".strip()
+                    lines.append(line)
+            for i, line in enumerate(lines[:16]):
                 _write(s, 58, 5 + i, line[:21], MENU_ATTR)
         self._legend(s, 23, False)
         return s, k < len(entries)
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(title, screen, note)]: each tab (or the main menu and its entries), then the pages
-        their sub-menus open (two levels), long pages continued on further screens."""
-        out, seen = [], set()
+        their sub-menus open (MAX_DEPTH levels), long pages continued on further screens."""
+        out = []
         menu = self.layout == "menu"
 
+        def subs(title: str, ptr: int) -> list[tuple[str, int]]:
+            # labels are padded for the value column ("SATA3          :"); a blank one is a
+            # name POST fills in (d07-0038's drives under Drive Configuration)
+            return [
+                (f"{title} > {' '.join(e[1].split()).rstrip(' :') or RUN_TIME_NAME}", e[2])
+                for e in self._page(ptr)
+                if e[0] == "sub" and e[2] is not None
+            ]
+
+        # a page reached on several paths is shown on the shortest (claimed breadth first, as
+        # in uefi_setup.page_list), drawn in tab order; a title another page has is taken
+        # only if no other path names the page (ax480a7's Chipset has two "ATI RX480 NB
+        # Configuration" entries, the second the first one's "PCI Express Configuration")
+        owner: dict[int, str] = {}
+        later: list[tuple[str, int, int]] = []
+        level = [(" ".join(name.split()).rstrip(" :"), ptr, 0) for name, ptr in self.tabs]
+        for unique in (True, False):  # (then the pages left, titles alike: 7514v26's DIMM
+            while level:  # SPD pages for XMP and for EPP memory, each with sub-pages)
+                nxt = []
+                for title, ptr, depth in level:
+                    if ptr in owner:
+                        continue
+                    if unique and title in owner.values():
+                        later.append((title, ptr, depth))
+                        continue
+                    owner[ptr] = title
+                    if depth < MAX_DEPTH:
+                        nxt += [(t, p, depth + 1) for t, p in subs(title, ptr)]
+                level = nxt
+            level = later
+
         def add(tab: int, title: str, ptr: int, depth: int) -> None:
-            if ptr in seen:
+            if owner.get(ptr) != title:
                 return
-            seen.add(ptr)
-            # labels are padded for the value column ("SATA3          :")
-            title = " > ".join(" ".join(part.split()).rstrip(" :") for part in title.split(" > "))
+            del owner[ptr]  # (drawn once, should two paths have one title)
             entries = self._page(ptr)
             start, n = 0, 1
             while True:
@@ -547,12 +612,11 @@ class AmiBios8Static:
                     break
                 start, n = start + 18, n + 1
             if depth < MAX_DEPTH:
-                for e in entries:
-                    if e[0] == "sub" and e[2] is not None:
-                        add(tab, f"{title} > {e[1].strip(' :')}", e[2], depth + 1)
+                for sub_title, sub_ptr in subs(title, ptr):
+                    add(tab, sub_title, sub_ptr, depth + 1)
 
         if menu:
             out.append(("Main Menu", self._render_main(), "static"))
         for k, (name, ptr) in enumerate(self.tabs):
-            add(k, name, ptr, 0)
+            add(k, " ".join(name.split()).rstrip(" :"), ptr, 0)
         return out

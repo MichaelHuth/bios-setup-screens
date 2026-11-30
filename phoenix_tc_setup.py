@@ -27,6 +27,7 @@ order of their records, several screens in a row.
 
 from __future__ import annotations
 
+import re
 import struct
 from collections.abc import Iterator
 
@@ -42,10 +43,16 @@ PTR = 4  # (pointers in _T00 count from the end of its section header)
 MIN_RECORDS = 10  # (a chain of records shorter than this is taken for chance)
 MAX_DEPTH = 4  # sub-menus followed
 ROWS = 17  # items per screen (rows 4-20)
+# a prompt the BIOS writes at run time: a field of one digit (pc-m3, 7tewh1: Main's third and
+# fourth drives, "22222222222222222222" and "33333333333333333333")
+RUNTIME_NAME = re.compile(r"(\d)\1{7,}")
+RUNTIME_PROMPT = "(named at run time)"
+NAMED_ONLY = ("Exit", "Security")  # menus whose entries without a name open nothing
 TITLE_ATTR, BAR_ATTR, BAR_SEL_ATTR = 0x1F, 0x17, 0x71
 BODY_ATTR, ITEM_ATTR, VALUE_ATTR, SEL_ATTR = 0x70, 0x71, 0x71, 0x1F
 HELP_ATTR, KEYS_ATTR = 0x70, 0x30
 VALUES = {DATE: "[01/01/2008]", TIME: "[00:00:00]", PASSWORD: "[Enter]"}
+DIALOG_MODES = (PASSWORD, 0x24)  # (a password box, an Exit menu action: no sub-menu screens)
 TAB_ORDER = (
     "Main",
     "Advanced",
@@ -268,11 +275,12 @@ def _text_start(strings: Strings, ref: int) -> bool:
     return 0 < at < len(strings.pack) and strings.pack[at - 1] == 0
 
 
-def _options(strings: Strings, mode: int, fields: list[int], ptr: int) -> list[str]:
-    """The texts of a pick item. In PhoenixBIOS 4.0 (no pointer offset) mode 01h is a list
-    filled at run time (boot order, drive type): its last fields are a text and a CMOS
-    index, whose number as a reference would show some other setting's text."""
-    if mode == 0x01 and ptr == 0:
+def _options(strings: Strings, mode: int, fields: list[int]) -> list[str]:
+    """The texts of a pick item. Mode 01h is a list filled at run time (boot order, drive
+    type): its last fields are a text and a CMOS index, whose number as a reference would
+    show some other setting's text (PhoenixBIOS 4.0; in TrustedCore every mode 01h item of
+    24 images is a drive's Type, shown as "Keys used to view or", "FAN2:", "Cache Ram")."""
+    if mode == 0x01:
         return []
     refs = fields[7:]
     # (references step by 2, one table word each: a run stepping by 1, FF00h, FF01h, ..., is a
@@ -281,13 +289,29 @@ def _options(strings: Strings, mode: int, fields: list[int], ptr: int) -> list[s
     if any(refs[i + 2] == refs[i + 1] + 1 == refs[i] + 2 for i in range(len(refs) - 2)):
         name = strings.after(fields[0])
         return [name] if name and name != strings(fields[1]) else []
-    return [o for o in (strings(f) for f in refs if _text_start(strings, f)) if o]
+    return [o for o in (_one_line(strings(f)) for f in refs if _text_start(strings, f)) if o]
+
+
+def _one_line(text: str) -> str:
+    """A prompt or option as one line: a CR before a comment, a marker or the next
+    language's stub ends it ("CN Microcode update<CR>;add string into via.str",
+    "INTD#:<CR>#@040", "Processor 0 Type<CR>txt fr", "SATA AHCI <CR> .txt kr"); other CRs
+    break a long prompt in two ("Simultanceous Multi<CR>Threading"). (Help texts keep their
+    line breaks.)"""
+    return " ".join(re.split(r"\r(?=[;#\r]| *\.?txt )", text)[0].split("\r"))
 
 
 def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    template: bytes, strings: Strings, table: int, depth: int, seen: set[int], ptr: int = PTR
+    template: bytes,
+    strings: Strings,
+    table: int,
+    depth: int,
+    seen: set[int],
+    ptr: int = PTR,
+    named_only: bool = False,
 ) -> list[dict]:
-    """The items of a menu's table, in screen order; "sub" holds a sub-menu's items."""
+    """The items of a menu's table, in screen order; "sub" holds a sub-menu's items.
+    named_only: only entries with a name open a sub-menu (the Exit and Security menus)."""
     out: list[dict] = []
     if table in seen:
         return out
@@ -301,18 +325,31 @@ def _items(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         ):
             continue  # (no prompt, or the end of a text: not a record but a word table)
         item: dict = {
-            "prompt": strings(fields[0]).strip() if fields else "",
+            "prompt": _one_line(strings(fields[0])).strip() if fields else "",
             "help": strings(fields[1]) if len(fields) > 1 and mode not in (TEXT, INFO) else "",
             "options": [],
             "mode": mode,
             "sub": None,
         }
+        if RUNTIME_NAME.fullmatch(item["prompt"]):
+            item["prompt"] = RUNTIME_PROMPT
         if mode in PICK and len(fields) > 7:
-            item["options"] = _options(strings, mode, fields, ptr)
+            item["options"] = _options(strings, mode, fields)
         if mode in VALUES:
             item["value"] = VALUES[mode]
-        if sub and mode not in PICK and depth < MAX_DEPTH:
-            item["sub"] = _items(template, strings, sub, depth + 1, seen, ptr)
+        # (in Exit and Security an entry without a name opens no menu: its table, read as
+        # one, gave other menus' items, "Exit (2)" with a drive's fields or the Boot options
+        # on 25 images; in Advanced such an entry can be real: 61c2166a's PCI/PNP ISA menus)
+        if (
+            sub
+            and (item["prompt"] or not named_only)
+            and mode not in PICK + DIALOG_MODES
+            and depth < MAX_DEPTH
+        ):
+            # (a password box's or an Exit action's table, read as a menu, gave pages of
+            # other menus' items, one named after the menu that replaced it: purca160's
+            # Security showed Power's items, its Exit Saving Changes a drive's)
+            item["sub"] = _items(template, strings, sub, depth + 1, seen, ptr, named_only)
         out.append(item)
     return out
 
@@ -330,7 +367,9 @@ def menu_tree(
     for at, table in _table(template, bar, ptr):
         record = _record(template, at)
         title = strings(record[1][0]).strip() if record and record[1] else ""
-        menus.append((title, _items(template, strings, table, 0, set(), ptr) if table else []))
+        named_only = title in NAMED_ONLY
+        items = _items(template, strings, table, 0, set(), ptr, named_only) if table else []
+        menus.append((title, items))
     return menus
 
 
@@ -339,6 +378,12 @@ def _walk(items: list[dict], depth: int = 0) -> Iterator[tuple[int, dict]]:
         yield depth, item
         if item["sub"]:
             yield from _walk(item["sub"], depth + 1)
+
+
+def _informative(items: list[dict]) -> bool:
+    """A sub-menu of readings only (Hardware Monitor: CPU0 Temp, VCORE ... their values come at
+    run time) is a page too; a run-time list ("1.", "2." ...: boot devices) is not."""
+    return sum(1 for it in items if re.search("[A-Za-z]{3}", it["prompt"])) >= 2
 
 
 def _settable(item: dict) -> bool:
@@ -370,11 +415,11 @@ class TrustedCoreSetup:
                 mode, length = template[q], template[q + 1]
                 fields = [_u16(template, q + 2 + 2 * k) for k in range((length - 2) // 2)]
                 q += length
-                if mode in PICK and fields and (prompt := strings(fields[0])):
-                    options = _options(strings, mode, fields, ptr)
+                if mode in PICK and fields and (prompt := _one_line(strings(fields[0]))):
+                    options = _options(strings, mode, fields)
                     help_text = strings(fields[1]) if len(fields) > 1 else ""
                     self.items.append({"prompt": prompt, "help": help_text, "options": options})
-                elif mode in VALUES and fields and (prompt := strings(fields[0])):
+                elif mode in VALUES and fields and (prompt := _one_line(strings(fields[0]))):
                     self.items.append(
                         {"prompt": prompt, "help": "", "options": [], "value": VALUES[mode]}
                     )
@@ -435,10 +480,12 @@ class TrustedCoreSetup:
         first = next((it for it in items if _settable(it)), items[0])
         for i, it in enumerate(items[:ROWS]):
             row = 4 + i
-            prompt = it["prompt"].strip()[:30]
+            value = it.get("value") or (f"[{it['options'][0]}]" if it["options"] else "")
+            # (a text line without a value runs to the frame: "Setting items on this menu to
+            # incorrect values" was cut to 30 characters on 62 static pages)
+            prompt = it["prompt"].strip()[: 30 if value or it.get("sub") else split - 3]
             if it.get("sub"):
                 prompt = "\x10 " + prompt[:28]
-            value = it.get("value") or (f"[{it['options'][0]}]" if it["options"] else "")
             s.write(
                 2, row, prompt.encode("cp437", "replace"), SEL_ATTR if it is first else ITEM_ATTR
             )
@@ -471,6 +518,15 @@ class TrustedCoreSetup:
         return s
 
     def _pages(self, name: str, items: list[dict], menu: str) -> list[tuple[str, Screen, str]]:
+        # (items with nothing to show after the last that has something are the places of
+        # run-time entries, the boot devices: 13 PhoenixBIOS 4.0 Boot menus came out as two
+        # blank pages alike; one stays for the help it carries. Blank items between others
+        # are the menu's spacing lines)
+        def shows(it: dict) -> bool:
+            return bool(it["prompt"].strip() or it.get("value") or it["options"] or it.get("sub"))
+
+        last = max((k for k, it in enumerate(items) if shows(it)), default=0)
+        items = items[: last + 1]
         count = max(1, (len(items) + ROWS - 1) // ROWS)
         return [
             (
@@ -493,9 +549,20 @@ class TrustedCoreSetup:
         for title, items in self.menus:
             out += self._pages(title, items, title)
         for title, items in self.menus:
+            unnamed = 0
             for depth, item in _walk(items):
-                if item["sub"] and depth < 2 and any(_settable(it) for it in item["sub"]):
+                if (
+                    item["sub"]
+                    and depth < 2
+                    and (
+                        any(_settable(it) for it in item["sub"])
+                        or (title != "Exit" and _informative(item["sub"]))
+                    )
+                ):
                     # (a dialog - Save Changes, a password - is a box, not a screen)
                     name = item["prompt"].rstrip(":").strip() or title
+                    if name == RUNTIME_PROMPT:
+                        unnamed += 1
+                        name = f"{title}, entry {unnamed} {RUNTIME_PROMPT}"
                     out += self._pages(name, item["sub"], title)
         return out

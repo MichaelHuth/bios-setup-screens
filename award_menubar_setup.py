@@ -214,12 +214,24 @@ class AwardMenuBar:
         return self.text(self._word(e + 2)).strip()
 
     def options(self, e: int) -> list[str]:
-        off = self._interp(Screen()).lang_offset(self._word(e + 0x0B))
+        it = self._interp(Screen())
+        off = it.lang_offset(self._word(e + 0x0B))
         if off is None:
             return []
+        for _ in range(4):  # a script jump in front of the list: it goes on there (ASUS M2N-E
+            # SLI's SATA items, "14 90 00" and "Disabled", "Enabled" left behind it, lead to
+            # the module's common "Enabled", "Disabled" at offset 90h; they showed "[\x14\x90]")
+            if off >= len(self.lang) - 3 or self.lang[off] not in (0x14, 0x15):
+                break
+            target = struct.unpack_from("<H", self.lang, off + 1)[0]
+            off = target if self.lang[off] == 0x14 and target < len(self.lang) else off + 3
         entries, current, i = [], bytearray(), off
         for _ in range(self.seg[e + 0x0F] + 1):
-            while self.lang[i] not in (0, 1):
+            while i < len(self.lang) and self.lang[i] not in (0, 1):
+                if self.lang[i] <= it.last_char:  # a command (and its arguments) in an entry:
+                    # MSI MS-6577's boot devices start with "13 18", a cursor move left
+                    i += 1 + it.ops.get(self.lang[i], ("end", 0, -1))[1]
+                    continue
                 current.append(self.lang[i])
                 i += 1
             entries.append(current.decode("latin-1"))
@@ -323,7 +335,9 @@ class AwardMenuBar:
                 rows.append((e, row_of[parent], e in self.links))
         return rows
 
-    def screen(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
+    def screen(self, page: int, defaults: str = "setup", first_row: int = 0) -> tuple[Screen, dict]:
+        """The page from its row first_row on ("next_row": where the next screen of a
+        page longer than the panel starts, or None)."""
         screen = Screen()
         it = self._interp(screen)
         screen.fill(0, 0, 79, 24, SCHEME[0])
@@ -354,18 +368,23 @@ class AwardMenuBar:
 
         rows = self._rows(page)
         clock = self.clock_fields(page)
-        selectable = [e for e, row, _ in rows if not self._word(e) & 0x0004 and row is not None]
+        selectable = [
+            e
+            for e, row, _ in rows
+            if not self._word(e) & 0x0004 and row is not None and row >= first_row
+        ]
         selected = selectable[0] if selectable else None
         selected_row = next((row for e, row, _ in rows if e == selected), None)
-        items, help_item = [], selected
+        items, help_item, next_row = [], selected, None
         for e, row, linked in rows:
             flags = self._word(e)
             label = self.label(e)
             value = clock[e] if e in clock else self.value(e, defaults)
-            y = top + row
+            y = top + row - first_row
             if y > BOTTOM:
-                if not linked:
-                    items.append({"label": label, "value": value, "note": "further down, scroll"})
+                next_row = row if next_row is None else min(next_row, row)
+                continue
+            if y < top:  # (drawn on an earlier screen)
                 continue
             status = flags & 0x0004
             dependent = flags & 0x0800  # greyed out while its parent is on Auto
@@ -413,6 +432,7 @@ class AwardMenuBar:
         return screen, {
             "title": titles.get(page, f"page {page}"),
             "items": items,
+            "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
 

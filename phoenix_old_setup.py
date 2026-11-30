@@ -29,6 +29,13 @@ from textscreen import Screen
 F1, F2, SPACE = [0x3B, 0xBB], [0x3C, 0xBC], [0x39, 0xB9]
 CTRL_ALT_S = [0x1D, 0x38, 0x1F, 0x9F, 0xB8, 0x9D]
 ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]  # Ctrl-Alt-Esc (Commodore PC 50 says so)
+ENTER = [0x1C, 0x9C]
+# Quadtel's setup in Phoenix's XT BIOS 1.13 (Emerson, 1989): Ctrl-Alt-Esc, though POST names
+# only F1; its menu (Setup, Diagnostics) opens one page "XT  Setup V1.02". (Its texts are
+# packed: the ROM is known by its POST lines.)
+XT_ROM = (b"Quadtel Setup/Diagnostics", b"XT Bios version")
+XT_MENU = "XT ROM Setup / Diagnostics"
+XT_SETUP = re.compile(r"\bXT +Setup V[\d.]+")
 PGDN = [0xE0, 0x51, 0xE0, 0xD1]
 PGUP = [0x49, 0xC9]
 # 1.10: a main page and the pages its frame names ("PgUp for special options"; ALR's
@@ -36,7 +43,11 @@ PGUP = [0x49, 0xC9]
 HINT = r" for (.{1,40}?) options"
 SPECIAL = "PgUp for special options"
 ONE_PAGE = "System Configuration Setup"  # 1.10 without special options: just this page
-PAGE = re.compile(r"Page (\d+) of (\d+)")
+PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
+# Dell's own setup on Phoenix 1.10 (System 325SX, m27c1001): "Screen 1 of 2  <title>", Alt-N
+# goes to the next screen
+DELL_SCREEN = re.compile(r"Screen (\d+) of (\d+) +(\S.*?)\s*$", re.M)
+ALT_N = [0x38, 0x31, 0xB1, 0xB8]
 # a setup page that names itself on a line of its own ("COMMODORE SETUP UTILITY") or in a
 # box next to its values ("D386WB Configuration Utility"); a POST prompt does neither
 TITLE_LINE = re.compile(
@@ -46,6 +57,16 @@ BOX_TITLE = re.compile(r"║[^║\n]*\b(SETUP|Configuration) (UTILITY|Utility)[^
 TITLE = re.compile(r"\*\* *(.+?) *\*\*")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 12
+ANY_KEY = re.compile(r"(?i)<?(press|hit) any key")
+NUMBER = re.compile(r"\bPage \d+\b")  # (a page number without "of n")
+# a page named by its function key in the frame: "F3...... Advanced CPU Setup", "<F1>  :
+# secondary SETUP window", "F2 ...... Shadow Option ROMS"
+FKEY = re.compile(r"<?F(\d{1,2})>?\s*(?:\.{2,}|:)\s*([A-Za-z][^║│\n]*?)\s*(?=[║│]|$)", re.M)
+FKEY_PAGE = re.compile(
+    r"(?i)setup|options|window|assignment|selection|definition|interface|table|configuration"
+    r"|menu|shadow|rom"
+)
+FKEY_SKIP = re.compile(r"(?i)help|save|exit|reboot|abort|return|colou?r|park|quit|default")
 
 
 # what later Phoenix families (SecureCore, Dell's own, the VGA BIOS) say of themselves
@@ -102,10 +123,12 @@ def _images(rom: bytes) -> list[bytes]:
 def in_setup(text: str) -> bool:
     return (
         bool(PAGE.search(text))
+        or bool(DELL_SCREEN.search(text))
         or SPECIAL in text
         or ONE_PAGE in text
         or bool(TITLE_LINE.search(text))
         or bool(BOX_TITLE.search(text))
+        or bool(XT_SETUP.search(text))
     )
 
 
@@ -120,6 +143,8 @@ def frame_title(screen: Screen) -> str:
             return line.strip(" ║")
     if m := BOX_TITLE.search(screen.text()):
         return m.group(0).strip("║ ")
+    if m := XT_SETUP.search(screen.text()):
+        return re.sub(r" +", " ", m.group(0)).rsplit(" V", 1)[0]  # "XT Setup"
     return ""
 
 
@@ -170,7 +195,9 @@ class PhoenixOld:
                     screen = emu.run(0xF000, 0xFFF0)
                 for _ in range(6):
                     text = screen.text()
-                    if "<Hit any Key>" in text and emu.stopped_reason in WAITING:
+                    if ANY_KEY.search(text) and emu.stopped_reason in WAITING:
+                        # (ALR Evolution, Texas Microsystems N286: the errors SETUP corrected,
+                        # in its frame, which counted as the setup)
                         emu.press_keys(SPACE, paced=True)  # SETUP's corrections (J-Bond)
                         screen = emu.resume()
                         continue
@@ -181,8 +208,12 @@ class PhoenixOld:
                         emu.press_keys(SPACE, paced=True)
                     elif "[ctrl][alt][s]" in text.lower().replace(" ", ""):
                         emu.press_keys(CTRL_ALT_S, paced=True)  # (J-Bond E450C-D, EISA)
-                    elif "ctrl-alt-esc" in text.lower().replace(" ", ""):
-                        emu.press_keys(ALT_ESC, paced=True)  # Commodore PC 50
+                    elif "ctrl-alt-esc" in text.lower().replace(" ", "") or (
+                        all(s in image for s in XT_ROM) and "Press F1 key to continue" in text
+                    ):
+                        emu.press_keys(ALT_ESC, paced=True)  # Commodore PC 50, Emerson XT
+                    elif XT_MENU in text:
+                        emu.press_keys(ENTER, paced=True)  # (its first entry: Setup)
                     elif (
                         "F2" in text
                     ):  # "Press the F1 key to continue, F2 to run the setup utility"
@@ -207,35 +238,97 @@ class PhoenixOld:
         emu.max_instructions = 30_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 
-    def capture(self, pages: int) -> tuple[Screen, str]:
+    def _keys(self, keys: list[list[int]]) -> Screen:
+        """The screen after these keys from the main page, each on its own."""
+        self.emu.restore(self.start)
+        screen = self.main
+        for key in keys:
+            self.emu.press_keys(key, paced=True)
+            screen = self.emu.resume()
+        return screen
+
+    def _fkey_pages(
+        self,
+        text: str,
+        path: list[list[int]],
+        parent: str,
+        seen: set,
+        out: list,
+        below: frozenset = frozenset(),
+    ) -> None:
+        """Pages a setup names by function key in its frame ("F3...... Advanced CPU Setup":
+        Texas Microsystems D386WB, whose page lists F2-F7 for its own; "<F1> : secondary SETUP
+        window": Commodore PC 60), two levels deep; actions (help, save, exit, colours, the
+        hard disk's parking) are left alone."""
+        named = [(int(m.group(1)), " ".join(m.group(2).split())) for m in FKEY.finditer(text)]
+        for n, name in named:
+            if not 1 <= n <= 10 or FKEY_SKIP.search(name) or not FKEY_PAGE.search(name):
+                continue
+            if (n, name) in below:  # (the page under this window shows through)
+                continue
+            if len(out) >= MAX_PAGES:
+                return
+            code = 0x3A + n
+            keys = path + [[code, code | 0x80]]
+            screen = self._keys(keys)
+            if screen.text() in seen or self.emu.stopped_reason not in WAITING:
+                continue
+            seen.add(screen.text())
+            title = f"{parent} > {name}" if parent else name
+            out.append((title, screen, self.emu.stopped_reason))
+            if not path:
+                self._fkey_pages(screen.text(), keys, title, seen, out, frozenset(named))
+
+    def capture(self, pages: int, key: list[int] | None = None) -> tuple[Screen, str]:
+        key = PGDN if key is None else key
         if not pages:
             return self.main, "waiting for a key"
         emu = self.emu
         emu.restore(self.start)
-        emu.press_keys(PGDN * pages, paced=True)
+        emu.press_keys(key * pages, paced=True)
         return emu.resume(), emu.stopped_reason
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(page title, screen, stop reason)], from page 1 with PgDn to the last."""
+        if dell := DELL_SCREEN.search(self.main.text()):  # Alt-N through Dell's screens
+            out, count = [], int(dell.group(2))
+            for n in range(min(count, MAX_PAGES)):
+                screen, reason = self.capture(n, ALT_N)
+                m = DELL_SCREEN.search(screen.text())
+                if not m or int(m.group(1)) != n + 1:
+                    break
+                out.append((f"{m.group(3)} ({n + 1}/{count})", screen, reason))
+            return out
         if not PAGE.search(self.main.text()):  # 1.10: the main page and those it names
             out = [(frame_title(self.main) or "Main", self.main, "waiting for a key")]
             text = self.main.text()
             seen, titles = {text}, {frame_title(self.main)}
+            if first_number := NUMBER.search(text):
+                titles.add(first_number.group(0))
             for key, word in ((PGUP, "PgUp"), (PGDN, "PgDn")):
                 hint = re.search(word + HINT, text)
-                if not hint:
+                # ("PgUp=Next Menu" and "Page 1" in the frame: Texas Microsystems N286)
+                numbered = re.search(word + r"\s*=\s*Next", text) and NUMBER.search(text)
+                if not hint and not numbered:
                     continue
                 for n in range(1, MAX_PAGES):  # (the pages form a ring: ALR)
                     self.emu.restore(self.start)
                     self.emu.press_keys(key * n, paced=True)
                     screen = self.emu.resume()
                     framed = frame_title(screen)
-                    if screen.text() in seen or (framed and framed in titles):
+                    number = NUMBER.search(screen.text())
+                    if screen.text() in seen or (not numbered and framed and framed in titles):
+                        break
+                    if numbered and (not number or number.group(0) in titles):
                         break
                     seen.add(screen.text())
-                    titles.add(framed)
-                    name = framed or f"{hint.group(1)} options".title()
+                    titles.add(number.group(0) if numbered and number else framed)
+                    if numbered and number:
+                        name = f"{framed or 'Setup'} ({number.group(0)})"
+                    else:
+                        name = framed or f"{hint.group(1) if hint else word} options".title()
                     out.append((name, screen, self.emu.stopped_reason))
+            self._fkey_pages(text, [], "", seen, out)
             return out
         out, seen = [], set()
         for n in range(MAX_PAGES):

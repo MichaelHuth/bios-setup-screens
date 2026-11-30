@@ -35,13 +35,18 @@ TABLE_LIST = re.compile(
     rb"\xbe(..)\x57\x26\x8b\x1c", re.S
 )  # mov si,list / push di / mov bx,es:[si]
 LABEL_COL, VALUE_OFFSET, PER_COLUMN = 3, 29, 8
+HELP_BORDER = 54  # the column of the line between the items and the Item Help panel
 # menu bar names (OEM setups, HP) and what the first entry of the page they open says
+# (a Main tab may start with the BIOS information instead of the date: ga-m57sli-rh's; the
+# Boot tab with its diagnostic screen or quiet boot option: sap42, r002)
+BOOT_MARKS = ("Boot Device", "Boot Priority", "Quick Boot", "Quiet Boot", "Boot-time Diagnostic")
 BAR_PAGES = (
-    ("Main", ("System Date", "System Time", "Date (", "Time (")),
+    ("Main", ("System Date", "System Time", "Date (", "Time (", "BIOS Information")),
     ("Exit", ("Exit Saving", "Exit discarding", "Exit Discarding", "Save & Exit")),
+    ("Boot", BOOT_MARKS),
     ("Advanced", ("Setting items on this menu",)),
     ("Security", ("Password",)),
-    ("Power", ("ACPI", "Power Management")),
+    ("Power", ("ACPI", "Power Management", "After AC Power")),
     ("Defaults", ("Load System Default", "Load Fail-Safe", "Load Optimized")),
     ("HW Monitor", ("Temperature", "FAN Speed")),
     ("PC Health", ("Temperature", "FAN Speed")),
@@ -49,11 +54,11 @@ BAR_PAGES = (
 # OEM menus without such a table of names (Soltek, QDI, Gigabyte's OEM boards): a page no entry
 # opens is named after what its first entry says, as the menu bars name such pages
 CONTENT_PAGES = (
-    ("Main", ("System Date", "System Time", "Date (", "Time (")),
+    ("Main", ("System Date", "System Time", "Date (", "Time (", "BIOS Information")),
     ("Exit", ("Exit Saving", "Exit Without", "Exit discarding", "Exit Discarding", "Discard")),
     ("Exit", ("Save & Exit", "Save Changes")),
-    ("Boot", ("Boot Device", "Boot Priority", "Quick Boot")),
-    ("Power", ("ACPI", "Power Management")),
+    ("Boot", BOOT_MARKS),
+    ("Power", ("ACPI", "Power Management", "After AC Power")),
     ("Security", ("Password",)),
     ("PC Health Status", ("Temperature", "FAN Speed")),
 )
@@ -228,6 +233,11 @@ class Award6:
         _, self.page_bits, self.target_shift, self.seg, self.items, self.main_page = best
         self.split = self.gigabyte or self.target_shift == 10  # pages left, actions right
         self.drawn_page = False
+        # the Item Help panel's first line, "Menu Level   " and a triangle per menu level
+        # (drawn by the extension module where it has the text, or from the language module)
+        self.menu_level = b"Menu Level" in self.ext or b"Menu Level" in (self.lang or b"")
+        self.levels: dict[int, int] | None = None
+        self.titles: dict[int, str] | None = None  # (page_titles, worked out once)
         if self.target_shift == 10 and self.main_page is not None:  # (Abit: lines repeat)
             self.items[self.main_page].sort(key=lambda item: (item[0], self._target(item[1])))
         if self.gigabyte and self.main_page is not None:
@@ -330,12 +340,14 @@ class Award6:
         off = it.lang_offset(opt)
         if off is None:
             return None
-        while (
-            off < len(self.lang) - 3
-            and self.lang[off] in (0x14, 0x15)
-            and not all(32 <= c < 127 for c in self.lang[off : off + 3])
-        ):
-            off += 3  # (ASUS P5VDC-TVM: a list may start with script jumps, "14 87 00")
+        for _ in range(4):
+            # a list may start with a script jump ("14 87 00": ASUS P5VDC-TVM): the list goes
+            # on where it leads (ASUS M2N-E SLI: "14 90 00" to the module's common "Enabled",
+            # "Disabled"; the bytes behind the jump, "Disabled", "Enabled", are not the list)
+            if off >= len(self.lang) - 3 or self.lang[off] not in (0x14, 0x15):
+                break
+            target = struct.unpack_from("<H", self.lang, off + 1)[0]
+            off = target if self.lang[off] == 0x14 and target < len(self.lang) else off + 3
         # native calls and colors in an entry are skipped with their arguments (MSI's Cell
         # Menu voltages: "10 E5 12 10 18 13 CPU Default 10 EE 12", native calls around the
         # value), which may be 00h or 01h, the bytes that end an entry; another command
@@ -384,10 +396,57 @@ class Award6:
             out.append((index, self._label(e), self._target(e)))
         return out
 
+    def _level(self, page: int) -> int:
+        """A page's menu level: 1 for the pages the main menu opens, one more for each page
+        an item opens from there (Press Enter); 1 where no main menu leads to it."""
+        if self.levels is None:
+            self.levels = {}
+            todo = [(self.main_page, 0)] if self.main_page is not None else []
+            while todo:
+                at, level = todo.pop(0)
+                for _, e in self.items.get(at, []):
+                    target = self._target(e)
+                    if (
+                        target
+                        and target != at
+                        and target in self.items
+                        and target not in self.levels
+                    ):
+                        self.levels[target] = level + 1
+                        todo.append((target, level + 1))
+        return max(1, self.levels.get(page, 1))
+
     def page_titles(self) -> dict[int, str]:
+        """Each page's title; page() draws it, so it is worked out once (each label read
+        builds an interpreter: 40 pages of r7xda09 took 63 s)."""
+        if getattr(self, "titles", None) is None:
+            self.titles = self._page_titles()
+        assert self.titles is not None
+        return dict(self.titles)
+
+    def _page_titles(self) -> dict[int, str]:
         # (with a menu bar instead of a main menu, MSI MS-7548 for HP: all pages, as below)
         if not self.pages_only and not self.drawn_main:
-            return {t: label for _, label, t in self.main_entries() if t and t in self.items}
+            named = {t: label for _, label, t in self.main_entries() if t and t in self.items}
+            # then the pages their entries open (Press Enter), breadth first, named by the
+            # first entry that opens them: "Advanced BIOS Features > CPU Feature"
+            todo = list(named)
+            while todo:
+                page = todo.pop(0)
+                for _, e in self.items[page]:
+                    target = self._target(e)
+                    # (a line or bullet drawn before the name: "─ IRQ Resources"; the labels
+                    # keep the ROM's bytes as latin-1, so CP437's line C4h is "\xc4" here)
+                    label = " ".join(self._label(e).split()).strip(" :").lstrip("─━•·*-\xc4 ")
+                    if (
+                        label
+                        and target in self.items
+                        and target not in named
+                        and target != self.main_page
+                    ):
+                        named[target] = f"{named[page]} > {label}"
+                        todo.append(target)
+            return named
         titles: dict[int, str] = (
             {}
         )  # the label of an entry that opens the page ("Onboard Device"), if any
@@ -514,9 +573,15 @@ class Award6:
                     best = (boxes, off + 1, screen.text().lower())
             if best and ("quit" in best[2] or "select item" in best[2]):
                 main.append(best)
-        if not main and not self.pages_only and self.lang and b"Enter:Select" in self.lang:
+        if (
+            not main
+            and not self.pages_only
+            and self.lang
+            and (b"Enter:Select" in self.lang or b"F10:Save and Exit" in self.lang)
+        ):
             # no frame script at all, both frames drawn by code (MSI MS-7548 for HP: its
-            # legend is a text of the language module): drawn here, with the title from there
+            # legend is a text of the language module; HP's own sp43069: "F1:Help   F5:Setup
+            # Defaults   F10:Save and Exit"): drawn here, with the title from there
             self.drawn_page = self.drawn_main = True
             return {}
         if not main or self.pages_only:
@@ -651,7 +716,25 @@ class Award6:
         # page frame script)
         single = self.drawn_page and not by_order and len(entries) > PER_COLUMN
         pages_seen = actions_seen = 0
-        for n, (index, label, target) in enumerate(entries):
+        # an action flagged 08h is not shown (where Load Fail-Safe Defaults has it, 175 of 255
+        # images have no F6: Fail-Safe Defaults on their pages; unflagged, 1263 of 1269 have
+        # it); a flagged page only where a shown entry has its line (drawn over it: "PC Health
+        # Statusefaults"), as POST may show it when it finds the hardware. Not where pages are
+        # drawn by code (USI PRO-263 flags the items it shows). Placed by order, the others
+        # close up; placed by line, the line stays empty
+        table = self.items[self.main_page]
+        flagged = [
+            not self.drawn_page and bool(struct.unpack_from("<H", self.seg, e)[0] & 8)
+            for _, e in table
+        ]
+        by_line = not by_order and not self.split
+        taken = {index for (index, _, _), hidden in zip(entries, flagged) if not hidden}
+        shown = [
+            (index, label, target, e)
+            for (index, label, target), (_, e), hidden in zip(entries, table, flagged)
+            if not hidden or (target and not (by_line and index in taken))
+        ]
+        for n, (index, label, target, e) in enumerate(shown):
             index = n if by_order else index
             if self.split:  # Gigabyte, Abit: the pages in the left column, actions right
                 if target:
@@ -664,23 +747,26 @@ class Award6:
             it.col, it.row = col, row
             it.putc(0x10 if target and target in self.items else 0x20)  # ► opens a page
             it.putc(0x20)
-            self._run_label(it, self.items[self.main_page][n][1])
-        help_text = self._help(self.items[self.main_page][0][1])[:76]
+            self._run_label(it, e)
+        help_text = self._help(table[0][1])[:76]
         if help_text:  # bottom box of the main menu: centered on its middle line
             it.attr = it.scheme[0]
             self._write(it, (80 - len(help_text)) // 2, 22, help_text)
-        return screen, {"items": [label for _, label, _ in entries], "help": help_text}
+        return screen, {"items": [label for _, label, _, _ in shown], "help": help_text}
 
-    def page(self, page: int, defaults: str = "setup") -> tuple[Screen, dict]:
+    def page(self, page: int, defaults: str = "setup", first_row: int = 0) -> tuple[Screen, dict]:
+        """The page drawn from its row first_row on (a page longer than the item box goes
+        on in further screens, as the setup scrolls it: "next_row" says where, or None)."""
         screen, it = self._frame("page")
-        title = self.page_titles().get(page, f"page {page}")
+        # (a sub-page shows its own name: "CPU Feature", not the path to it)
+        title = self.page_titles().get(page, f"page {page}").split(" > ")[-1]
         it.attr = it.scheme[0]
         it.col, it.row = (80 - len(title)) // 2, 1
         for ch in title.encode("latin-1", "replace"):
             it.putc(ch)
         top, bottom = self._top(screen), 21
         items: list[dict[str, str | None]] = []
-        row, first = top, True
+        lrow, first, next_row = 0, True, None  # (lrow: the item's row on the whole page)
         last, value_col = None, 0
         for line, e in self.items.get(page, []):
             flags = struct.unpack_from("<H", self.seg, e)[0]
@@ -688,32 +774,37 @@ class Award6:
                 continue  # PRO-263 sets it on items it shows)
             if self.gigabyte and 0 < struct.unpack_from("<H", self.seg, e + 2)[0] < 0x100:
                 continue  # (GA-P55M-UD2: an item labelled with a value's text, "Enabled")
+            row = top + lrow - first_row
             if row > bottom:
-                items.append({"label": self._label(e), "value": "(further down, scroll)"})
+                next_row = lrow if next_row is None else next_row
                 continue
             value = self._value(e, flags, defaults)
             drawn = (line, self._drawn_label(e).split("  ")[0])
             if (
                 last
                 and last[1]
-                and row > top
+                and lrow > 0
                 and (drawn[1] == last[1] or (not drawn[1] and drawn[0] == last[0]))
+                and not self._target(e)
             ):
                 # another field with the same label (the parts of the date and the time),
                 # or with none on the same line (later BIOSes number lines, not items): its
-                # value goes beside the last one
-                row -= 1
-                if value:
-                    it.attr, it.col, it.row = it.scheme[1], value_col + 1, row
+                # value goes beside the last one. Not an entry that opens a page (ms6318hp:
+                # four drives labelled "None", the name filled in at run time, were one line)
+                if value and row - 1 >= top:
+                    it.attr, it.col, it.row = it.scheme[1], value_col + 1, row - 1
                     for ch in value:
                         it.putc(ch)
                     value_col = it.col
-                items.append(
-                    {"label": self._label(e), "value": value.decode("cp437") if value else None}
-                )
-                row += 1
+                if row - 1 >= top:
+                    items.append(
+                        {"label": self._label(e), "value": value.decode("cp437") if value else None}
+                    )
                 continue
             last = drawn
+            lrow += 1
+            if row < top:  # (above this screen: drawn on an earlier one)
+                continue
             it.attr, it.col, it.row = it.scheme[0], LABEL_COL, row
             self._run_label(it, e)
             value_col = LABEL_COL + VALUE_OFFSET
@@ -721,7 +812,9 @@ class Award6:
                 it.attr = it.scheme[2] if first else it.scheme[1]
                 first = False
                 it.col = LABEL_COL + VALUE_OFFSET
-                for ch in value:
+                # (within the item box: a boot priority list's padded options, "Pri.Master:"
+                # and blanks, wiped the Item Help panel)
+                for ch in value[: max(0, HELP_BORDER - it.col)]:
                     it.putc(ch)
                 value_col = it.col
             items.append(
@@ -730,13 +823,18 @@ class Award6:
             if row == top:  # help of the selected (first) item in the Item Help panel
                 it.attr = it.scheme[0]
                 line_no = top + 2
+                if self.menu_level:
+                    # "Menu Level   " and a triangle per level at row 5, the help from row 7
+                    # (the extension module's help window: rows 7-21, columns 56-77)
+                    self._write(it, 56, line_no, "Menu Level   " + "\x10" * self._level(page))
+                    line_no += 2
                 for help_line in textwrap.wrap(self._help(e), 22)[: bottom - line_no + 1]:
                     self._write(it, 56, line_no, help_line)
                     line_no += 1
-            row += 1
         return screen, {
             "title": title,
             "items": items,
+            "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
 

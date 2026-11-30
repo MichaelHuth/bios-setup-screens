@@ -23,6 +23,7 @@ ROM (HANDLER_SIGNATURES) rather than from its number. Unknown handlers stop the 
 
 from __future__ import annotations
 
+import functools
 import re
 import struct
 from dataclasses import dataclass, field
@@ -50,6 +51,13 @@ SCHEME_BASE = re.compile(
 )
 DEFAULT_SCHEME = [0x1F, 0x1E, 0x4F, 0x1F]
 ITEM_SIZE = 0x19
+MAX_ITEMS = 64  # (a STANDARD CMOS SETUP table: 46 items on 2A69KM2R, see pages)
+# a page whose frame prints no title (the setup writes the chosen entry's name there at run
+# time: AOpen AX59Pro's STANDARD CMOS SETUP and BIOS FEATURES SETUP) is named by its items
+CONTENT_TITLES = (
+    ("STANDARD CMOS SETUP", ("Halt On", "Date (mm", "Time (hh", "Video", "Drive A")),
+    ("BIOS FEATURES SETUP", ("Virus Warning", "Boot Sequence", "Typematic", "Quick Power")),
+)
 LABEL_MARK = 0xFF00  # a label word from here on: the row's label is in the extension module
 
 # Handlers are recognized from their disassembly (first instructions joined with " | "), so the
@@ -203,6 +211,13 @@ class Interpreter:
         self.col += 1
 
     def box(self, x1: int, y1: int, x2: int, y2: int, flags: int) -> None:
+        self._box(x1, y1, x2, y2, flags)
+        # the cursor is left at the box's far corner: 4.50's STANDARD CMOS SETUP draws the
+        # line above "Total Memory" with a box and goes on from its end (down 1, left 19),
+        # so that the four memory lines end in one column
+        self.col, self.row = x2, y2
+
+    def _box(self, x1: int, y1: int, x2: int, y2: int, flags: int) -> None:
         if flags & 2:
             self.screen.fill(x1, y1, x2, y2, self.attr)
         if flags & 8:
@@ -312,8 +327,11 @@ def _find(data: bytes) -> tuple[int, int, int]:
     return base, m.start() - base - 4, struct.unpack("<H", m.group(2))[0]
 
 
+@functools.lru_cache(maxsize=8)
 def _dispatch(data: bytes) -> tuple[int, dict]:
-    """(highest command number, command map) for this ROM's interpreter."""
+    """(highest command number, command map) for this ROM's interpreter. Cached: every
+    interpreter needs it, and the map is read from the handlers' disassembly (Award 6: one
+    interpreter per label read; callers copy the map before changing it)."""
     base = len(data) - 0x10000
     m = DISPATCH.search(data, base)
     assert m is not None
@@ -366,10 +384,14 @@ def _is_text(data: bytes, base: int, ptr: int) -> bool:
     return end >= 3 and all(0x20 <= c < 0x7F for c in s[:end])
 
 
-def _menu_tables(data: bytes, base: int, any_script: bool = False) -> list[tuple[int, int, int]]:
+def _menu_tables(
+    data: bytes, base: int, any_script: bool = False, max_items: int = 40, last_off: bool = False
+) -> list[tuple[int, int, int]]:
     """Descriptor records (item table start, end, frame script) found in segment F000. The
     frame script must start with a drawing command unless any_script (the main menu is
-    recognised by its texts; some versions start its script with other commands)."""
+    recognised by its texts; some versions start its script with other commands). Every item
+    is on the screen; last_off: in a table of eight or more the last may be off it (mvp3g5's
+    CHIPSET FEATURES SETUP: "- 5 V" in column 220; it is not drawn)."""
     found = []
     seg = data[base:]
     for i in range(0, len(seg) - 6, 1):
@@ -377,15 +399,13 @@ def _menu_tables(data: bytes, base: int, any_script: bool = False) -> list[tuple
         if (
             not (0 < start < end <= 0xFFF0)
             or (end - start) % ITEM_SIZE
-            or not 2 <= (end - start) // ITEM_SIZE <= 40
+            or not 2 <= (end - start) // ITEM_SIZE <= max_items
         ):
             continue
-        ok = True
-        for e in range(start, end, ITEM_SIZE):
-            col, row = seg[e + 0x11], seg[e + 0x12]
-            if col >= 80 or row >= 25:
-                ok = False
-                break
+        off = [
+            e for e in range(start, end, ITEM_SIZE) if seg[e + 0x11] >= 80 or seg[e + 0x12] >= 25
+        ]
+        ok = not off or (last_off and off == [end - ITEM_SIZE] and (end - start) // ITEM_SIZE >= 8)
         if (
             ok
             and script < 0xFFF0
@@ -499,13 +519,17 @@ def setup_page(
     it = _make(data, screen)
     screen.fill(0, 0, 79, 24, it.attr)
     it.run(script)
+    if not _frame_title(data, table) and (named := _content_title(data, table)):
+        # (the title row the setup fills at run time with the chosen entry's name)
+        col = (80 - len(named)) // 2
+        screen.write(col, 1, named.encode(), screen.attrs[1][col])
     marks = [struct.unpack_from("<H", seg, e + 2)[0] for e in range(start, end, ITEM_SIZE)]
     page_labels = _page_labels(labels or [], [m - LABEL_MARK for m in marks if m >= LABEL_MARK])
     items, first = [], True
     for e in range(start, end, ITEM_SIZE):
         flags, label_ptr = struct.unpack_from("<HH", seg, e)
-        if flags & 8:  # not drawn
-            continue
+        if flags & 8 or seg[e + 0x11] >= 80 or seg[e + 0x12] >= 25:  # not drawn (or off the
+            continue  # screen, see _menu_tables)
         cmos, mask, opt_ptr = (
             seg[e + 8],
             struct.unpack_from("<H", seg, e + 9)[0],
@@ -535,6 +559,8 @@ def setup_page(
                 value = _option(seg, opt_ptr, (index & low) + 1 if index > low else 0)
             elif opt_ptr and index <= maximum:
                 value = _option(seg, opt_ptr, index)
+        if value is not None and not re.search(rb"[0-9A-Za-z]", value):
+            value = None  # (a memory size, drawn by code: its "option" is ": ")
         if value is not None:
             it.attr = it.scheme[2] if first else it.scheme[1]
             first = False
@@ -558,34 +584,83 @@ def setup_page(
 
 
 def pages(data: bytes) -> list[tuple[int, int, int]]:
-    """Sub-page tables (items with label scripts), in ROM order."""
+    """Sub-page tables (items with label scripts), in ROM order; the STANDARD CMOS SETUP page
+    first, as in the main menu."""
     base, _, _ = _find(data)
     seg = data[base:]
-    out = []
-    for s, e, sc in _menu_tables(data, base):
+    out, standard = [], []
+    # (6lm7a's chipset page: 52 items)
+    tables = _menu_tables(data, base, max_items=MAX_ITEMS, last_off=True)
+    # the STANDARD CMOS SETUP page has more items (46 on 2A69KM2R: each hard disk's fields are
+    # items without a label of their own), fewer labels, and its frame script may start with
+    # another command (12h there)
+    for s, e, sc in _menu_tables(data, base, any_script=True, max_items=MAX_ITEMS):
+        labels = [struct.unpack_from("<H", seg, x + 2)[0] for x in range(s, e, ITEM_SIZE)]
+        if sum(1 for p in labels if _label_text(seg, p)) >= 4 and "STANDARD CMOS" in (
+            page_title(data, (s, e, sc))
+        ):
+            standard.append((s, e, sc))
+    framed = {_frame_title(data, t) for t in tables} | {_frame_title(data, t) for t in standard}
+    for s, e, sc in tables:
+        if (s, e, sc) in standard:
+            continue
         labels = [struct.unpack_from("<H", seg, x + 2)[0] for x in range(s, e, ITEM_SIZE)]
         if sum(1 for p in labels if _label_text(seg, p)) >= (e - s) // ITEM_SIZE // 2:
-            # a real page has a title in its frame script; random data matching the table
-            # layout does not
-            if not page_title(data, (s, e, sc)).startswith("page F000:"):
-                out.append((s, e, sc))
-    return out
+            # a real page has a title in its frame script (or items that name it); random
+            # data matching the table layout does not
+            title = page_title(data, (s, e, sc))
+            # (the setup's own heading as the only title is the main menu's frame: r582005
+            # showed it as an empty page, garbage in its top row)
+            if title.startswith("page F000:") or title == "CMOS SETUP UTILITY":
+                continue
+            if not _frame_title(data, (s, e, sc)) and title in framed:
+                continue  # (named by its items after a page that names itself)
+            out.append((s, e, sc))
+    return standard[:1] + out
+
+
+def _content_title(data: bytes, table: tuple[int, int, int]) -> str:
+    """The name of a page whose frame has no title, by two or more of its item labels
+    (CONTENT_TITLES), or ""."""
+    base, _, _ = _find(data)
+    seg = data[base:]
+    start, end, _ = table
+    labels = " | ".join(
+        _label_text(seg, struct.unpack_from("<H", seg, e + 2)[0])
+        for e in range(start, end, ITEM_SIZE)
+        if struct.unpack_from("<H", seg, e + 2)[0] < LABEL_MARK
+    )
+    for title, keys in CONTENT_TITLES:
+        if sum(1 for k in keys if k in labels) >= 2:
+            return title
+    return ""
 
 
 def page_title(data: bytes, table: tuple[int, int, int]) -> str:
-    """The page title from the frame script (the first all-caps text it prints)."""
+    """The page title from the frame script (the first all-caps text it prints), else from
+    its items (_content_title)."""
+    title = _frame_title(data, table)
+    return title or _content_title(data, table) or f"page F000:{table[0]:04X}"
+
+
+def _frame_title(data: bytes, table: tuple[int, int, int]) -> str:
     screen = Screen()
     _make(data, screen).run(table[2])
-    for line in screen.text().splitlines()[:4]:
-        words = line.strip(" ║│")
-        if (
-            words.isupper()
-            and len(words) > 5
-            and "AWARD SOFTWARE" not in words
-            and not words.startswith("ROM ")
-        ):
-            return words
-    return f"page F000:{table[0]:04X}"
+    titles = [
+        words
+        for words in (line.strip(" ║│") for line in screen.text().splitlines()[:4])
+        if words.isupper()
+        and len(words) > 5
+        and re.search("[A-Z]{3}", words)  # (not data: "\xa0\xa0Γ≈√Φ╚" is upper case too)
+        and "AWARD SOFTWARE" not in words
+        and not words.startswith("ROM ")
+    ]
+    # (the setup's own heading above the page's: "CMOS SETUP UTILITY" then "CHIPSET FEATURES
+    # SETUP" on 73 boards, which were shown as a second "CMOS SETUP UTILITY")
+    named = [t for t in titles if t != "CMOS SETUP UTILITY"]
+    if named or titles:
+        return (named or titles)[0]
+    return ""
 
 
 def main_menu(data: bytes) -> tuple[Screen, dict]:
@@ -624,7 +699,9 @@ def main_menu(data: bytes) -> tuple[Screen, dict]:
     for n, e in enumerate(range(start, end, ITEM_SIZE)):
         text_ptr = struct.unpack_from("<H", seg, e + 0x0B)[0]
         help_ptr = struct.unpack_from("<H", seg, e + 0x17)[0]
-        if not _is_text(data, base, text_ptr):  # a hidden entry
+        # a hidden entry (no text, or flag 08h: qdi-hx's "------" under INTEGRATED PERIPHERALS
+        # left its last dash beside it on 210 boards)
+        if not _is_text(data, base, text_ptr) or struct.unpack_from("<H", seg, e)[0] & 8:
             continue
         it.col, it.row = seg[e + 0x11], seg[e + 0x12]
         it.attr = it.scheme[2] if n == 0 else it.scheme[0]  # first item selected
@@ -634,8 +711,17 @@ def main_menu(data: bytes) -> tuple[Screen, dict]:
         # the first entry's help line: a script that places itself (some versions keep other
         # data in this field of the main menu's entries, e.g. ABIT BH6)
         if n == 0 and help_ptr and seg[help_ptr] < 0x20 and seg[help_ptr] in it.ops:
-            it.attr = it.scheme[0]
-            it.run(help_ptr)
+            # (tried on a blank screen first: in 6241111a and mr4116 the field points into
+            # code, 07 EB F5 2E 8B ..., whose bytes were drawn after STANDARD CMOS SETUP)
+            trial = Screen()
+            try:
+                _make(data, trial).run(help_ptr)
+                drawn = "".join(trial.text().split())
+            except Exception:  # pylint: disable=broad-exception-caught
+                drawn = ""
+            if drawn.isascii() and drawn.isprintable() and sum(c.isalpha() for c in drawn) >= 4:
+                it.attr = it.scheme[0]
+                it.run(help_ptr)
     info = {
         "interpreter": f"F000:{interp_off:04X}",
         "frame_script": f"F000:{script:04X}",
