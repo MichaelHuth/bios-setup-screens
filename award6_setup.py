@@ -435,8 +435,9 @@ class Award6:
                 page = todo.pop(0)
                 for _, e in self.items[page]:
                     target = self._target(e)
-                    # (a line or bullet drawn before the name: "─ IRQ Resources")
-                    label = " ".join(self._label(e).split()).strip(" :").lstrip("─━•·*- ")
+                    # (a line or bullet drawn before the name: "─ IRQ Resources"; the labels
+                    # keep the ROM's bytes as latin-1, so CP437's line C4h is "\xc4" here)
+                    label = " ".join(self._label(e).split()).strip(" :").lstrip("─━•·*-\xc4 ")
                     if (
                         label
                         and target in self.items
