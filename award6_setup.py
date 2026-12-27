@@ -768,16 +768,14 @@ class Award6:
         items: list[dict[str, str | None]] = []
         lrow, first, next_row = 0, True, None  # (lrow: the item's row on the whole page)
         last, value_col = None, 0
+        all_hidden = self._all_hidden(page)
         for line, e in self.items.get(page, []):
             flags = struct.unpack_from("<H", self.seg, e)[0]
-            if flags & 8 and not (self.drawn_page and self._label(e)):  # not shown (USI
-                continue  # PRO-263 sets it on items it shows)
+            if flags & 8 and not all_hidden and not (self.drawn_page and self._label(e)):
+                continue  # not shown (USI PRO-263 sets it on items it shows)
             if self.gigabyte and 0 < struct.unpack_from("<H", self.seg, e + 2)[0] < 0x100:
                 continue  # (GA-P55M-UD2: an item labelled with a value's text, "Enabled")
             row = top + lrow - first_row
-            if row > bottom:
-                next_row = lrow if next_row is None else next_row
-                continue
             value = self._value(e, flags, defaults)
             drawn = (line, self._drawn_label(e).split("  ")[0])
             if (
@@ -801,6 +799,9 @@ class Award6:
                         {"label": self._label(e), "value": value.decode("cp437") if value else None}
                     )
                 continue
+            if row > bottom:  # (only now: the minutes and seconds of an alarm on the last row
+                next_row = lrow  # made a further, empty screen)
+                break
             last = drawn
             lrow += 1
             if row < top:  # (above this screen: drawn on an earlier one)
@@ -837,6 +838,14 @@ class Award6:
             "next_row": next_row,
             "values": f"{defaults} defaults stored in the ROM",
         }
+
+    def _all_hidden(self, page: int) -> bool:
+        """Are all of a page's items marked as not shown? The BIOS clears the mark at run time,
+        on what it finds (the hardware monitor's readings, CPU Feature, DRAM timings): they are
+        drawn then, as the page would be empty."""
+        return all(
+            struct.unpack_from("<H", self.seg, e)[0] & 8 for _, e in self.items.get(page, [])
+        )
 
     def _drawn_label(self, e: int) -> str:
         """An item's label as its script draws it."""

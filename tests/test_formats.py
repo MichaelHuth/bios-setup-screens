@@ -477,6 +477,50 @@ def test_award6_sub_menus_are_named_by_their_path() -> None:
     }
 
 
+def _award6_page(items: list[tuple[int, int, str, str]]) -> award6_setup.Award6:
+    """An Award 6.00PG reader with one page 7 of (line, flags, label, value)."""
+    bios = object.__new__(award6_setup.Award6)
+    seg = bytearray(0x1000)
+    for n, (_, flags, _, _) in enumerate(items):
+        struct.pack_into("<HH", seg, 0x20 * n, flags, 0x100)
+    bios.seg = bytes(seg)
+    bios.items = {7: [(line, 0x20 * n) for n, (line, _, _, _) in enumerate(items)]}
+    bios.gigabyte = bios.drawn_page = bios.menu_level = False
+    bios.titles = {7: "Power Management Setup"}
+    interp = award_setup.Interpreter(b"", 0, Screen(80, 25), [0x71, 0x7F, 0x70])
+    bios._frame = lambda which: (interp.screen, interp)  # type: ignore[method-assign]
+    bios._top = lambda screen: 3  # type: ignore[method-assign,assignment]
+    bios._target = lambda e: 0  # type: ignore[method-assign]
+    bios._help = lambda e: ""  # type: ignore[method-assign]
+    bios._label = lambda e: items[e // 0x20][2]  # type: ignore[method-assign]
+    bios._drawn_label = lambda e: items[e // 0x20][2].strip(":")  # type: ignore[method-assign]
+    bios._value = (  # type: ignore[method-assign]
+        lambda e, flags, defaults: items[e // 0x20][3].encode()
+    )
+    bios._run_label = lambda it, e: None  # type: ignore[method-assign]
+    return bios
+
+
+def test_award6_alarm_on_the_last_row_makes_no_further_page() -> None:
+    # (4pca4a19: 19 rows fill the panel; the minutes and seconds of the alarm, on its line,
+    # went to an empty screen "(2/2)")
+    rows = [(n, 0, f"Item {n}", "On") for n in range(1, 19)]
+    alarm = [(19, 0, "Time Alarm", "00"), (19, 0, ":", "15"), (19, 0, ":", "30")]
+    screen, info = _award6_page(rows + alarm).page(7)
+    assert info["next_row"] is None
+    assert screen.text().split("\n")[21].split() == ["00", "15", "30"]
+    screen, info = _award6_page(rows + alarm + [(20, 0, "PWRON", "Off")]).page(7)
+    assert info["next_row"] == 19
+
+
+def test_award6_page_of_hidden_items_only_is_drawn() -> None:
+    # (the BIOS clears the mark at run time: hardware monitor, CPU Feature)
+    hidden = [(1, 8, "Thermal Management", "Auto"), (2, 8, "TM2 Bus VID", "0.700")]
+    assert len(_award6_page(hidden).page(7)[1]["items"]) == 2
+    mixed = hidden + [(3, 0, "Limit CPUID MaxVal", "Disabled")]
+    assert [i["value"] for i in _award6_page(mixed).page(7)[1]["items"]] == ["Disabled"]
+
+
 def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
     # form 3 is linked from Main > Favorites (two levels) and from Advanced (one): depth first
     # it was "Main > Favorites > FAN Tuning", and Advanced's own entry was lost
