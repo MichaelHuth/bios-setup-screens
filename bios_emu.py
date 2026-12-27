@@ -1077,6 +1077,11 @@ def _letters_in_font(font: bytes, h: int) -> bool:
     return same >= 0.25 * total
 
 
+# PhoenixBIOS 4.0's shadow table names its chipset's registers (index, value to read the RAM,
+# to write it, neither, mask): the ALi M1429's at C0000, 13h bit 0 and 14h bits 0-1
+M1429_SHADOW = bytes.fromhex("13 01 01 00 01 14 01 03 00 03")
+
+
 def _float_read(_uc: Uc, _offset: int, size: int, _user: object) -> int:
     return (1 << 8 * size) - 1  # (no memory there: all bits set)
 
@@ -1833,6 +1838,9 @@ class BiosEmulator:
         # ALi M1489 (486, configured through ports 22h/23h, unlocked with C5h in register
         # 03h before each access): found by that unlock, not in the ROM
         self.ali, self.ali_unlocked, self.ali_index = False, False, 0
+        # an ALi M1429, whose shadow registers mean something else (_ali_shadow): known by
+        # the entry for C0000 in PhoenixBIOS 4.0's table of shadow registers
+        self.ali_m1429 = M1429_SHADOW in rom
         # 13h <- C5h (ALi M6117's unlock): its registers read back as written, nothing else
         # of the ALi model (a1320v15, w1380 and other M6117 boards: 15h written and read
         # until its low bits are clear, for ever while locked)
@@ -3388,8 +3396,16 @@ class BiosEmulator:
     def _ali_shadow(self) -> None:
         """ALi M1489 shadow RAM: 13h enables it per 16 KB from C0000, 14h bits 0-3 per 32 KB
         from E0000; 14h bit 4 reads enabled areas from RAM, bit 5 writes them (AMI sets bit 5
-        while it copies a module into F0000, then clears it)."""
+        while it copies a module into F0000, then clears it). The M1429 (386/486 without PCI):
+        13h enables it per 32 KB from C0000, 14h bit 0 reads enabled areas from RAM, bit 1
+        writes them."""
         regs = self.ali_regs
+        if self.ali_m1429:
+            bits = regs[0x14] & 3
+            pam = [(bits if regs[0x13] & 0xC0 else 0) << 4]  # F0000-FFFFF: one setting here
+            pam += [bits * 0x11 if regs[0x13] >> b & 1 else 0 for b in range(6)]
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), pam))
+            return
         bits = (1 if regs[0x14] & 0x10 else 0) | (2 if regs[0x14] & 0x20 else 0)
         blocks = [bits if regs[0x13] >> b & 1 else 0 for b in range(8)]
         blocks += [bits if regs[0x14] >> (b // 2) & 1 else 0 for b in range(8)]

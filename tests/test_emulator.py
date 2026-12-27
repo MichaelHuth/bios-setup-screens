@@ -1283,3 +1283,17 @@ def test_a_dell_rbu_image_loses_its_header_and_trailer() -> None:
     assert screen_tools._trimmed(data) == bytes(image)
     # (without the signature only a whole header or a whole trailer is cut)
     assert screen_tools._trimmed(b"XXXX" + data[4:]) is None
+
+
+def test_an_alis_m1429_shadow_ram_has_its_own_registers() -> None:
+    def shadow(image: bytes) -> list[int]:
+        emu = bios_emu.BiosEmulator(image)
+        for index, value in ((0x03, 0xC5), (0x13, 0x30), (0x14, 0x02)):  # E0000-EFFFF: write
+            emu._out(emu.uc, 0x22, 1, index, None)
+            emu._out(emu.uc, 0x23, 1, value, None)
+        return list(emu.pam)
+
+    image = bytearray(rom(HALT))
+    assert shadow(bytes(image)) != [0, 0, 0, 0, 0, 0x22, 0x22]  # (an M1489's)
+    image[0x8000 : 0x8000 + len(bios_emu.M1429_SHADOW)] = bios_emu.M1429_SHADOW
+    assert shadow(bytes(image)) == [0, 0, 0, 0, 0, 0x22, 0x22]
