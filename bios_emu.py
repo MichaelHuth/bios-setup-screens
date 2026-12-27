@@ -2054,6 +2054,10 @@ class BiosEmulator:
         # channel 1 (DRAM refresh): count, reload, access mode (1 low, 2 high, 3 both), latch
         self.pit1_count, self.pit1_reload, self.pit1_access, self.pit1_mode = 0x12, 0x12, 1, 2
         self.pit1_latch, self.pit1_read_high, self.pit1_write_high = None, False, False
+        self.pit1_ticks = 3  # (a driver may set it: _pit1_step)
+        # start in the ROM at 4 GB as a 386 does (_reset_alias), for a POST that stays there and
+        # tests the RAM at F0000h (a driver sets it)
+        self.alias_start = False
         # channel 0 timed while a program latches it: cycles counted by the PIT block hook
         self.pit0_timing, self.pit0_cycles, self.pit0_mark = False, 0, 0
         self.pit0_refresh_mark = 0  # (refresh_reads at the last latch of channel 0)
@@ -2817,12 +2821,13 @@ class BiosEmulator:
         self.pit_idle = 0
 
     def _pit1_step(self) -> None:
-        """Channel 1 a few ticks on (an odd step, so that every value comes round)."""
+        """Channel 1 a few ticks on (an odd step, so that every value comes round; more of them
+        on a slower PC: ncr_setup)."""
         if self.pit1_mode in (2, 3):
             reload = self.pit1_reload or 0x10000
-            self.pit1_count = (self.pit1_count - 3) % reload if reload > 3 else 0
+            self.pit1_count = (self.pit1_count - self.pit1_ticks) % reload if reload > 3 else 0
         else:
-            self.pit1_count = (self.pit1_count - 3) & 0xFFFF
+            self.pit1_count = (self.pit1_count - self.pit1_ticks) & 0xFFFF
 
     def _pit_value(self) -> int:
         ticks = int(self.pit_cycles * self.pit_ticks_per_cycle)
@@ -7116,6 +7121,9 @@ class BiosEmulator:
             (UC_X86_REG_SP, sp),
         ):
             uc.reg_write(reg, val)
+        if self.from_reset and self.alias_start:
+            self._reset_alias()
+            return self._go(0xFFFF0000 + ip)
         return self._go((cs << 4) + ip)
 
     def resume(self) -> Screen:

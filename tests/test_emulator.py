@@ -2534,6 +2534,38 @@ def test_the_vl82c480s_direct_access_mode_hides_the_dram() -> None:
     assert direct(0x07, b"82C311") == b"\x55\x55"
 
 
+def test_a_post_can_start_in_the_alias_below_4_gb() -> None:
+    # a near jump at the reset vector: CS keeps its reset base
+    image = bytearray(rom(b""))
+    image[0xFFF0:0xFFF3] = b"\xe9" + struct.pack("<H", (CODE_AT - 0xFFF3) & 0xFFFF)
+    image[CODE_AT : CODE_AT + len(HALT)] = HALT
+    for alias, base in ((False, 0xF0000), (True, 0xFFFF0000)):
+        emu = bios_emu.BiosEmulator(bytes(image))
+        emu.alias_start = alias
+        emu.run(0xF000, 0xFFF0)
+        assert emu.stopped_reason == "halted"
+        assert emu._code_address() == base + CODE_AT + len(HALT)
+
+
+def test_the_386_cards_second_pit_is_held_back_by_the_refresh() -> None:
+    timer = ncr_setup.SpeedTimer()
+    timer.write(0x4B, 0xB0)  # channel 2, both bytes, mode 0
+    timer.write(0x4A, 0xFF)
+    timer.write(0x4A, 0xFF)
+    timer.write(0x4B, 0x80)  # latched
+    count = timer.read(0x4A) | timer.read(0x4A) << 8
+    assert 548 <= 0xFFFF - count <= 966  # (what POST takes for a CPU slowed down as it should be)
+    timer.write(0x4B, 0x10)  # channel 0, low byte only: runs down with each latch
+    timer.write(0x48, 0xFF)
+    seen = []
+    for _ in range(3):
+        timer.write(0x4B, 0x00)
+        seen.append(timer.read(0x48))
+    assert seen == [0xFF - ncr_setup.SLOW_TICKS * n for n in (1, 2, 3)]
+    timer.write(0x69, 0x05)
+    assert timer.read(0x69) == 5
+
+
 class Pages:
     """A setup that shows the next of some screens after each key."""
 
