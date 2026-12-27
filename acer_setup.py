@@ -227,6 +227,8 @@ class AcerSetup:
         emu.acer_flash = len(rom) == 0x40000  # (its lower half holds the packed setup)
         emu.kbc_input_port = 0xBB  # the password jumper open
         emu.ich_gpio_inputs = 0  # (the 815 boards halt at POST code F2h with GPIO 27 high)
+        emu.ich_gpe1_inputs = 0x100  # the recovery jumper open (ed71d1: boot block recovery)
+        emu.vbe_info = True  # (the logo of ed71d1)
         emu.cf9_resets_in_place = 4  # (the first boot sets CMOS 8Fh and resets)
         # SMSC's general purpose register 1 at its reset value: POST reads bit 1 of EBh into
         # the flag that lets the setup module start (V35ND1S1)

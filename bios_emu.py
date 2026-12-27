@@ -1636,6 +1636,10 @@ class BiosEmulator:
         # the levels of its input pins, or None: the block not modelled (MSI's 815 boards tell
         # their variants by the pins they drive themselves; the Acer route sets it)
         self.ich_gpio_inputs: int | None = None
+        self.ich_gpe1_inputs = 0  # the inputs that hold their GPE1_STS bits set
+        # VBE mode information for mode 101h (set by acer_setup): ed71d1 draws its logo through
+        # the window segment it names without looking at the result, else over segment 0
+        self.vbe_info = False
         # ICH power management I/O (PMBASE, LPC register 40h): registers read back, status
         # bits (e.g. TCO "intruder detected") are clear, the ACPI PM timer (+08h) runs
         self.pm_regs, self.pm_timer = bytearray(256), 0
@@ -4520,6 +4524,11 @@ class BiosEmulator:
             uc.reg_write(UC_X86_REG_BP, addr & 0xF)
             uc.reg_write(UC_X86_REG_CX, self.char_height)
             uc.reg_write(UC_X86_REG_DL, ROWS - 1)
+        elif r(UC_X86_REG_AX) == 0x4F01 and self.vbe_info:  # mode information: 640x480, 256 colors
+            info = struct.pack("<HBBHHHHIH", 0x1B, 7, 0, 64, 64, 0xA000, 0, 0, 640)
+            info += struct.pack("<HHBBBBBBBB", 640, 480, 8, 16, 1, 8, 1, 4, 0, 1)
+            uc.mem_write((r(UC_X86_REG_ES) << 4) + r(UC_X86_REG_DI), info.ljust(256, bytes(1)))
+            uc.reg_write(UC_X86_REG_AX, 0x004F)
         elif ah == 0x10:
             self._int10_palette(r(UC_X86_REG_AL))
         elif ah == 0x12 and r(UC_X86_REG_BL) == 0x30:  # scan lines for the next mode set
@@ -6022,8 +6031,9 @@ class BiosEmulator:
                     elif pm + i in (0x2C, 0x2D) and self._ich2_gpe1():
                         # ICH/ICH0/ICH2: GPE1_STS, the GPIO inputs' status (FSC D1372's boot
                         # block clears bits 6-7 and reads them back: set, it takes the
-                        # recovery jumper as closed)
-                        self.pm_regs[pm + i] &= ~b & 0xFF
+                        # recovery jumper as closed); an input that is high sets its bit again
+                        high = self.ich_gpe1_inputs >> 8 * (pm + i - 0x2C) & 0xFF
+                        self.pm_regs[pm + i] = self.pm_regs[pm + i] & ~b & 0xFF | high
                     else:
                         self.pm_regs[pm + i] = b
             if pm <= 5 < pm + size and self.pm_regs[5] & 0x20 and self.cmos[0x0B] & 0x20:

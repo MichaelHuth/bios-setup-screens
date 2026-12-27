@@ -475,6 +475,30 @@ def test_registers_written_are_noted_where_no_device_answers() -> None:
     assert emu.pci_written == {(7, 0): {0x6D, 0x44}, (0, 0): {0x60}}
 
 
+def test_an_ich2_input_that_is_high_sets_its_gpe1_status_again() -> None:
+    devices = {(31, 0): bios_emu.pci_config(0x8086, 0x2440, 0x060100)}
+    emu = bios_emu.BiosEmulator(rom(HALT), devices=devices)
+    for reg, value in ((0x40, 0x01), (0x41, 0x04)):
+        write_config(emu, reg, value, device=31)
+    emu._out(emu.uc, 0x42D, 1, 0xFF, None)
+    assert emu._in(emu.uc, 0x42D, 1, None) == 0x00
+    emu.ich_gpe1_inputs = 0x100  # GPIO 8, Acer's recovery jumper open
+    emu._out(emu.uc, 0x42D, 1, 0xFF, None)
+    assert emu._in(emu.uc, 0x42D, 1, None) == 0x01
+
+
+def test_vbe_mode_information_names_the_window_segment() -> None:
+    code = b"\x31\xc0\x8e\xc0\xbf" + struct.pack("<H", OUT)  # xor ax,ax ; mov es,ax ; mov di,OUT
+    code += b"\xb9\x01\x01\xb8\x01\x4f\xcd\x10" + HALT  # mov cx,101h ; mov ax,4F01h ; int 10h
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.vbe_info = True
+    emu.run(0xF000, 0xFFF0)
+    info = memory(emu, OUT, 28)
+    assert info[2] & 5 == 5 and info[8:10] == b"\x00\xa0"  # window A: there, writable, A000h
+    assert struct.unpack("<HHH", info[16:22]) == (640, 640, 480) and info[25] == 8
+    assert emu.uc.reg_read(unicorn.x86_const.UC_X86_REG_AX) == 0x004F
+
+
 def test_an_aladdin_pro_ii_board_has_its_shadow_ram_in_84h() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8008] = struct.pack("<HHHH", 0x10B9, 0x1621, 0x10B9, 0x1533)
