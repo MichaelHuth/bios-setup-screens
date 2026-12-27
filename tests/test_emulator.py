@@ -1887,6 +1887,36 @@ def test_an_815_holds_its_sockets_in_52h_and_54h() -> None:
     assert b"\x86\x80\x30\x11" in ami_hiflex_setup.RAM64_IDS
 
 
+def marked(*marks: bytes, code: bytes = HALT) -> bytes:
+    """A ROM with these bytes in it (what a chipset or a BIOS family is told by)."""
+    image = bytearray(rom(code))
+    at = 0x1000
+    for mark in marks:
+        image[at : at + len(mark)] = mark
+        at += len(mark) + 1
+    return bytes(image)
+
+
 EX420, GX450 = bytes.fromhex("66b850280080"), bytes.fromhex("66bb60a00080")
 NX430 = bytes.fromhex("ba08c0ec0ac07406bafa0c")  # (Dell OptiPlex 560/L)
 NX430_EL = bytes.fromhex("ba54c0b004eeb250ec24fbee0f09ba52c0ec0c8a24daee")  # (PowerEdge EL)
+
+
+@pytest.fixture
+def started(monkeypatch: pytest.MonkeyPatch) -> list[bios_emu.BiosEmulator]:
+    """The emulators a setup class starts, none of which runs: each shows nothing."""
+    emulators: list[bios_emu.BiosEmulator] = []
+
+    def run(self: bios_emu.BiosEmulator, *_args: int) -> Screen:
+        emulators.append(self)
+        return Screen()
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "run", run)
+    return emulators
+
+
+def test_mylexs_post_cannot_write_to_its_rom(started: list) -> None:
+    # (it has its stack pointer at tables of return addresses in F000, and pushes)
+    with pytest.raises(ValueError):
+        mylex_setup.MylexSetup(marked(b"MYLEX", b"key to run SETUP", b"SHADOW"))
+    assert all(started[0].protected[12:])

@@ -53,6 +53,10 @@ class MylexSetup:
         )
         emu.kbc_reset_in_place = True  # (POST reboots itself after sizing the memory)
         emu.kbc_reply_later = True
+        # (F0000-FFFFF stays ROM: early POST has SS in F000 and SP at tables of return
+        # addresses there, which its own pushes must not change, MXS610 and MBE608)
+        emu.protect_socket = True
+        emu._protect()
         emu.max_seconds = 150
         emu.mylex_counter = True
         emu.uc.mem_write(0x100000, rom[-0x10000:])  # the ROM's alias above 1 MB
