@@ -1442,6 +1442,37 @@ DELL_SMI_WAIT = re.compile(
     rb"\x26\x67\xf6\x07[\x01\x02]\x74.\x66\x26\x67\x83\x3e\x00\x75\xf1", re.S
 )
 DELL_MARK = b"DELLXBIOS"
+# "lock xchg [00B2h],al / cmp al,5Ah / jne $-7" with DS = 0040h: Acer's POST waits so for its SMM
+# handler after an SMI through the local APIC, with which it moves SMBASE. From here on SMIs are
+# real (_smm_switch): it calls services of that handler later. PhoenixBIOS on Fujitsu Siemens
+# D1875 waits with "mov [esi],edx / jp $": the handler clears the parity flag in the saved state
+ACER_SMI_WAIT = bytes.fromhex("F08606B2003C5A75F7")
+PHOENIX_SMI_WAIT = bytes.fromhex("676689167AFE")
+# the state save area of an Intel CPU in SMM, offsets from SMBASE + 8000h
+SMM_SAVED = {
+    UC_X86_REG_CR0: 0x7FFC,
+    x86_const.UC_X86_REG_CR3: 0x7FF8,
+    UC_X86_REG_EFLAGS: 0x7FF4,
+    UC_X86_REG_EIP: 0x7FF0,
+    UC_X86_REG_EDI: 0x7FEC,
+    UC_X86_REG_ESI: 0x7FE8,
+    UC_X86_REG_EBP: 0x7FE4,
+    UC_X86_REG_ESP: 0x7FE0,
+    UC_X86_REG_EBX: 0x7FDC,
+    UC_X86_REG_EDX: 0x7FD8,
+    UC_X86_REG_ECX: 0x7FD4,
+    UC_X86_REG_EAX: 0x7FD0,
+    x86_const.UC_X86_REG_GS: 0x7FBC,
+    x86_const.UC_X86_REG_FS: 0x7FB8,
+    UC_X86_REG_DS: 0x7FB4,
+    UC_X86_REG_SS: 0x7FB0,
+    UC_X86_REG_CS: 0x7FAC,
+    UC_X86_REG_ES: 0x7FA8,
+}
+SMM_REVISION, SMM_BASE = 0x7EFC, 0x7EF8  # (bit 17 of the revision: SMBASE can be moved)
+# a Pentium 4's area is laid out the same; revision 30004h adds the I/O instruction that raised
+# the SMI: bit 0 there is one, bits 3-1 its size, 7-4 its kind (0 OUT DX, 8 OUT imm8), 31-16 port
+SMM_IO_STATE = 0x7FA4
 GOOD_GRID = 0.25  # share of cells recognised exactly on the grid of earlier screens
 
 
@@ -1840,6 +1871,12 @@ class BiosEmulator:
         self.pit_ticks_per_cycle = PIT_TICKS_PER_CYCLE
         # the least a channel-0 latch advances the count (see _out; NCR sets 0Ch)
         self.pit0_latch_floor = 0x25
+        # system management mode, for a BIOS that needs it (ACER_SMI_WAIT): where its memory
+        # starts, an SMI or RSM to carry out between two runs, the instruction that raised the
+        # last SMI, and the CPU's state outside SMM (None: not in SMM)
+        self.smm, self.smbase, self.smi_pending, self.rsm_pending = False, 0x30000, False, False
+        self.smi_from, self.smi_io = -1, 0  # (smi_io: see SMM_IO_STATE)
+        self.smm_outside: tuple[Any, dict[int, int], bool] | None = None
         self.smi_ack_pending = False  # Dell's SMI waits to skip (DELL_SMI_WAIT)
         # Dell's NVRAM through its SMM handler (set by dell_setup): B2h = 67h asks for the
         # next byte, which the handler puts in B3h; it reads 00h, an empty NVRAM (the
@@ -1889,8 +1926,7 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_MEM_UNMAPPED, self._open_bus_map)
         self.uc.hook_add(UC_HOOK_MEM_READ, self._open_bus_read, None, self.ram_top, 0xFFEFFFFF)
         self.smi_flag_wait = SMI_FLAG_WAIT in hints + rom
-        if self.smi_flag_wait or DELL_MARK in full_rom:  # (the wait comes after the SMI)
-            self.uc.hook_add(UC_HOOK_MEM_WRITE, self._apic_smi, None, 0xFEE00300, 0xFEE00303)
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self._apic_smi, None, 0xFEE00300, 0xFEE00303)
         # Time passes while a program polls the BIOS tick counter (0040:006C), as if the
         # timer interrupt were running, so "wait N ticks" delay loops come to an end
         self.tick_reads = 0
@@ -2039,7 +2075,7 @@ class BiosEmulator:
         # once the code accesses PCI configuration space; older BIOSes see plain RAM there.
         self.pci_addr, self.pci_used, self.pam = 0, False, [0] * 7
         self.pci_cse, self.pci_forward = 0, 0  # configuration mechanism #2 registers
-        self.hwmon_index, self.apm_status = 0xFF, 0
+        self.hwmon_index, self.apm_status, self.apm_command = 0xFF, 0, 0
         # Headland HT101/102 (286 boards, about 1988): index at 1EDh, data at 1EFh, read back
         self.acc_regs = bytearray(256) if any(s in rom + hints for s in ACC_PORTS) else None
         self.acc_index, self.acc_hidden, self.acc_rom = 0, b"", full_rom
@@ -3431,8 +3467,9 @@ class BiosEmulator:
                 # opened or closed: applied between two runs (Top Star TM-845GL's AMI wrote its
                 # SMM handler into the text screen at B8000)
                 self.smram_open = not self.smram_open
-                self.smram_pending = not self.smram_pending
-                self.uc.emu_stop()
+                if self.smm_outside is None:  # (in SMM it is in view anyway)
+                    self.smram_pending = not self.smram_pending
+                    self.uc.emu_stop()
             if (
                 device in (0x0586, 0x0596)
                 and reg <= 0x47 < reg + size
@@ -4227,12 +4264,98 @@ class BiosEmulator:
             return
         if addr != 0xFEE00300 or value >> 8 & 7 != 2:
             return
+        code = bytes(uc.mem_read(self._code_address(), 24))
+        if self.smm or ACER_SMI_WAIT in code or code.startswith(PHOENIX_SMI_WAIT):
+            if not value >> 18 & 3 and int.from_bytes(uc.mem_read(0xFEE00310, 4), "little") >> 24:
+                return  # (to a second processor, which is not there)
+            self.smm = True
+            self._smi()
+            return
+        if not (self.smi_flag_wait or DELL_MARK in self.acc_rom):  # (the wait comes after it)
+            return
         if DELL_SMI_WAIT.search(bytes(uc.mem_read(0, 0x100000))):
             self.smi_ack_pending = self.flush_pending = True
             uc.emu_stop()
         elif self.smi_flag_wait and self._patch_msr_reads():
             self.flush_pending = True  # (once: the store is done again when the run goes on)
             uc.emu_stop()
+
+    def _smi(self) -> None:
+        """An SMI: taken between two runs. (The instruction that raised it is run again after
+        them; it must not raise a second one.)"""
+        at = self._code_address()
+        if at == self.smi_from:
+            self.smi_from = -1
+            return
+        self.smi_from, self.smi_pending = at, True
+        self.uc.emu_stop()
+
+    def _software_smi(self, port: int, value: int) -> None:
+        """An SMI through the chipset's command port, noted in its status register (which the
+        handler looks at and clears)."""
+        self.apm_command = value
+        by_number = bytes(self.uc.mem_read(self._code_address(), 1)) == b"\xe6"
+        self.smi_io = port << 16 | (0x80 if by_number else 0) | 1 << 1 | 1
+        if port != 0xB2:  # a VT82C686: global status, bit 6 (at once 0 when the handler clears it)
+            self.pm_regs[0x2F] = value
+            self.pm_regs[0x28] |= 0x40
+        elif self._piix4_pm():
+            self.pm_regs[0x18] |= 0x20  # GLBSTS, APM_STS
+        self._smi()
+
+    def _smm_switch(self) -> None:
+        """Into SMM after an SMI: the state saved at SMBASE + FE00h and up, then real mode at
+        SMBASE + 8000h with the SMRAM in view. After RSM back again, with the registers and the
+        SMBASE the handler left in that area. (Unicorn's own copy of the state keeps what the
+        area has no documented place for, as the segments' bases.)"""
+        uc = self.uc
+        if self.smm_outside is None:
+            self.smi_pending = False
+            if self._code_address() != self.smi_from:
+                self.smi_from = -1
+            values = {reg: uc.reg_read(reg) & 0xFFFFFFFF for reg in SMM_SAVED}
+            self.smm_outside = uc.context_save(), values, self.cs_alias
+            self.cs_alias = False
+            if not self.smram_open:
+                self._swap_smram()
+            area = self.smbase + 0x8000
+            for reg, offset in SMM_SAVED.items():
+                uc.mem_write(area + offset, struct.pack("<I", values[reg]))
+            pentium_4 = self.cpu_p4_signature and not self.cpu_amd
+            uc.mem_write(area + SMM_REVISION, struct.pack("<I", 0x30004 if pentium_4 else 0x20000))
+            if pentium_4:
+                uc.mem_write(area + SMM_IO_STATE, struct.pack("<I", self.smi_io))
+            self.smi_io = 0
+            uc.mem_write(area + SMM_BASE, struct.pack("<I", self.smbase))
+            uc.reg_write(UC_X86_REG_CR0, values[UC_X86_REG_CR0] & ~0x8000000D)
+            uc.reg_write(UC_X86_REG_EFLAGS, 2)
+            for reg in (UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_SS):
+                uc.reg_write(reg, 0)
+            uc.reg_write(x86_const.UC_X86_REG_FS, 0)
+            uc.reg_write(x86_const.UC_X86_REG_GS, 0)
+            uc.reg_write(UC_X86_REG_CS, self.smbase >> 4)
+            uc.reg_write(UC_X86_REG_EIP, 0x8000)
+        else:
+            self.rsm_pending = False
+            (outside, values, self.cs_alias), self.smm_outside = self.smm_outside, None
+            area = self.smbase + 0x8000
+            read = {
+                r: int.from_bytes(uc.mem_read(area + o, 4), "little") for r, o in SMM_SAVED.items()
+            }
+            self.smbase = int.from_bytes(uc.mem_read(area + SMM_BASE, 4), "little")
+            if not self.smram_open:
+                self._swap_smram()
+            uc.context_restore(outside)
+            for reg, value in read.items():
+                if value != values[reg]:
+                    uc.reg_write(reg, value)
+        _flush_tb(uc)
+
+    def _swap_smram(self) -> None:
+        """The other side of A0000-BFFFF comes into view: the SMRAM or the video memory."""
+        view = bytes(self.uc.mem_read(0xA0000, 0x20000))
+        self.uc.mem_write(0xA0000, self.smram_hidden)
+        self.smram_hidden = view
 
     def _sis496_bank_read(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -5541,6 +5664,8 @@ class BiosEmulator:
             return self.fdc_results.pop(0) if self.fdc_results else 0
         if port == 0x3F7:  # digital input: no disk change
             return 0
+        if port == 0xB2 and self.smm:  # (the command, for the SMM handler)
+            return self.apm_command
         if port == 0xB3 and size == 1:  # APM status: a scratch byte, 0 after power-on (an
             return self.apm_status  # AMIBIOS boot block resets while it reads non-zero, rc6103)
         if self.ite_monitor and 5 <= port - self.ite_monitor <= 6:
@@ -6398,6 +6523,9 @@ class BiosEmulator:
             # Cx0): raises an SMI. There is no SMM here; a program that waits for the handler
             # with "jp $" (the handler clears PF in the saved flags) or "jne $" (it sets ZF:
             # Intel D845WR's boot block after copying its SMM code) goes on
+            if self.smm:
+                self._software_smi(port, value & 0xFF)
+                return
             lin = self._code_address()  # (in protected mode too: Intel D845WR)
             flags = uc.reg_read(UC_X86_REG_EFLAGS)
             for off in (0, 1, 2):  # (after OUT imm8,AL or OUT DX,AL)
@@ -7014,6 +7142,10 @@ class BiosEmulator:
             code = bytes(uc.mem_read(pc, 3))
         except UcError:
             return False
+        if code[:2] == b"\x0f\xaa" and self.smm_outside is not None:  # RSM
+            self.rsm_pending = True
+            uc.emu_stop()
+            return True
         if code[:2] in UMOV_OPCODES and code[2] < 0xC0 and self._umov(uc, pc, code[1]):
             return True
         if code[0] != 0x0F or code[1] not in (0x24, 0x26) or code[2] < 0xC0:
@@ -7240,6 +7372,9 @@ class BiosEmulator:
             remaining, pc = self.max_instructions, begin
             wait_at, waited = 0, 0  # (see _tick_wait)
             while True:
+                if self.rsm_pending or self.smi_pending and self.smm_outside is None:
+                    self._smm_switch()
+                    pc = self._code_address()
                 # (slices also without the timer: a chunk that ends early with no flag - a
                 # HLT, a double fault - is charged at most one slice, not the whole rest of
                 # the budget)
@@ -7291,9 +7426,7 @@ class BiosEmulator:
                     self.smram_pending = False
                     for at, before, _data in reversed(self.smram_early):
                         self.uc.mem_write(at, before)
-                    view = bytes(self.uc.mem_read(0xA0000, 0x20000))
-                    self.uc.mem_write(0xA0000, self.smram_hidden)
-                    self.smram_hidden = view
+                    self._swap_smram()
                     for at, _before, data in self.smram_early:
                         self.uc.mem_write(at, data)
                     self.smram_early = []
@@ -7367,6 +7500,10 @@ class BiosEmulator:
                     if not self.stopped_reason:
                         remaining -= 1000
                         pc = self._code_address()
+                        continue
+                if self.rsm_pending or self.smi_pending and self.smm_outside is None:
+                    if not self.stopped_reason:  # stopped only for this: see above
+                        remaining -= 1000
                         continue
                 if self.refresh_cut:  # (charged about what it ran: a poll loop of 8 instructions)
                     count = min(count, 8 * REFRESH_PER_TICK)

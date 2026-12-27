@@ -474,6 +474,67 @@ def test_a_piix4s_gpo_0_turns_acers_flash_over() -> None:
         assert banks(emu) == shown
 
 
+def smm_board(second_cpu: bool = False) -> bios_emu.BiosEmulator:
+    """A POST that moves SMBASE from 30000h to 40000h with an SMI through the local APIC, as Acer's
+    does, then calls the handler there through port B2h."""
+    move = bytes.fromhex("662EC706F8FE00000400")  # mov dword cs:[FEF8h],40000h (SMBASE)
+    move += bytes.fromhex("C606B2045A0FAA")  # mov byte [4B2h],5Ah ; rsm
+    serve = b"\xe4\xb2" + store_al(OUT)  # in al,B2h ; mov [OUT],al
+    serve += bytes.fromhex("662EC706D4FF341200000FAA")  # mov dword cs:[FFD4h],1234h (ECX) ; rsm
+    code = DS0 + bytes.fromhex("66BB0003E0FE")  # mov ebx,FEE00300h
+    # mov dword [ebx+10h],01000000h or 0: the processor it goes to
+    code += bytes.fromhex("6766C74310000000") + bytes([second_cpu])
+    code += bytes.fromhex("66B800020000 67668903 6A401F")  # mov eax,200h ; mov [ebx],eax ; DS = 40h
+    code += bios_emu.ACER_SMI_WAIT + bytes.fromhex("B057E6B2")  # ... ; mov al,57h ; out B2h,al
+    code += DS0 + b"\x89\x0e" + struct.pack("<H", OUT + 1) + HALT  # mov [OUT+1],cx
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.uc.mem_write(0x38000, move)
+    emu.uc.mem_write(0x48000, serve)
+    emu.max_instructions = 100_000
+    emu.run(0xF000, 0xFFF0)
+    return emu
+
+
+def test_an_smi_runs_the_handler_until_rsm_and_can_move_smbase() -> None:
+    emu = smm_board()
+    assert emu.smm and emu.smbase == 0x40000 and emu.smm_outside is None
+    assert memory(emu, OUT, 3) == b"\x57\x34\x12"  # (the command, ECX as the handler left it)
+
+
+def test_a_pentium_4s_smi_tells_its_revision_and_port_and_can_end_a_wait() -> None:
+    first = b"\x66\x2e\xa1\xfc\xfe\x66\xa3" + struct.pack("<H", OUT)  # mov eax,cs:[FEFCh] ; mov ..
+    first += bytes.fromhex("662E8126F4FFFBFFFFFF0FAA")  # and dword cs:[FFF4h],-5 (PF) ; rsm
+    code = DS0 + bytes.fromhex("66BE1003E0FE67C70600006766C70600000000")  # mov esi,FEE00310h ; ..
+    code += bytes.fromhex("66BE0003E0FE66BA0002000038C0")  # mov esi,FEE00300h ; mov edx,200h ; PF
+    code += bios_emu.PHOENIX_SMI_WAIT + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.cpu_p4_signature = True
+    emu.uc.mem_write(0x38000, first)
+    emu.max_instructions = 100_000
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted" and memory(emu, OUT, 4) == b"\x04\x00\x03\x00"
+    emu._software_smi(0xB2, 0x57)
+    assert emu.smi_io == 0xB2 << 16 | 1 << 1 | 1  # (one byte)
+
+
+def test_an_smi_to_a_second_processor_does_not_happen() -> None:
+    emu = smm_board(second_cpu=True)
+    assert not emu.smm and emu.smbase == 0x30000 and memory(emu, 0x4B2) != b"\x5a"
+
+
+def piix4_board(image: bytes, device: int) -> bios_emu.BiosEmulator:
+    """A PIIX4 with its power management I/O space at 400h."""
+    devices = {
+        (0, 0): bios_emu.pci_config(0x8086, 0x7190, 0x060000),
+        (device, 0): bios_emu.pci_config(0x8086, 0x7110, 0x060100),
+        (device, 3): bios_emu.pci_config(0x8086, 0x7113, 0x068000),
+    }
+    emu = bios_emu.BiosEmulator(image, devices=devices)
+    for reg, value in ((0x40, 0x01), (0x41, 0x04)):
+        write_config(emu, reg, value, device=device, function=3)
+    return emu
+
+
 def test_registers_written_are_noted_where_no_device_answers() -> None:
     emu = bios_emu.BiosEmulator(rom(HALT))
     assert not emu.pci_devices
