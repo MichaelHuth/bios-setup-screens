@@ -726,17 +726,21 @@ def _modules_read(image: bytes) -> bool:
 def _module_table_score(image: bytes) -> int:
     """How well the module table of an Intel Express image fits it: the boot block's first
     dword points at the table, 24 bytes an entry (id, address in flash, length, ...); one
-    point for an entry that finds data at both ends of its module, one off for FFh."""
+    point (three if packed) for an entry that finds data at both ends of its module (packed
+    data ends in a zero byte), off for one that does not."""
     base = 0x100000000 - len(image)
     table = (int.from_bytes(image[-0x2000:-0x1FFC], "little") - base) & 0xFFFFFFFF
     if table >= len(image):
         return -1
     score = 0
     for n in range(64):
-        entry = image[table + n * 24 : table + n * 24 + 12]
-        if len(entry) < 12 or entry[:4] == b"\xff" * 4:
+        entry = image[table + n * 24 : table + n * 24 + 16]
+        if len(entry) < 16 or entry[:4] == b"\xff" * 4:
             break
-        source, length = struct.unpack("<II", entry[4:])
+        source, length, unpacked = struct.unpack("<III", entry[4:])
+        # (a packed module holds data for certain; an area stored as it is may be empty in the
+        # update: PR440FX's 32 KB of NVRAM weighed as much as its runtime module)
+        weight = 3 if unpacked not in (0, length) else 1
         if (
             entry[:4] == b"\xff\xff\x03\x00"
             and image.find(
@@ -753,11 +757,13 @@ def _module_table_score(image: bytes) -> int:
         at = (source - base) & 0xFFFFFFFF
         blank = b"\xff" * 16
         if at + 16 > len(image):
-            score -= 1
+            score -= weight
         elif image[at : at + 16] == blank:
-            score -= at % 0x2000 != 0
+            score -= weight * (at % 0x2000 != 0)
         else:
-            score += 1 if image[at + length - 16 : at + length] != blank else -1
+            end = image[at + length - 16 : at + length]
+            good = end != blank and (weight == 1 or end[-1:] == b"\0")
+            score += weight if good else -weight
     return score
 
 
@@ -772,11 +778,19 @@ def _by_module_table(image: bytes, parts: list[bytes]) -> bytes:
             blocks.setdefault((d[0x52], size), d[len(d) - size :])
     items = list(blocks.values())
     slots = len(image) // 0x10000
-    if not 2 <= len(items) <= slots <= 4 or any(len(b) > 0x10000 for b in items):
+    if not 2 <= len(items) <= slots <= 8 or any(len(b) > 0x10000 for b in items):
         return image
+    if slots > 4:
+        # (a 512 KB chip: AP450GX, whose five blocks lie apart. Only Express images, the boot
+        # block on top and the empty blocks left out: 840 orders)
+        tops = [b for b in items if _reset_vector(b)]
+        if len(tops) != 1 or not any(intelexp_setup.is_intel_express(b) for b in items):
+            return image
+        items = [b for b in items if b is not tops[0] and b.strip(b"\xff")]
+    top = tops[0] if slots > 4 else b""
     best, found = image, _module_table_score(image)
-    for order in itertools.permutations(range(slots), len(items)):
-        trial = bytearray(b"\xff" * len(image))
+    for order in itertools.permutations(range(slots - bool(top)), len(items)):
+        trial = bytearray(b"\xff" * (len(image) - len(top)) + top)
         for block, slot in zip(items, order):
             trial[slot * 0x10000 : slot * 0x10000 + len(block)] = block
         if trial[-16] in (0xE9, 0xEA) and (score := _module_table_score(bytes(trial))) > found:
@@ -1487,7 +1501,10 @@ def _dell_lzexe_image(raw: bytes) -> bytes | None:
                 return data[start : start + size]
     for m in re.finditer(b"DELLBIOS\0", data):  # (OptiPlex 560L: Intel's core, 128 KB)
         if data[m.start() + 0x1FFF0 : m.start() + 0x1FFF5] == b"\xea\x5b\xe0\x00\xf0":
-            return data[m.start() : m.start() + 0x20000]
+            # (the F000 half first, as its module table has it; the other half ends in the
+            # recovery boot block, whose short POST only boots a diskette)
+            low, high = (data[m.start() + n : m.start() + n + 0x10000] for n in (0x10000, 0))
+            return low + high if _reset_vector(high) else high + low
     for m in re.finditer(rb"\xea\x5b\xe0\x00\xf0\d\d/\d\d/\d\d", data):
         image = data[m.start() + 16 - 0x20000 : m.start() + 16]
         if len(image) == 0x20000 and not sum(image) & 0xFF:

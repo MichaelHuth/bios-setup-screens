@@ -13,6 +13,12 @@ import unicorn
 import ami_hiflex_setup
 import ami_setup
 import bios_emu
+import award_emu_setup
+import dell_setup
+import intelexp_setup
+import mylex_setup
+import prompt_setup
+import quadtel_setup
 import screen_tools
 from minirom import CODE_AT, DS0, HALT, OUT, putc, rom, set_vector, store_al, text
 from textscreen import Screen
@@ -1879,3 +1885,8 @@ def test_an_815_holds_its_sockets_in_52h_and_54h() -> None:
     _pci_byte(emu, 0x54, 0x00)
     assert emu.dram_saved is None
     assert b"\x86\x80\x30\x11" in ami_hiflex_setup.RAM64_IDS
+
+
+EX420, GX450 = bytes.fromhex("66b850280080"), bytes.fromhex("66bb60a00080")
+NX430 = bytes.fromhex("ba08c0ec0ac07406bafa0c")  # (Dell OptiPlex 560/L)
+NX430_EL = bytes.fromhex("ba54c0b004eeb250ec24fbee0f09ba52c0ec0c8a24daee")  # (PowerEdge EL)

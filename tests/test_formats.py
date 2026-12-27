@@ -990,3 +990,59 @@ def test_intels_setup_takes_a_yes_no_dialog_for_no_page(monkeypatch: pytest.Monk
         out: list = []
         setup._open_submenus(5, [], "Exit", page(entries), out, 2)
         assert [title for title, _, _ in out] == pages
+
+
+def express_image(size: int, modules: list[tuple[int, bytes]]) -> bytes:
+    """An Intel Express image of 64 KB blocks: the packed modules (offset, data), their table
+    in the boot block on top, the reset vector."""
+    base = 0x100000000 - size
+    image = bytearray(b"\xff" * size)
+    table = size - 0x4000
+    for n, (at, data) in enumerate(modules):
+        image[at : at + len(data)] = data
+        entry = struct.pack("<6I", n, base + at, len(data), 2 * len(data), 0, 0)
+        image[table + 24 * n : table + 24 * n + 24] = entry
+    image[-0x2000:-0x1FFC] = struct.pack("<I", base + table)
+    image[-16:-11] = b"\xea\x5b\xe0\x00\xf0"
+    return bytes(image)
+
+
+def test_a_packed_express_module_ends_in_a_zero_byte() -> None:
+    data = random.Random(5).randbytes(0x100).replace(b"\0", b"\1")
+    right = express_image(0x20000, [(0x100, data + b"\0")])
+    wrong = express_image(0x20000, [(0x100, data + b"\1")])
+    assert screen_tools._module_table_score(right) == 3
+    assert screen_tools._module_table_score(wrong) == -3
+
+
+def test_the_blocks_of_a_512_kb_express_image_go_where_its_table_says() -> None:
+    rnd = random.Random(6)
+    sizes = (0x9000, 0xA000, 0xB000, 0xC000)
+    parts = [rnd.randbytes(n).replace(b"\0", b"\1") + b"\0" for n in sizes]
+    parts[2] = intelexp_setup.SIGNATURE + parts[2]
+    slots = (1, 2, 4, 6)  # (blocks 0, 3 and 5 are empty)
+    image = express_image(0x80000, [(n * 0x10000, p) for n, p in zip(slots, parts)])
+    blocks = [image[n * 0x10000 : (n + 1) * 0x10000] for n in (6, 7, 1, 4, 2)]
+    parts = [
+        bytes(0x52) + bytes((n, 0)) + struct.pack("<I", 0x10000) + b"\0\0FLASH" + bytes(0x41) + b
+        for n, b in enumerate(blocks)
+    ]
+    assert screen_tools._by_module_table(bytes(b"\xff" * 0x80000), parts) == image
+
+
+@pytest.mark.parametrize("vector_first", (True, False))
+def test_dells_560l_image_has_the_half_with_the_reset_vector_on_top(
+    monkeypatch: pytest.MonkeyPatch, vector_first: bool
+) -> None:
+    vector = b"\xea\x5b\xe0\x00\xf0"
+    main = bytearray(b"\x11" * 0x10000)
+    other = bytearray(b"\x22" * 0x10000)
+    main[0xFFF0:0xFFF5] = other[0xFFF0:0xFFF5] = vector
+    if not vector_first:
+        main[0xFFF0:0xFFF5] = bytes(5)
+    main[0:9] = b"DELLBIOS\0"
+    data = b"program" + bytes(main + other) + screen_tools.bios_emu.DELL_MARK
+    monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
+    monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
+    halves = (other, main) if vector_first else (main, other)
+    assert screen_tools._dell_lzexe_image(b"") == bytes(halves[0] + halves[1])
