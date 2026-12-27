@@ -2243,8 +2243,11 @@ class BiosEmulator:
             return  # (through a register, not the tick count's own address: a memory test
             # running over the BIOS data area, Copam PC-501's cmp ax,es:[si])
         self.tick_reads += 1
-        if self.tick_reads % 4 == 0:
-            count = (struct.unpack("<I", uc.mem_read(0x46C, 4))[0] + 1) % 0x1800B0  # one day
+        count = struct.unpack("<I", uc.mem_read(0x46C, 4))[0]
+        # (PhoenixBIOS 4.0 looks once near the end of POST, code A0h, whether it has counted at
+        # all: "System timer error", or on an HP Vectra a jump through a wrong table entry)
+        if self.tick_reads % 4 == 0 or (count == 0 and self.phoenix_rom):
+            count = (count + 1) % 0x1800B0  # one day
             uc.mem_write(0x46C, struct.pack("<I", count))
 
     def _want_hook(self, name: str) -> None:

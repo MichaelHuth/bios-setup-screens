@@ -1311,3 +1311,15 @@ def test_the_430_familys_cache_enable_bits_are_no_foreign_shadow_registers() -> 
     assert shadow(0x1250, 0x50) == (True, 0x50)  # 430HX: DC000 read from RAM, cacheable
     assert shadow(0x1250, 0x80)[0] is False  # (reserved there too)
     assert shadow(0x7190, 0x50)[0] is False  # (440BX: reserved)
+
+
+def test_phoenixbios_finds_its_tick_count_running_at_the_first_look() -> None:
+    code = DS0 + b"\xc7\x06\x6c\x04\x00\x00"  # mov word [46Ch],0
+    code += b"\xf7\x06\x6c\x04\xff\xff\x0f\x95\xc0" + store_al(OUT) + HALT
+    # (test word [46Ch],FFFFh ; setnz al)
+    image = bytearray(rom(code))
+    for name, seen in ((b"Phoenix", b"\x01"), (b"Another", b"\x00")):
+        image[0x8000:0x8007] = name
+        emu = bios_emu.BiosEmulator(bytes(image))
+        emu.run(0xF000, 0xFFF0)
+        assert memory(emu, OUT) == seen
