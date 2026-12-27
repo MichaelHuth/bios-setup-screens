@@ -1387,3 +1387,101 @@ def test_phoenixbios_finds_its_tick_count_running_at_the_first_look() -> None:
         emu = bios_emu.BiosEmulator(bytes(image))
         emu.run(0xF000, 0xFFF0)
         assert memory(emu, OUT) == seen
+
+
+def _banked(boot: bytes, switch: bytes) -> bytes:
+    """A 512 KB flash: in each 128 KB bank its number at E0000, the boot block in the last one
+    with the switch's code pattern somewhere in it."""
+    image = bytearray(b"".join(bytes((n,)) * 0x20000 for n in range(4)))
+    image[0x70000:] = rom(boot)
+    image[0x7C000 : 0x7C000 + len(switch)] = switch
+    return bytes(image)
+
+
+def test_siemens_flash_banks_behind_output_pins() -> None:
+    def seen(emu: bios_emu.BiosEmulator) -> list[int]:
+        return [emu.uc.mem_read(at, 1)[0] for at in (0xE0000, 0xF0000, 0xFFFE0000)]
+
+    emu = bios_emu.BiosEmulator(_banked(HALT, bios_emu.FLASH_BANK_PORT))
+    assert seen(emu) == [3, 0xFF, 3]
+    emu._out(emu.uc, 0x26, 1, 4, None)
+    assert emu._in(emu.uc, 0x27, 1, None) == 0xFF  # (bit 2 low: the recovery jumper)
+    emu._out(emu.uc, 0x26, 1, 5, None)
+    emu._out(emu.uc, 0x27, 1, 0x20, None)
+    assert seen(emu) == [3, 0xFF, 3]
+    emu._out(emu.uc, 0x27, 1, 0x00, None)  # A17 low
+    assert seen(emu) == [2, 2, 2]
+
+    emu = bios_emu.BiosEmulator(_banked(HALT, bytes.fromhex("66b800200080b044baf80c66ef")))
+    emu.pci_addr = 0x80002044
+    emu._pci_write(0xCFD, 1, 0x10)  # (A18 high, A17 low)
+    assert seen(emu) == [2, 2, 2]
+    emu.uc.mem_write(0xFFFE0000, b"\x77")  # (a byte programmed there)
+    emu._pci_write(0xCFD, 1, 0x08)
+    assert seen(emu) == [1, 1, 1]
+    emu._pci_write(0xCFD, 1, 0x10)
+    assert seen(emu) == [0x77, 2, 0x77]
+
+
+def test_a_450kx_has_its_shadow_registers_in_the_memory_controller() -> None:
+    emu = bios_emu.BiosEmulator(_banked(HALT, bios_emu.FLASH_BANK_PORT))
+    emu.pci_addr = 0x8000A05C  # 0:14h.0
+    emu._pci_write(0xCFC, 1, 0x33)
+    assert emu.pam[3] == 0x33
+    emu.pci_addr = 0x8000005C  # (the ISA bridge)
+    emu._pci_write(0xCFC, 1, 0x00)
+    assert emu.pam[3] == 0x33
+
+
+def test_a_440fx_shows_its_ram_again_within_a_larger_row() -> None:
+    # PhoenixBIOS 4.05 sizes row 0 so: set to 128 MB, the RAM (16 MB) is seen again and again
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x8086, 0x1237)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.pci_addr = 0x80000060
+    emu._pci_write(0xCFC, 1, 0x10)
+    assert emu.row_aliased == 128 << 20
+
+
+def test_the_patch_of_the_cpus_ratio_keeps_the_roms_sum() -> None:
+    old, new = bios_emu.RDMSR_RATIO, bios_emu.RDMSR_RATIO_PATCH
+    assert len(old) == len(new) and sum(old) & 0xFF == sum(new) & 0xFF
+
+
+def test_an_erased_flash_sector_reads_ff() -> None:
+    emu = bios_emu.BiosEmulator(b"\x11" * 0x10000 + rom(HALT))
+    for addr, value in (
+        (0xFFFE5555, 0xAA),
+        (0xFFFE2AAA, 0x55),
+        (0xFFFE5555, 0x80),
+        (0xFFFE5555, 0xAA),
+        (0xFFFE2AAA, 0x55),
+        (0xFFFE0000, 0x30),
+    ):
+        emu._flash_write(emu.uc, 0, addr, 1, value, None)
+    assert bytes(emu.uc.mem_read(0xFFFE0000, 0x1000)) == b"\xff" * 0x1000
+    assert emu.uc.mem_read(0xFFFE1000, 1)[0] == 0x11
+
+
+def test_a_hard_reset_by_cf9_is_a_cold_start_for_the_8042() -> None:
+    for value, flag in ((0x06, 0), (0x04, 4)):
+        emu = bios_emu.BiosEmulator(rom(HALT))
+        emu.kbc_command_byte = 0x45
+        emu.cf9_resets_in_place = 1
+        emu._out(emu.uc, 0xCF9, 1, value, None)
+        assert emu.kbc_command_byte & 4 == flag
+
+
+def test_siemens_server_chip_keeps_its_registers_and_ram() -> None:
+    image = _banked(HALT, bytes.fromhex("ba8c0cefba8e0cec"))
+    emu = bios_emu.BiosEmulator(image)
+    emu._out(emu.uc, 0xC88, 1, 0x99, None)
+    assert emu._in(emu.uc, 0xC89, 1, None) == 0
+    emu._out(emu.uc, 0xC89, 1, 0x20, None)
+    assert emu._in(emu.uc, 0xC89, 1, None) == 0x20
+    emu._out(emu.uc, 0xC8A, 2, 0x1006, None)
+    emu._out(emu.uc, 0xC8E, 1, 0x5A, None)
+    emu._out(emu.uc, 0xC8C, 2, 0x1007, None)
+    assert emu._in(emu.uc, 0xC8E, 1, None) == 0
+    emu._out(emu.uc, 0xC8C, 2, 0x1006, None)
+    assert emu._in(emu.uc, 0xC8E, 1, None) == 0x5A

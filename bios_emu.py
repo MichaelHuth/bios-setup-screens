@@ -95,6 +95,7 @@ from unicorn.x86_const import (
 
 import megaplex
 import rdram
+import siemens
 import smsc
 from textscreen import FONTS, Screen
 
@@ -171,8 +172,8 @@ EMULATED = (
 # hosts whose PAM registers are at 90h-96h (865/875 and later) instead of 59h-5Fh
 PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
 # hosts with DRAM row boundaries at 60h-67h (row 0 at 60h) that AMI sizes row by row from
-# address 0: 430FX, HX, VX, TX (4 MB units), 440BX (8 MB units) -> the units' shift
-ROW_SIZED_HOSTS = {0x122D: 22, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
+# address 0: 430FX, HX, VX, TX (4 MB units), 440FX, 440BX (8 MB units) -> the units' shift
+ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
 # hosts whose PAM registers have a cache enable bit (2 and 6) beside read and write enable:
 # 430LX/NX, FX, HX, VX, TX (82439HX datasheet, 3.2.17); reserved bits on the others
 PAM_CACHE_HOSTS = {0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
@@ -878,6 +879,23 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         not devices or any(c[0:2] == b"\x06\x11" for c in devices.values())
     ):
         return _serverworks_devices()
+    if not devices and (pins := FLASH_BANK_PCI.search(rom)):
+        # a Siemens Nixdorf Primergy (D992): 440FX and PIIX3 by the registers POST writes, no
+        # ID in the ROM. The chip with the flash's address lines keeps its registers and has no
+        # known ID (FFFFh: not found by a scan); inputs are high (46h bit 1 low would ask for
+        # the boot block's recovery)
+        devices[(0, 0)] = _config(0x8086, 0x1237, 0x060000, 2)
+        devices[(1, 0)] = _config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(1, 1)] = _config(0x8086, 0x7010, 0x010180)
+        devices[(pins[1][0] >> 3, pins[1][0] & 7)] = bytearray(b"\xff" * 256)
+        return devices
+    if not devices and FLASH_BANK_PORT in rom:
+        # a Siemens Nixdorf PCD-6 (D931): 450KX/GX by the registers POST writes, no ID in the
+        # ROM: memory controller at 0:14h, bridge to PCI bus 0 at 0:19h, the ISA bridge at 0:0
+        devices[(0, 0)] = _config(0x8086, 0x0484, 0x060100)
+        devices[(0x14, 0)] = _config(0x8086, 0x84C5, 0x050000, 4)
+        devices[(0x19, 0)] = _config(0x8086, 0x84C4, 0x060000, 4)
+        return devices
     if not devices and (chip := HP_CHIP.search(rom)) and chip[1] == b"\x96\x04":
         # HP Vectra XM 5/xxx: the ROM names no ID and addresses its bridges by number, the
         # PIIX3 at device 15 (without its IDE function, 15.1, whose resources it then edits,
@@ -1217,7 +1235,9 @@ RDMSR_RATIO = bytes.fromhex("66B92A0000000F32")  # mov ecx,2Ah / rdmsr
 BOOT_SUM_HALT = re.compile(
     rb"\x66\x2E\x03\x44\xFC\xE2.\x75\xFE", re.S
 )  # add eax,cs:[si-4] / loop / jne $
-RDMSR_RATIO_PATCH = bytes.fromhex("66B8") + (15 << 22).to_bytes(4, "little") + bytes.fromhex("6699")
+# (low byte AAh, bits nobody looks at: the bytes' sum stays the same, as POST may check the
+# ROM's sum only afterwards)
+RDMSR_RATIO_PATCH = bytes.fromhex("66B8AA00C0036699")
 # "mov ecx,2Ch / rdmsr / shr eax,24 / cmp al,bl / je": a Pentium 4's ratio compared with the one
 # wanted, else written to MSR 2Dh and the board reset (Intel D845WR's POST; the emulated CPU
 # never reports the new ratio): the compare becomes "cmp al,al"
@@ -1230,6 +1250,13 @@ P4_RATIO_FIXED = bytes.fromhex("6633C9B12C0F3266A90000100075")
 # board (s76bios) sets bit 5 of port F000h, the flash's address line A16, and jumps to the
 # reset vector: the two 64 KB halves of its 128 KB trade places at E0000/F0000 (_a16_switch)
 A16_SWITCH = bytes.fromhex("BA00F0ED0D2000")
+# Siemens Nixdorf's flash of 256 or 512 KB, of which the CPU sees one bank of 128 KB: the boot
+# block is in the last one and jumps to the reset vector of the BIOS's bank after switching with
+# the output pins of a chip at ports 26h/27h ("mov al,5 / out 26h,al / mov al,0 / mov dx,27h",
+# bit 5: A17) or of a PCI device ("mov eax,8000xx00h / mov al,44h / ...": register 45h bits 3-4:
+# A17 and A18), see _flash_pins
+FLASH_BANK_PORT = bytes.fromhex("B005E626B000BA2700")
+FLASH_BANK_PCI = re.compile(rb"\x66\xb8\x00([\x00-\xff])\x00\x80\xb0\x44\xba\xf8\x0c\x66\xef")
 # "mov ecx,2Ch / rdmsr" (EBC_FREQUENCY_ID) where the emulator plays a Northwood
 # (cpu_p4_signature): "mov eax,10000000h / cdq", ratio 16 at a 100 MHz bus (code 0), a
 # 1.6 GHz Pentium 4 (Dell's PLUS 1.10 multiplies the two for its clock line: 0 MHz)
@@ -1875,6 +1902,13 @@ class BiosEmulator:
         self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
         self.hp_index, self.hp_regs, self.hp_lower = 0, bytearray(b"\xff" * 256), False
         self.hp_flash = full_rom if self.hp_port and len(full_rom) == 0x40000 else b""
+        # Siemens Nixdorf's flash banks (FLASH_BANK_PORT, FLASH_BANK_PCI): the whole flash, the
+        # bank seen, the registers of the chip at 26h/27h (its pins read high at first)
+        self.bank_chip = FLASH_BANK_PORT in full_rom
+        self.i450 = bytes(self.pci_devices.get((0x14, 0), b"")[0:4]) == b"\x86\x80\xc5\x84"
+        self.bank_flash = full_rom
+        self.bank_shown = len(full_rom) // 0x20000 - 1
+        self.bank_index, self.bank_regs = 0, bytearray(b"\xff" * 256)
         self.a16_switch = len(rom) == 0x20000 and A16_SWITCH in rom  # (see A16_SWITCH)
         self.scat_regs = bytearray(b"\xff" * 256)
         self.scat_regs[0x40], self.scat_regs[0x45], self.scat_regs[0x48] = 1, 0x37, 0xC0
@@ -2013,7 +2047,9 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
-        self.board_chips: dict[int, megaplex.Chips | smsc.SuperIO] = {}  # by their ports
+        self.board_chips: dict[int, megaplex.Chips | smsc.SuperIO | siemens.ServerChip] = (
+            {}
+        )  # by their ports
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
@@ -2021,6 +2057,8 @@ class BiosEmulator:
             self.board_chips.update(megaplex.monitoring())
         if smsc.EEPROM_CODE.search(rom):
             self.board_chips.update(dict.fromkeys((0x370, 0x371), smsc.SuperIO()))
+        if siemens.CHIP_CODE.search(full_rom):
+            self.board_chips.update(dict.fromkeys(siemens.PORTS, siemens.ServerChip()))
         # Acer's "PCI/ISA P54C BIOS" (V50LC, R02-E1): its ALi host bridge shadows through a mask
         # of 16 KB blocks in 4Ch/4Dh and a direction in 4Ah bits 1-2 (read off
         # POST's own use, the ID is a guess)
@@ -2638,6 +2676,24 @@ class BiosEmulator:
             self.mem_writes.append((0xFFFE0000, half))
             self.uc.emu_stop()  # (_go writes it and continues right after this instruction)
 
+    def _flash_pins(self, bank: int) -> None:
+        """The flash's top address lines (FLASH_BANK_PORT, FLASH_BANK_PCI): another 128 KB of it
+        at E0000-FFFFF, where no shadow RAM is shown, and below 4 GB."""
+        bank &= len(self.bank_flash) // 0x20000 - 1
+        if bank == self.bank_shown:
+            return
+        at, self.bank_shown = self.bank_shown * 0x20000, bank
+        seen = bytes(self.uc.mem_read(0xFFFE0000, 0x20000))  # (POST writes to it)
+        self.bank_flash = self.bank_flash[:at] + seen + self.bank_flash[at + 0x20000 :]
+        shown = self.bank_flash[bank * 0x20000 : (bank + 1) * 0x20000]
+        self.rom_view = self.rom_view[:0x20000] + shown
+        self.uc.mem_write(0xFFFE0000, shown)
+        for block in range(8, 16):
+            if not (self.shadow_used[block] and self._reads_ram(block)):
+                at = block * 0x4000
+                self.uc.mem_write(SHADOW_BASE + at, self.rom_view[at : at + 0x4000])
+        _flush_tb(self.uc)
+
     def _a16_switch(self) -> None:
         """Port F000h bit 5 set (A16_SWITCH, once): the ROM's lower 64 KB at F0000, its upper
         64 KB, the boot block, at E0000. Without it the boot block jumps to its own reset
@@ -2856,7 +2912,9 @@ class BiosEmulator:
             self.flash_program = data[0] == 0xA0
             return True
         elif size == 1 and self.flash_unlocked and data[0] in (0x30, 0xF0):
-            return True  # (erase this sector; back to reading)
+            if data[0] == 0x30:  # erase this sector (4 KB at least): done when bit 7 reads 1
+                uc.mem_write(addr & ~0xFFF, b"\xff" * 0x1000)
+            return True  # (F0h: back to reading)
         uc.mem_write(addr, data)
         return True
 
@@ -2949,6 +3007,8 @@ class BiosEmulator:
                     4, "little"
                 )
             key = (self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7)
+            if device == 0xFFFF and reg <= 0x45 < reg + size:
+                self._flash_pins(cfg[0x45] >> 3 & 3)
             if (
                 (device in (0x7120, 0x7122, 0x7124) or device == 0x2500 and self.rdram is None)
                 and reg <= 0x96 < reg + size
@@ -3050,9 +3110,10 @@ class BiosEmulator:
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
             return
-        if (self.pci_addr & 0x80FFFF00) != 0x80000000:  # PAM: only the host bridge (0:0.0)
+        # PAM: only the host bridge (0:0.0; the 450KX/GX's memory controller at 0:14h)
+        if (self.pci_addr & 0x80FFFF00) != (0x8000A000 if self.i450 else 0x80000000):
             return
-        host = self.pci_devices.get((0, 0))
+        host = self.pci_devices.get((0x14, 0) if self.i450 else (0, 0))
         if self.ali_shadow is not None and host is self.ali_shadow:
             if reg <= 0x4D and 0x4A < reg + size:
                 ali = self._ali_pam(self.ali_shadow)
@@ -4764,6 +4825,8 @@ class BiosEmulator:
             return self.io_reads[port]
         if port in self.board_chips:
             return self.board_chips[port].read(port)
+        if self.bank_chip and port in (0x26, 0x27):
+            return self.bank_index if port == 0x26 else self.bank_regs[self.bank_index]
         if self.hp_port and size == 1 and port - self.hp_port in (0, 1):
             if port == self.hp_port:
                 return self.hp_index
@@ -5537,6 +5600,14 @@ class BiosEmulator:
             return
         if port in (0xC92, 0xCA1) and size == 1 and not self.pci_devices:
             self._eisa_shadow(port, value & 0xFF)
+        if self.bank_chip and port in (0x26, 0x27):
+            if port == 0x26:
+                self.bank_index = value & 0xFF
+            else:
+                self.bank_regs[self.bank_index] = value & 0xFF
+                if self.bank_index == 5:
+                    self._flash_pins(~1 | value >> 5 & 1)
+            return
         if self.a16_switch and port == 0xF000 and value & 0x20:
             self._a16_switch()
         if (
@@ -5666,6 +5737,8 @@ class BiosEmulator:
                 self.cf9_resets_in_place -= 1
                 self.reset_control = value & 0xFF
                 self.cpu_reset_pending = True
+                if value & 2:  # a hard reset, of the 8042 too: a cold start for POST
+                    self.kbc_command_byte &= ~0x04
                 uc.emu_stop()
                 return
             if value & 4:  # soft); the others are kept (bit 0: deturbo on the 430LX/NX, which

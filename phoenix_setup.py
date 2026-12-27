@@ -430,16 +430,19 @@ class PhoenixTextSetup(PhoenixSetup):
         # "Saturn", which the ROM addresses by device number only; NEC's 4.04 of 1995,
         # nec486 and nec-adc006, 64 KB: tried as well, the message below names the chipset)
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
+        emu.cf9_resets_in_place = 2  # (Siemens Nixdorf: once with new settings, POST again)
         screen = emu.run(0xF000, 0xFFF0)
-        if emu.stopped_reason.startswith("booting") and b"<F2> to enter SETUP" in rom:
-            # the prompt goes by without a pause (Tatung TCS-9510, PhoenixBIOS 4.01): POST
-            # again, F2 pressed once it is on the screen
+        if emu.stopped_reason.startswith("booting"):
+            # the prompt goes by without a pause (Tatung TCS-9510, PhoenixBIOS 4.01; packed in
+            # the ROM of Siemens Nixdorf's Primergy): POST again, F2 pressed once it is on the
+            # screen
             emu = bios_emu.BiosEmulator(
                 rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
             )
             emu.protect_e000 = protect_e000
             emu._protect()
             emu.kbc_reset_in_place = True
+            emu.cf9_resets_in_place = 2
             emu.press_keys(F_KEYS[2], when_text="to enter SETUP")
             screen = emu.run(0xF000, 0xFFF0)
         for _ in range(4):
