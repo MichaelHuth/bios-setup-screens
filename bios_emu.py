@@ -93,6 +93,7 @@ from unicorn.x86_const import (
     UC_X86_REG_EDI,
 )
 
+import megaplex
 import rdram
 from textscreen import FONTS, Screen
 
@@ -702,6 +703,9 @@ VT823X = [
 ALADDIN_GPI = 0x80
 # ServerWorks AMIBIOS 7 boards: their POST's own table of CNB20 registers (_serverworks_devices)
 SERVERWORKS_TABLE = b"CNB BootBlock Table"
+# Intel's 450NX (AMI's own server boards ser770, ser782): their boot block opens the F segment
+# in register 61h ("mov ax,6130h / wbinvd"), the first of the MIOC's memory attribute registers
+NX450_CODE = b"\xb8\x30\x61\x0f\x09"
 # other ALi host bridges (Aladdin III/IV, Pro/Pro II, TNT2, MAGiK 1): no Aladdin V set for them
 # (the M1531 alone gives the Aladdin IV set: _aladdin_host)
 OTHER_ALI_HOSTS = (0x1511, 0x1521, 0x1531, 0x1621, 0x1631, 0x1632, 0x1644, 0x1646, 0x1661)
@@ -819,6 +823,12 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     """The chipset devices (see _named_devices); a VIA set where the ROM names a SiS MuTIOL
     host or an ALi/ULi M1563-family south bridge is that chipset's instead."""
     devices = _named_devices(rom)
+    if NX450_CODE in rom:  # the MIOC at 0:10h, the PCI bridge to bus 0 (PXB) at 0:12h
+        devices.pop((0, 0), None)
+        devices.pop((1, 0), None)
+        devices[(16, 0)] = _config(0x8086, 0x84CA, 0x060000)
+        devices[(18, 0)] = _config(0x8086, 0x84CB, 0x060000)
+        return devices
     if SERVERWORKS_TABLE in rom and (
         not devices or any(c[0:2] == b"\x06\x11" for c in devices.values())
     ):
@@ -1169,6 +1179,9 @@ RDMSR_P4_PATCH = bytes.fromhex("66B8") + (16 << 24).to_bytes(4, "little") + byte
 # the first 256 bytes of a block are tested: a 64 MB count took a minute here
 RAM_TEST = bytes.fromhex("660FB7CB668BFEF36766AB660FB7CB668BFEF36766AF")
 RAM_TEST_PATCH = RAM_TEST.replace(b"\x0f\xb7\xcb", b"\x0f\xb6\xcf")
+# "push cx / xor cx,cx / loop $ / pop cx / ret": a delay of 65536 rounds, four of them for each
+# byte on AMI MegaPlex's I2C bus (its health monitor); left out
+LONG_DELAY = bytes.fromhex("5133C9E2FE59C3")
 SMI_CX_WAIT = bytes.fromhex("F7D1E304F7D1EBF8")  # (see the software SMI in _out)
 SMI_FLAG_WAIT = bytes.fromhex("26803E2F800175F8")
 # "push E000h / pop ds / call <sum> / or eax,eax": an AMI boot block's dword sum of its ROM,
@@ -1937,6 +1950,12 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
+        self.board_chips: dict[int, megaplex.Chips] = {}  # by their ports
+        self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
+        if self.nx450:  # (its shadow registers: see _pci_write)
+            self.pam_valid, self.pam_base = True, 0x100
+            self.pci_used = True
+            self.board_chips = megaplex.monitoring()
         # Acer's "PCI/ISA P54C BIOS" (V50LC, R02-E1): its ALi host bridge shadows through a mask
         # of 16 KB blocks in 4Ch/4Dh and a direction in 4Ah bits 1-2 (read off
         # POST's own use, the ID is a guess)
@@ -2930,6 +2949,11 @@ class BiosEmulator:
         if self.umc and (self.pci_addr & 0x80FFFF00) == 0x80008000:  # UMC 8881 (0:10.0)
             if reg <= 0x55 and 0x54 < reg + size and cfg is not None:
                 self._umc_shadow(cfg[0x54], cfg[0x55])
+            return
+        if self.nx450 and (self.pci_addr & 0x80FFFF00) == 0x80008000:  # 450NX MIOC (0:10h.0)
+            if reg <= 0x67 and 0x60 < reg + size and cfg is not None:
+                mar = bytes(b & 0x33 for b in cfg[0x61:0x68])  # (as the PAM of a 440BX)
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(mar)))
             return
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
@@ -4633,6 +4657,8 @@ class BiosEmulator:
     def _in(self, uc: Uc, port: int, size: int, _user: object) -> int:
         if port in self.io_reads:
             return self.io_reads[port]
+        if port in self.board_chips:
+            return self.board_chips[port].read(port)
         if port == 0xED and self.ec_index in self.ec_regs:
             return self.ec_regs[self.ec_index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
@@ -5377,6 +5403,9 @@ class BiosEmulator:
             return
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
+        if port in self.board_chips:
+            self.board_chips[port].write(port, value & 0xFF)
+            return
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return
@@ -6463,6 +6492,17 @@ class BiosEmulator:
                 ):
                     # HLT with interrupts off: nothing comes. (Only a HLT ends a run early
                     # without a hook; runs in timer slices end anywhere.)
+                    at = self._code_address()
+                    if (
+                        self.spin_resets < 2
+                        and bytes(uc.mem_read(at - 6, 6)) == b"\xb9\xff\xff\xe2\xfe\xf4"
+                    ):
+                        # "mov cx,-1 / loop $ / hlt": the reset set off through a chipset
+                        # register comes meanwhile (ser782, a CMOS byte notes it)
+                        self.spin_resets += 1
+                        self._cpu_reset()
+                        remaining, pc = self.max_instructions, 0xFFFF0
+                        continue
                     self.stopped_reason = "halted"
                     break
                 if remaining <= 0 and self._waits_for_reset():
@@ -6473,6 +6513,10 @@ class BiosEmulator:
                 if remaining <= 0:
                     self.stopped_reason = "instruction limit reached"
                     break
+                at = self._code_address()
+                if 3 <= at < 0xA0000 and uc.mem_read(at - 3, len(LONG_DELAY)) == LONG_DELAY:
+                    uc.mem_write(at, b"\x90\x90")
+                    _flush_tb(uc)
                 if self.timer_irq:
                     self._timer_irq()
                 elif loop := self._tick_wait():

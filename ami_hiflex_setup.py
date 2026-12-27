@@ -249,7 +249,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         # does not take: Gigabyte 6CMC7's POST stops with error 09h)
         host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
         ram_mb = 64 if bytes(host[0:4]) in RAM64_IDS else 16
-        tapped = mono = False
+        tapped, mono = "", False
         for _ in range(7):  # some boards reset early in POST (Zida LX98: after setting the
             # CPU ratio in the CMOS): POST again with the CMOS they left. One that boots
             # without an error pause: again, with DEL tapped once POST offers it
@@ -272,7 +272,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             if mono:
                 emu._video_rom(hook_int10=True)
             if tapped:
-                emu.press_keys(DEL, when_text="DEL")
+                emu.press_keys(DEL, when_text=tapped)
             screen = emu.run(0xF000, 0xFFF0)
             if emu.on_mono_page() and not mono:
                 mono = True  # (a9622d; its setup has no colours there to find the cursor by)
@@ -286,6 +286,9 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 # again below 128 MB, or by a byte kept just there: with less, no row was
                 # found ("0KB OK", then a clear of memory without end)
                 ram_mb = 128
+            elif "SYSTEM HALTED" in screen.text() and not tapped:
+                # ser770: no error pause, no "Hit DEL" either, and "GPNV Failure" at the end
+                tapped = "System Health Monitoring"
             elif signature is not None and (
                 emu.stopped_reason.startswith(("emulation error", "halted")) or _spinning(emu)
             ):
@@ -309,7 +312,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 spoils += 1
                 cmos = bytes(spoilt)
             elif emu.stopped_reason.startswith("booting") and not tapped:
-                tapped = True  # (3388-1: no error pause with any CMOS)
+                tapped = "DEL"  # (3388-1: no error pause with any CMOS)
             else:
                 break
         before, slow = None, False

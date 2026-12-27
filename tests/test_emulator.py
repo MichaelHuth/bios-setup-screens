@@ -828,6 +828,26 @@ def test_a_bios_for_cyrix_processors_alone_finds_one() -> None:
     assert memory(emu, OUT, 5) == b"Cyri\x1b"  # (a Cx486DX2)
 
 
+def test_a_halt_after_a_long_loop_waits_for_the_chipsets_reset() -> None:
+    code = DS0 + b"\xfa\xfe\x06" + struct.pack("<H", OUT)  # cli ; inc byte [OUT]
+    code += b"\x80\x3e" + struct.pack("<HB", OUT, 2) + b"\x74\x06"  # cmp byte [OUT],2 ; je +6
+    code += b"\xb9\xff\xff\xe2\xfe\xf4" + b"\xc6\x06" + struct.pack("<HB", OUT + 1, 1) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.uc.mem_write(OUT, b"\0\0")
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert memory(emu, OUT, 2) == b"\x02\x01"
+
+
+def test_a_delay_of_65536_rounds_in_ram_is_left_out() -> None:
+    program = bios_emu.LONG_DELAY + b"\xbb\xc8\x00\xe8\xf3\xff\x4b\x75\xfa" + HALT
+    # (mov bx,200 ; call the routine before ; dec bx ; jnz to the call)
+    emu = bios_emu.BiosEmulator(rom(b"\xea\x07\x06\x00\x00"), max_instructions=3_000_000)
+    emu.uc.mem_write(0x600, program)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"  # (13 million instructions with the delays)
+
+
 def hiflex_page(rows: list[bytes], cursor: int, bar: int = 48) -> Screen:
     """A Hi-Flex page of 20 rows with a help panel, whose list is scrolled to the cursor."""
     screen, top = Screen(80, 25), max(0, cursor - 19)
