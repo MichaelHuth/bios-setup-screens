@@ -188,8 +188,9 @@ STRAPS = {
     0x2560: {0x7C: (0x03, 0x01)},
     0x3057: {0x42: (0x50, 0x50)},  # (VT82C686 power management: 42h bits 4 and 6, which
     # POST waits for after setting up the ISA function, read 1; bit 6: TriGem Santa Fe's boot block)
-    0x2440: {0xA1: (0x02, 0x02)},  # (ICH2 GEN_PMCON_1 bit 9, which FSC D1372's
-    # POST waits for)
+    # (ICH2 and ICH4 GEN_PMCON_1 bit 9, PWRBTN_LVL: the power button is not pressed, which FSC
+    # D1372's POST and nr120102's boot block wait for)
+    **dict.fromkeys((0x2440, 0x24C0), {0xA1: (0x02, 0x02)}),
     0x8409: {0x82: (0x40, 0x40)},  # (VX855 bus control 82h bit 6: Wyse Cx0's boot block)
     # (ServerWorks CNB20LE 90h low nibble: the boot block of der4231 wants it non-zero after
     # its table wrote it 0 with mask F0h, a read-only status there)
@@ -3765,6 +3766,11 @@ class BiosEmulator:
             # a firmware hub's block lock registers (Intel 82802, at +2 in each 64 KB block
             # of its register space) keep what is written: AMI Hi-Flex on the 810 (MSI
             # MS-6305) writes 0 to each and waits until it reads back 0
+            return
+        if addr == 0xFFBC0100:
+            # its general purpose inputs (82802 at FFBC0100h, 5 pins), pulled up, no jumper set:
+            # nr120102's boot block takes FGPI4 low for the recovery jumper
+            uc.mem_write(addr, b"\x1f")
             return
         if 0xFEE00000 <= addr < 0xFEE01000:
             # the local APIC's registers keep what is written (0 at first): the interrupt

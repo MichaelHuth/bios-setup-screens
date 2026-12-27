@@ -1623,3 +1623,18 @@ def test_a_wait_for_a_reset_goes_on_while_the_cmos_notes_progress(steps: int, re
     emu.run(0xF000, 0xFFF0)
     assert emu.stopped_reason == reason
     assert emu.cmos[6] == steps
+
+
+def test_an_ich4_board_sees_no_power_button_pressed_and_no_recovery_jumper() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8008] = struct.pack("<HHHH", 0x8086, 0x2560, 0x8086, 0x24C0)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    south = emu.pci_devices[(31, 0)]
+    assert south[0xA1] & 0x02  # GEN_PMCON_1 bit 9: the button's level, high
+    _pci_byte(emu, 0xA1, 0x00, slot=31)  # (read-only)
+    assert south[0xA1] & 0x02
+    # mov esi,FFBC0100h ; mov al,[esi] ; mov [OUT],al (the firmware hub's inputs)
+    code = DS0 + b"\x66\xbe\x00\x01\xbc\xff\x67\x8a\x06" + store_al(OUT) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT)[0] & 0x10
