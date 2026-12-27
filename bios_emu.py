@@ -713,6 +713,7 @@ ACC_PORTS = (b"\xeb\x00\xe6\xf2\xeb\x00\xe4\xf3", b"\xe6\xf2\xe4\xf3")
 # 1D000h: AMI's boot block identifies it, and finds its module chain below that block then
 # (romo130; without an answer it looks for the chain below 1E000h, where nothing is)
 INTEL_FLASH_ID = b"\x89\x94"
+AMD_FLASH_ID = b"\x01\xb0"  # (Am29F002T)
 # the PIIX, PIIX3 and PIIX4, whose 4Eh bit 2 lets writes through to the BIOS chip
 PIIX_IDS = (b"\x86\x80\x2e\x12", b"\x86\x80\x00\x70", b"\x86\x80\x10\x71")
 # an ICH's status registers in the PM I/O space: PM1, GPE0, SMI and TCO
@@ -730,6 +731,11 @@ SERVERWORKS_TABLE = b"CNB BootBlock Table"
 # ServerWorks Grand Champion SL (Gigabyte 8EGXRP): the host's ID, then others of the chipset, in
 # POST's list of devices
 GRAND_CHAMPION = b"\x66\x11\x17\x00\x66\x11"
+# PicoPower Vesuvius-LS (Pentium notebooks): the PT86C521 system controller's registers have a
+# 16-bit index at 24h and 16-bit data at 26h (out 24h,ax ; in ax,26h); the PT86C523 PCI-to-ISA
+# bridge's are reached through the same ports with 8-bit accesses
+VESUVIUS_CODE = b"\xe7\x24\xe5\x26"
+VESUVIUS_BANKS = (0x202, 0x203, 0x205, 0x206, 0x208, 0x209, 0x20B, 0x20C)  # DRAM banks 0-7
 # SiS 5600: AMI's boot block sets a DRAM bank up as SDRAM ("or al,0CBh / mov di,<return> / jmp":
 # the kind in bits 7-6 of 60h-62h, which the later SiS chipsets do not have)
 SIS5600_SDRAM = re.compile(rb"\x0c\xcb\xbf..\xe9", re.DOTALL)
@@ -1970,6 +1976,11 @@ class BiosEmulator:
         self.ali_regs = bytearray(256)
         self.opti_regs = bytearray(256)  # OPTi: data port 24h behind index 22h
         self.opti_wrote = False  # (reads of 24h answer only once POST has used it)
+        # PicoPower Vesuvius-LS: index -> value, None on other boards (see VESUVIUS_CODE)
+        self.vesuvius_index = 0
+        self.vesuvius: dict[int, int] | None = {} if VESUVIUS_CODE in rom else None
+        self.amd_flash = len(full_rom) == 0x40000 and self.vesuvius is not None
+        self.amd_flash_cycle = 0  # how many of the two unlock cycles have come
         self.via_index, self.via_regs = 0, bytearray(256)  # VIA: ports A8h/A9h
         self.via_wrote = False  # (the same for reads of A9h)
         if self.sis496:  # AMI sizes each DRAM bank at address 0 with the others' ends at 0
@@ -2996,7 +3007,27 @@ class BiosEmulator:
             self.shadow_newer[block] = True
         elif self.intel_flash and addr >= 0xE0000 and size == 1 and not self._reads_ram(block):
             self._intel_flash_write(addr - 0xE0000, value & 0xFF)
+        elif self.amd_flash and addr >= 0xE0000 and size == 1 and not self._reads_ram(block):
+            self._amd_flash_write(addr, value & 0xFF)
         return True  # the visible ROM (or read-only RAM) keeps its contents
+
+    def _amd_flash_write(self, addr: int, value: int) -> None:
+        """A command cycle of AMD's 256 KB Am29F002T at E0000-FFFFF: AAh to 555h and 55h to
+        2AAh of a 2 KB page, then 90h shows the maker and the type; F0h ends that. Viper 809's
+        POST looks for its BIOS modules below the sector the type gives for the ESCD. (Sectors
+        are not erased or programmed.)"""
+        at, before = addr & 0x7FF, self.amd_flash_cycle
+        if (at, value) == (0x555, 0xAA):
+            self.amd_flash_cycle = 1
+            return
+        self.amd_flash_cycle = 2 if before == 1 and (at, value) == (0x2AA, 0x55) else 0
+        if before == 2 and (at, value) == (0x555, 0x90):
+            shown = AMD_FLASH_ID
+        elif value == 0xF0:
+            shown = self.rom_view[0x20000:0x20002]
+        else:
+            return
+        self.uc.mem_write(0xE0000, shown)
 
     def _intel_flash_write(self, at: int, value: int) -> None:
         """A command cycle of Intel's 28F001BX-T at an offset in the chip (datasheet 290406):
@@ -3662,6 +3693,31 @@ class BiosEmulator:
         for b in range(12):
             pam[1 + b // 2] |= blocks[b] << 4 * (b & 1)
         self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), pam))
+
+    def _vesuvius_shadow(self, regs: dict[int, int]) -> None:
+        """PicoPower Vesuvius shadow RAM (PT86C521 data book): a bit per 16 KB from C0000, in
+        200h for reads from the RAM, in 201h for writes to it. Bit 12 is F0000-FFFFF: AMI's
+        boot block (Viper 809) sets only that, copies 64 KB there and starts them (the LS
+        version of the data book has bits 13-15 for the upper three parts)."""
+        reads, writes = regs.get(0x200, 0), regs.get(0x201, 0)
+        pam = [((reads >> 12 & 1) | (writes >> 12 & 1) << 1) << 4] + [0] * 6
+        for b in range(12):
+            pam[1 + b // 2] |= ((reads >> b & 1) | (writes >> b & 1) << 1) << 4 * (b & 1)
+
+        def shadow_on() -> None:
+            self.pam[0:7] = pam
+            self.pci_used = True
+
+        self._shadow_change(shadow_on)
+
+    def _vesuvius_banks(self, regs: dict[int, int]) -> None:
+        """Its DRAM banks, as AMI's boot block sizes them: bits 0-7 are where the bank starts
+        (MB), bits 8-10 its size (1 MB << n), bit 11 enables it. The emulated memory is bank 0
+        and seen again throughout a larger bank; the others are empty."""
+        on = [regs.get(bank, 0) & 0x0800 for bank in VESUVIUS_BANKS]
+        window = 1 << 20 + (regs.get(0x202, 0) >> 8 & 7)
+        self.row_aliased = window if on[0] and window > self.ram_top else 0
+        self._dram_row0(bool(on[0]) or not any(on))
 
     def _opti895_shadow(self) -> None:
         """OPTi 82C895 (QDI V4P895P3; registers from 86Box's opti895.c): 22h bit 7 set reads
@@ -5124,6 +5180,8 @@ class BiosEmulator:
             return self.scat_regs[self.ali_index] & (0x3F if self.ali_index == 0x45 else 0xFF)
         if port == 0x23 and (self.ali_unlocked or self.sis471 or self.m6117_unlocked):
             return self.ali_regs[self.ali_index]  # (SiS 85C471: read back as written)
+        if port == 0x26 and size == 2 and self.vesuvius is not None:
+            return self.vesuvius.get(self.vesuvius_index, 0)
         if port == 0x24 and self.opti_wrote:
             index = self.ali_index
             return self.opti_regs[index] if index < 0x12 or index >= 0x20 else 0xFF
@@ -6063,6 +6121,15 @@ class BiosEmulator:
             self.ali_index = value & 0xFF
         elif port == 0x23:
             self._ali_write(value & 0xFF)
+        elif port in (0x24, 0x26) and size == 2 and self.vesuvius is not None:
+            if port == 0x24:
+                self.vesuvius_index = value & 0xFFFF
+            else:
+                self.vesuvius[self.vesuvius_index] = value & 0xFFFF
+                if self.vesuvius_index in (0x200, 0x201):
+                    self._vesuvius_shadow(self.vesuvius)
+                elif self.vesuvius_index in VESUVIUS_BANKS:
+                    self._vesuvius_banks(self.vesuvius)
         elif port == 0x24 and not self.pci_devices and not self.ali_unlocked:
             self.opti_regs[self.ali_index] = value & 0xFF
             self.opti_wrote = True

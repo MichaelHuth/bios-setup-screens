@@ -1640,6 +1640,38 @@ def test_an_ich4_board_sees_no_power_button_pressed_and_no_recovery_jumper() -> 
     assert memory(emu, OUT)[0] & 0x10
 
 
+def test_a_picopower_vesuvius_board_shadows_and_sizes_its_ram_through_24h_and_26h() -> None:
+    # (its boot block's register read, out 24h,ax ; in ax,26h, in a 256 KB flash chip)
+    image = b"\x11\x22" * 0x18000 + rom(b"\xe7\x24\xe5\x26" + HALT)
+    assert bios_emu.BiosEmulator(rom(HALT)).vesuvius is None
+    emu = bios_emu.BiosEmulator(image)
+
+    def write(reg: int, value: int) -> None:
+        emu._out(emu.uc, 0x24, 2, reg, None)
+        emu._out(emu.uc, 0x26, 2, value, None)
+
+    write(0x300, 0xFDED)
+    write(0x301, 0xC87F)
+    emu._out(emu.uc, 0x24, 2, 0x300, None)
+    assert emu._in(emu.uc, 0x26, 2, None) == 0xFDED
+    write(0x202, 0x8E00)  # bank 0 enabled with 64 MB: the 16 MB there repeat in it
+    assert emu.row_aliased == 64 << 20 and emu.dram_saved is None
+    write(0x202, 0x0000)
+    write(0x203, 0x8E00)  # bank 1 is empty
+    assert emu.row_aliased == 0 and emu.dram_saved is not None
+    write(0x202, 0x6C00)  # 16 MB
+    assert emu.row_aliased == 0 and emu.dram_saved is None
+    # the flash chip's ID, its first bytes again
+    for at, value in ((0x555, 0xAA), (0xAAA, 0x55), (0x555, 0x90)):
+        emu._shadow_write(emu.uc, 0, 0xE0000 + at, 1, value, None)
+    assert memory(emu, 0xE0000, 2) == b"\x01\xb0"
+    emu._shadow_write(emu.uc, 0, 0xE0555, 1, 0xF0, None)
+    assert memory(emu, 0xE0000, 2) == b"\x11\x22"
+    write(0x201, 0x1001)  # F0000-FFFFF and C0000-C3FFF written to the RAM
+    write(0x200, 0x0F00)  # E0000-EFFFF read from it
+    assert list(emu.pam) == [0x20, 0x02, 0x00, 0x00, 0x00, 0x11, 0x11]
+
+
 def test_an_815_holds_its_sockets_in_52h_and_54h() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8008] = struct.pack("<HHHH", 0x8086, 0x1132, 0x8086, 0x2449)
