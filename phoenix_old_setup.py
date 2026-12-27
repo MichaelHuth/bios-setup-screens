@@ -99,6 +99,12 @@ def setup_on_diskette(rom: bytes) -> bool:
     )
 
 
+def micro_channel_setup_disk(rom: bytes) -> bool:
+    """A Micro Channel PC's Phoenix (NCR 3421): it is configured from its setup disk, as a PS/2;
+    the ROM has only a prompt for the numbers (POS) of one adapter card for want of it."""
+    return b"Phoenix" in rom and b"only when the setup disk cannot be used" in rom
+
+
 def auto_setup_missing(rom: bytes) -> bool:
     """NEC's Phoenix with only the 64 KB of POST: "Auto Setup" is in the flash chip's other
     half, which POST shows in place of itself to copy it out (NEC Ready 325)."""
@@ -111,6 +117,7 @@ def is_old_phoenix(rom: bytes) -> bool:
         and not any(s in rom for s in NOT_OLD)
         and b"SETUP" in rom.upper()
         and not setup_on_diskette(rom)
+        and not micro_channel_setup_disk(rom)
         and not auto_setup_missing(rom)
         and not phoenix_setup.is_phoenix_setup(rom)
     )

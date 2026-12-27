@@ -2111,6 +2111,11 @@ def _unsupported_family(raw: bytes) -> str:
             "an early Phoenix BIOS (286/386 era) with no setup program in the ROM: POST asks "
             "to run SETUP, which was a program on a diskette"
         )
+    if phoenix_old_setup.micro_channel_setup_disk(raw):
+        return (
+            "a Phoenix BIOS of a Micro Channel PC with no setup program in the ROM: like an IBM "
+            "PS/2 it was configured from its setup disk"
+        )
     if phoenix_old_setup.auto_setup_missing(raw):
         return (
             "a NEC BIOS (Phoenix, about 1992) without its setup program: POST calls it "

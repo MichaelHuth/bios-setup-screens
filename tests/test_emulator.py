@@ -2566,6 +2566,14 @@ def test_the_386_cards_second_pit_is_held_back_by_the_refresh() -> None:
     assert timer.read(0x69) == 5
 
 
+def test_a_micro_channel_phoenix_has_its_setup_on_a_disk() -> None:
+    post = b"Phoenix 80386 ROM BIOS CMOS POS INITIALIZATION UTILITY".ljust(0x10000, b"\0")
+    note = b"only when the setup disk cannot be used"
+    assert not phoenix_old_setup.micro_channel_setup_disk(post)
+    assert phoenix_old_setup.micro_channel_setup_disk(post[: -len(note)] + note)
+    assert not phoenix_old_setup.is_old_phoenix(post[: -len(note)] + note)
+
+
 class Pages:
     """A setup that shows the next of some screens after each key."""
 
