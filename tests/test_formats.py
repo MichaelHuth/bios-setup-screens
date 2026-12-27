@@ -12,6 +12,7 @@ import pytest
 
 import acer_setup
 import ami
+import ami7_setup
 import award6_setup
 import award_cf_bug
 import award_emu_setup
@@ -738,3 +739,31 @@ def test_phoenix_release_6_type_2_loader_is_found_from_its_two_calls() -> None:
     seg[0x77E0:0x77E5] = b"\x2e\xa1\xe5\x7f\xc3"
     near(0x343F, 0xE9, 0x79E6)
     assert phx2._decompressor(bytes(0x10000) + bytes(seg)) == (0xF79E6, 0x7FE5)
+
+
+def test_tabbed_amibios7_opens_entries_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    # (T845S: the last ► entries of Advanced only show after scrolling)
+    rows = [f"Item {n}" for n in range(20)] + ["\x10 Video Configuration"]
+    setup = object.__new__(ami7_setup.AmiBios7)
+    setup.tabbed, setup.plain = True, False
+
+    def capture(rights: int, keys: list[int] | None = None) -> tuple[Screen, str]:
+        keys, screen = keys or [], Screen(80, 25)
+        if keys[-len(ami7_setup.ENTER) :] == ami7_setup.ENTER:
+            screen.write(4, 5, b"Primary Display", 0x17)
+            return screen, "waiting for a key"
+        at = len(keys) // len(ami7_setup.DOWN) % len(rows)
+        first = max(0, at - 15)
+        for n, text in enumerate(rows[first : first + 16]):
+            attr = ami7_setup.TABBED_CURSOR if first + n == at else 0x17
+            screen.write(2, 4 + n, text.encode("latin-1"), attr)
+        return screen, "waiting for a key"
+
+    page, end = capture(0)[0], capture(0, ami7_setup.DOWN * 20)[0]
+    monkeypatch.setattr(setup, "capture", capture)
+    monkeypatch.setattr(
+        setup, "_scrolled", lambda r, k, s: [(end, "")] if s.text() == page.text() else []
+    )
+    out: list = []
+    setup._open_submenus(0, [], "Advanced", page, out, 1)
+    assert [title for title, _, _ in out] == ["Advanced (2)", "Advanced > Video Configuration"]

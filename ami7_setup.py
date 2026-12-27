@@ -380,6 +380,19 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 return row
         return None
 
+    @staticmethod
+    def _arrows(screen: Screen) -> dict[int, str]:
+        """The tabbed setup: row -> label of the entries marked with ► (in column 2, or 4 in
+        AMI's new setup 3.31a: Tiga TG-810M)."""
+        return {
+            row: re.split(
+                r"\s{2,}", bytes(screen.chars[row][col + 2 : 53]).decode("cp437").strip()
+            )[0]
+            for row in range(3, screen.rows - 3)
+            for col in (2, 4)
+            if screen.chars[row][col] == 0x10
+        }
+
     def _open_submenus(
         self, rights: int, keys: list[int], title: str, screen: Screen, out: list, levels: int
     ) -> None:
@@ -389,27 +402,18 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         if not self.tabbed:
             super()._open_submenus(rights, keys, title, screen, out, levels)
             return
+        below: set[str] = set()  # the ► entries only the scrolled part of the page shows
         if not self.plain:  # the page just added goes on below its panel (tg810es' Advanced)
             for n, (more, why) in enumerate(self._scrolled(rights, keys, screen), 2):
                 out.append((f"{title} ({n})", more, why))
+                below.update(self._arrows(more).values())
         if levels <= 0:
             return
         if self.plain:
             self._open_plain(rights, keys, title, screen, out)
             return
-        # (the ► in column 2, or 4 in AMI's new setup 3.31a: Tiga TG-810M)
-        arrows = {
-            row: col
-            for row in range(3, screen.rows - 3)
-            for col in (2, 4)
-            if screen.chars[row][col] == 0x10
-        }
-        targets = {
-            row: re.split(
-                r"\s{2,}", bytes(screen.chars[row][col + 2 : 53]).decode("cp437").strip()
-            )[0]
-            for row, col in arrows.items()
-        }
+        targets = self._arrows(screen)
+        below -= set(targets.values())
         found, start = {}, self._highlighted(screen)
         if start in targets:  # the cursor starts on a ► entry
             found[start] = 0
@@ -422,16 +426,27 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 break
             if row in targets and row not in found:
                 found[row] = downs
+        opened = [(targets[row], downs) for row, downs in sorted(found.items())]
+        # (T845S: Resource, Peripheral and Video Configuration end the scrolled Advanced page)
+        for downs in range(1, MAX_DOWNS if below else 0):
+            here, _ = self.capture(rights, keys + DOWN * downs)
+            row = self._highlighted(here)
+            label = self._arrows(here).get(row, "") if row is not None else ""
+            if label in below:
+                below.remove(label)
+                opened.append((label, downs))
+            if not below or phoenix_setup._look(here) == phoenix_setup._look(screen):
+                break
         # (Enter in a dialog opened from a page, Exit Saving Changes or Clear User Password,
         # closes it: the page above came back as a page of its own)
         above = {s.text() for t, s, _ in out if title == t or title.startswith(t + " > ")}
-        for row, downs in sorted(found.items()):
+        for label, downs in opened:
             path = keys + DOWN * downs + ENTER
             sub, reason = self.capture(rights, path)
             if sub.text() == screen.text() or sub.text() in above or not sub.text().strip():
                 continue  # (blank: Enter in Exit Discarding Changes left the setup, 6etxdr)
-            out.append((f"{title} > {targets[row]}", sub, reason))
-            self._open_submenus(rights, path, f"{title} > {targets[row]}", sub, out, levels - 1)
+            out.append((f"{title} > {label}", sub, reason))
+            self._open_submenus(rights, path, f"{title} > {label}", sub, out, levels - 1)
 
     def _open_plain(
         self, rights: int, keys: list[int], title: str, screen: Screen, out: list
