@@ -107,6 +107,60 @@ def utility_title(screen: Screen) -> str:
     return alone.group(1) if alone and alone.group(1) != UTILITY else ""
 
 
+def _pnp_key() -> bytes:
+    """The ISA Plug and Play initiation key: 32 bytes of an LFSR from 6Ah."""
+    key, k = bytearray(), 0x6A
+    for _ in range(32):
+        key.append(k)
+        k = k >> 1 | ((k ^ k >> 1) & 1) << 7
+    return bytes(key)
+
+
+class It8661:
+    """ITE IT8661F Super I/O, closed after a reset: 86h 61h and two bytes to 279h choose its
+    configuration port, the ISA PnP key written there opens it. Then index and data at that port
+    and the next: its ID 8661h in 20h/21h, the rest reads back as written; 02h bit 1 closes it.
+    (ea72c0r0 halts at POST code E6h when 20h does not read 86h.)"""
+
+    KEY = _pnp_key()
+    CONFIG = {b"\x86\x61\x55\x55": 0x3F0, b"\x86\x61\x55\xaa": 0x3BD, b"\x86\x61\xaa\x55": 0x370}
+    PORTS = (0x279, 0x370, 0x371, 0x3BD, 0x3BE, 0x3F0, 0x3F1)
+    IN_ROM = b"\x86\x61\x55\x55" + KEY  # (as POST sends it)
+
+    def __init__(self) -> None:
+        self.asked, self.port, self.matched, self.index = b"", 0, 0, 0
+        self.registers: dict[tuple[int, int], int] = {}
+
+    def _register(self) -> tuple[int, int]:
+        """The register the index points at: from 30h on one per logical device (07h)."""
+        device = self.registers.get((0, 0x07), 0) if self.index >= 0x30 else 0
+        return device, self.index
+
+    def write(self, port: int, value: int) -> None:
+        if port == 0x279:
+            self.asked = (self.asked + bytes([value]))[-4:]
+            if self.asked in self.CONFIG:
+                self.port, self.matched = self.CONFIG[self.asked], 0
+        elif self.matched < len(self.KEY):
+            if self.port and port == self.port:
+                right = value == self.KEY[self.matched]
+                self.matched = self.matched + 1 if right else int(value == self.KEY[0])
+        elif port == self.port:
+            self.index = value
+        elif port == self.port + 1:
+            if self.index == 0x02 and value & 0x02:
+                self.port = self.matched = 0
+            else:
+                self.registers[self._register()] = value
+
+    def read(self, port: int) -> int:
+        if self.matched < len(self.KEY) or port not in (self.port, self.port + 1):
+            return 0xFF
+        if port == self.port:
+            return self.index
+        return {0x20: 0x86, 0x21: 0x61}.get(self.index, self.registers.get(self._register(), 0))
+
+
 HOST_430FX = 0x122D  # (any host bridge of the kind will do: the 440BX's works as well)
 
 
@@ -150,6 +204,32 @@ def ali_devices(
     return devices
 
 
+def sis_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The same for a SiS 530 with its 5595 at 1.0 (ea72c0r0), by the host's DRAM (60h-63h) and
+    shadow registers (70h-76h): these are the 5597's, whose model it gets. And for a SiS 630
+    (ec41e0), by the ACPI base of its LPC bridge (75h) and the host's 9Ch and A3h."""
+    host = written.get((0, 0), set())
+    if {0x9C, 0xA3} <= host and {0x67, 0x75} <= written.get((1, 0), set()):
+        return {
+            (0, 0): bios_emu.pci_config(0x1039, 0x0630, 0x060000, header=0x80),
+            (0, 1): bios_emu.pci_config(0x1039, 0x5513, 0x010180),
+            (1, 0): bios_emu.pci_config(0x1039, 0x0008, 0x060100, header=0x80),
+            (1, 2): bios_emu.pci_config(0x1039, 0x7001, 0x0C0310),
+            (1, 3): bios_emu.pci_config(0x1039, 0x7001, 0x0C0310),
+            (1, 4): bios_emu.pci_config(0x1039, 0x7018, 0x040100),
+            (2, 0): bios_emu.pci_config(0x1039, 0x6001, 0x060400, header=0x01),
+        }
+    if not ({*range(0x60, 0x64), *range(0x70, 0x77)} <= host and 0x45 in written.get((1, 0), ())):
+        return None
+    return {
+        (0, 0): bios_emu.pci_config(0x1039, 0x5597, 0x060000),
+        (1, 0): bios_emu.pci_config(0x1039, 0x0008, 0x060100, header=0x80),
+        (1, 1): bios_emu.pci_config(0x1039, 0x5513, 0x010180),
+    }
+
+
 def intel_devices(
     written: dict[tuple[int, int], set[int]],
 ) -> dict[tuple[int, int], bytearray] | None:
@@ -173,7 +253,7 @@ def chipset_devices(
     written: dict[tuple[int, int], set[int]],
 ) -> dict[tuple[int, int], bytearray] | None:
     """The devices of the chipset POST set up in a run without them, if it is one of these."""
-    return ali_devices(written) or intel_devices(written)
+    return ali_devices(written) or sis_devices(written) or intel_devices(written)
 
 
 class AcerSetup:
@@ -225,9 +305,12 @@ class AcerSetup:
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         emu.keep_rom = True  # (the ROM stays ROM when the bot gives up on its PAM)
         emu.acer_flash = len(rom) == 0x40000  # (its lower half holds the packed setup)
+        if It8661.IN_ROM in rom:
+            emu.board_chips.update(dict.fromkeys(It8661.PORTS, It8661()))
         emu.kbc_input_port = 0xBB  # the password jumper open
         emu.ich_gpio_inputs = 0  # (the 815 boards halt at POST code F2h with GPIO 27 high)
         emu.ich_gpe1_inputs = 0x100  # the recovery jumper open (ed71d1: boot block recovery)
+        emu.sis_gpi_inputs = 0x10  # GPI12, the switch that allows setup (ea72c0r0)
         emu.vbe_info = True  # (the logo of ed71d1)
         emu.cf9_resets_in_place = 4  # (the first boot sets CMOS 8Fh and resets)
         # SMSC's general purpose register 1 at its reset value: POST reads bit 1 of EBh into

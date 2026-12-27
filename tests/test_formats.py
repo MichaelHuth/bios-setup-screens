@@ -726,6 +726,50 @@ def test_acers_setup_utility_with_its_titles_alone_in_the_first_line() -> None:
     assert acer_setup.utility_title(page) == "System Information"
 
 
+def test_acer_boards_tell_their_chipset_by_the_registers_post_writes() -> None:
+    def ids(written: dict[tuple[int, int], set[int]]) -> dict[tuple[int, int], int]:
+        devices = acer_setup.chipset_devices(written) or {}
+        return {k: c[2] | c[3] << 8 for k, c in devices.items()}
+
+    rows, south = set(range(0x60, 0x70)), {0x44, 0x5B, 0x5E, 0x6D}
+    aladdin_iii = ids({(0, 0): rows | {0x71, 0x72}, (2, 0): south})
+    assert aladdin_iii == {(0, 0): 0x1521, (2, 0): 0x1523, (2, 1): 0x5219}
+    aladdin_iv = {(0, 0): rows | {0x5C, 0x5D}, (2, 0): south, (12, 0): {0x77}}
+    assert ids(aladdin_iv) == {(0, 0): 0x1531, (2, 0): 0x1533, (11, 0): 0x5229, (12, 0): 0x7101}
+    banks = set(range(0x6C, 0x7C)) | {0x83, 0x84}
+    pro_ii = ids({(0, 0): banks, (7, 0): south, (3, 0): {0x7D}})
+    assert pro_ii[0, 0] == 0x1621 and pro_ii[1, 0] == 0x5247 and pro_ii[3, 0] == 0x7101
+    piix4: dict[tuple[int, int], set[int]] = {(7, 0): {0x4E}, (7, 3): {0x40}}
+    pam = set(range(0x59, 0x68))
+    assert ids({(0, 0): pam, **piix4})[0, 0] == 0x7180
+    assert ids({(0, 0): pam | set(range(0xD0, 0xD8)), **piix4})[0, 0] == 0x7190
+    assert ids({(0, 0): pam}) == {} == ids({})
+    sis = {(0, 0): set(range(0x60, 0x64)) | set(range(0x70, 0x77)), (1, 0): {0x45}}
+    assert ids(sis) == {(0, 0): 0x5597, (1, 0): 0x0008, (1, 1): 0x5513}
+    sis_630 = ids({(0, 0): {0x9C, 0xA3}, (1, 0): {0x67, 0x75}})
+    assert sis_630[0, 0] == 0x0630 and sis_630[1, 0] == 0x0008 and sis_630[2, 0] == 0x6001
+
+
+def test_the_it8661_opens_with_the_plug_and_play_key() -> None:
+    chip = acer_setup.It8661()
+    assert chip.KEY[:4] == b"\x6a\xb5\xda\xed" and chip.KEY[-1] == 0x39
+    assert chip.read(0x3F1) == 0xFF
+    for value in b"\x86\x61\x55\x55":
+        chip.write(0x279, value)
+    for value in chip.KEY:
+        chip.write(0x3F0, value)
+    chip.write(0x3F0, 0x20)
+    assert chip.read(0x3F1) == 0x86 and chip.read(0x371) == 0xFF
+    for device, value in ((0, 0x11), (1, 0x22)):  # (from 30h on a register per device)
+        for reg, data in ((0x07, device), (0x60, value)):
+            chip.write(0x3F0, reg)
+            chip.write(0x3F1, data)
+    assert chip.read(0x3F1) == 0x22
+    chip.write(0x3F0, 0x02)
+    chip.write(0x3F1, 0x02)  # closed again
+    assert chip.read(0x3F1) == 0xFF
+
+
 def test_sqx_distance_tables_have_a_bit_count_per_code() -> None:
     # 48/50/52 codes with a base each and one past the end; the 8 MB table 54 without it
     for mb, codes in ((1, 48), (2, 50), (4, 52), (8, 54)):

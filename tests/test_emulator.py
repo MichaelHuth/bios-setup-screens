@@ -487,6 +487,56 @@ def test_an_ich2_input_that_is_high_sets_its_gpe1_status_again() -> None:
     assert emu._in(emu.uc, 0x42D, 1, None) == 0x01
 
 
+def sis_board(size: int = 0x20000) -> bios_emu.BiosEmulator:
+    """A SiS 5597 with its ISA bridge, whose power management I/O space is at F000h."""
+    devices = {
+        (0, 0): bios_emu.pci_config(0x1039, 0x5597, 0x060000),
+        (1, 0): bios_emu.pci_config(0x1039, 0x0008, 0x060100),
+    }
+    image = b"".join(bytes([i]) * 0x10000 for i in range(size // 0x10000 - 1)) + rom(HALT)[-65536:]
+    emu = bios_emu.BiosEmulator(image, devices=devices)
+    write_config(emu, 0x91, 0xF0, device=1)
+    return emu
+
+
+def test_a_sis_5597_keeps_its_shadow_ram_when_59h_to_5fh_are_written() -> None:
+    emu = sis_board()
+    write_config(emu, 0x5C, 0x40)  # (on an Intel host a reserved bit of a PAM register)
+    write_config(emu, 0x76, 0x80)  # F0000-FFFFF read from RAM
+    assert emu.pam_valid and emu.pam[0] == 0x10
+
+
+def test_a_256_kb_flash_is_seen_twice_behind_a_sis_south_bridge() -> None:
+    emu = sis_board(0x40000)
+    assert bytes(emu.uc.mem_read(0xFFF90000, 2)) == b"\x01\x01"
+    assert emu.uc.mem_read(0xFFFD0000, 2) == emu.uc.mem_read(0xFFF90000, 2)
+
+
+def test_a_sis_5595s_general_purpose_inputs_read_as_wired() -> None:
+    emu = sis_board()
+    emu._out(emu.uc, 0xF01D, 1, 0x02, None)
+    assert emu._in(emu.uc, 0xF01D, 1, None) == 0x02
+    emu.sis_gpi_inputs = 0x10  # GPI12, Acer's setup switch open
+    assert emu._in(emu.uc, 0xF01D, 1, None) == 0x12
+
+
+def test_a_sis_630_has_a_shadow_bit_per_16_kb_and_its_smbus_in_the_acpi_space() -> None:
+    devices = {
+        (0, 0): bios_emu.pci_config(0x1039, 0x0630, 0x060000),
+        (1, 0): bios_emu.pci_config(0x1039, 0x0008, 0x060100),
+    }
+    emu = bios_emu.BiosEmulator(rom(HALT), devices=devices)
+    for reg, value in ((0x70, 0x03), (0x71, 0x10), (0x72, 0x02), (0x73, 0x10)):
+        write_config(emu, reg, value)  # C0000 read only, C4000 and F0000 read and written
+    assert bytes(emu.pam) == b"\x30\x31\x00\x00\x00\x00\x00"
+    assert emu._in(emu.uc, 0xF082, 1, None) == 0xFF
+    write_config(emu, 0x75, 0xF0, device=1)
+    assert emu._in(emu.uc, 0xF082, 1, None) == 0x00  # the SMBus host is not busy
+    for port, value in ((0xF084, 0xD3), (0xF087, 0x07), (0xF083, 0x15)):
+        emu._out(emu.uc, port, 1, value, None)
+    assert emu._in(emu.uc, 0xF080, 1, None) & 0x08  # done
+
+
 def test_vbe_mode_information_names_the_window_segment() -> None:
     code = b"\x31\xc0\x8e\xc0\xbf" + struct.pack("<H", OUT)  # xor ax,ax ; mov es,ax ; mov di,OUT
     code += b"\xb9\x01\x01\xb8\x01\x4f\xcd\x10" + HALT  # mov cx,101h ; mov ax,4F01h ; int 10h

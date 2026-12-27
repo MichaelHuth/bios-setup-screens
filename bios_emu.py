@@ -28,7 +28,7 @@ import re
 import struct
 import threading
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import Any, Protocol
 
 import capstone
 from PIL import Image
@@ -556,6 +556,10 @@ SIS_CHIPSETS = {
     0x5597: [(0, 0, 0x5597, 0x060000), (1, 0, 0x0008, 0x060100), (1, 1, 0x5513, 0x010180)],
     0x0496: [(5, 0, 0x0496, 0x060000)],
 }
+
+
+# two SiS host bridges' IDs as in configuration space
+SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
 
 
 # UMC 486 chipset (UM8881F host bridge, UM8886 ISA bridge): device, function, ID, class.
@@ -1191,6 +1195,14 @@ UMOV_REGS = (
 )
 
 
+class BoardChip(Protocol):
+    """A chip a driver puts on the board, answering its I/O ports a byte at a time."""
+
+    def read(self, port: int) -> int: ...
+
+    def write(self, port: int, value: int) -> None: ...
+
+
 class Stop(Exception):
     pass
 
@@ -1636,6 +1648,7 @@ class BiosEmulator:
         # the levels of its input pins, or None: the block not modelled (MSI's 815 boards tell
         # their variants by the pins they drive themselves; the Acer route sets it)
         self.ich_gpio_inputs: int | None = None
+        self.sis_gpi_inputs = 0  # a SiS 5595's pins GPI12-GPI15 (bits 4-7 of ACPI register 1Dh)
         self.ich_gpe1_inputs = 0  # the inputs that hold their GPE1_STS bits set
         # VBE mode information for mode 101h (set by acer_setup): ed71d1 draws its logo through
         # the window segment it names without looking at the result, else over segment 0
@@ -2003,7 +2016,7 @@ class BiosEmulator:
         self.via_wrote = False  # (the same for reads of A9h)
         if self.sis496:  # AMI sizes each DRAM bank at address 0 with the others' ends at 0
             self.uc.hook_add(UC_HOOK_MEM_READ, self._sis496_bank_read, None, 0, 0xF)
-        if bytes(self.pci_devices.get((0, 0), b"")[0:4]) == b"\x39\x10\x00\x56":
+        if bytes(self.pci_devices.get((0, 0), b"")[0:4]) == SIS_5600:
             # (A12, and A14 on a 16 MB DIMM of 11 rows and 2 internal banks)
             for at in (0, 0x1000, 0x4000) if ram_mb == 16 else (0, 0x1000):
                 self.uc.hook_add(UC_HOOK_MEM_READ, self._sis5600_bank_read, None, at, at + 0xF)
@@ -2046,7 +2059,8 @@ class BiosEmulator:
             int.from_bytes(chip_south[0:2], "little") in ALI_VENDORS
             and int.from_bytes(chip_south[2:4], "little") in ALI_SOUTH
         )
-        self.chip_smbus = "sis" if sis else "ali" if ali else ""
+        self.sis630 = chip_host[0:4] == SIS_630
+        self.chip_smbus = "sis" if sis or self.sis630 else "ali" if ali else ""
         self.chip_smbus_end, self.chip_smbus_bar = False, bytearray(2)
         # an ALi M7101 power management unit the ROM names (in a table of its devices) on a
         # board modelled with another chipset (PCChips' ALi boards get the 440BX: M816LMR,
@@ -2069,7 +2083,7 @@ class BiosEmulator:
             self.pci_devices[(17, 0)] = pci_config(0x10B9, 0x7101, 0x068000)
             self.chip_smbus = "m7101"
         self.sis_cleared_reads = -1  # reads since the SiS status was cleared (-1: not cleared)
-        if self.chip_smbus:
+        if self.chip_smbus and not self.sis630:
             self.pam_valid = False  # (no Intel PAM: C0000-FFFFF plain RAM)
         if sis:
             # SiS 645-era hosts: the top of memory in 8Eh-8Fh (MB x 16), which AMIBIOS 7 reads
@@ -2125,9 +2139,16 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
-        self.board_chips: dict[int, megaplex.Chips | smsc.SuperIO | siemens.ServerChip] = (
-            {}
-        )  # by their ports
+        if self.pci_devices.get((0, 0), b"")[0:4] in (b"\x39\x10\x97\x55", SIS_630):
+            # SiS 5597: its shadow registers are 70h-76h (see _pci_write), 59h-5Fh are others
+            # (a 530's POST writes 40h to 5Ch, which looked like no Intel PAM: all plain RAM);
+            # the 630's are 70h-73h
+            self.pam_base, self.pci_used = 0x100, True
+            # its south bridge (40h bit 0) selects the flash from FFF80000h on: a 256 KB chip is
+            # seen twice below 4 GB (ea72c0r0 copies its packed modules from FFF90000h)
+            if len(full_rom) == 0x40000:
+                self.uc.mem_write(0xFFF80000, full_rom)
+        self.board_chips: dict[int, BoardChip] = {}  # by their ports
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
@@ -3262,6 +3283,9 @@ class BiosEmulator:
                         self.chip_smbus_bar[reg + i - chip_bar] = value >> 8 * i & 0xFF
                 # (ALi: IOEN and HOSTEN in the low bits)
                 self.smbus_base = int.from_bytes(self.chip_smbus_bar, "little") & ~0x0F or None
+            if key == (1, 0) and self.sis630 and reg <= 0x75 < reg + size:
+                # a SiS 630's SMBus host: in the ACPI space, laid out as the 96x's
+                self.smbus_base = (cfg[0x75] << 8) + 0x80 if cfg[0x75] else None
             smbus_bar = SMBUS_FUNCTIONS.get(key)
             if smbus_bar is not None and smbus_bar <= reg + size - 1 and reg <= smbus_bar + 1:
                 base = int.from_bytes(bytes(cfg[smbus_bar : smbus_bar + 2]), "little") & 0xFFF0
@@ -3362,16 +3386,15 @@ class BiosEmulator:
                     pam[1 + b // 2] |= bits(v) << 4 * (b & 1)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
-        if host is not None and host[0:4] == b"\x39\x10\x00\x56":
-            if reg <= 0x60 < reg + size:
+        if host is not None and host[0:4] in (SIS_5600, SIS_630):
+            if host[0:4] == SIS_5600 and reg <= 0x60 < reg + size:
                 self.row_aliased = 256 << 20 if host[0x60] & 0x0F == 0x0B else 0
-            if reg <= 0x73 and 0x70 < reg + size and self.pam_valid:
-                # SiS 5600: a bit per 16 KB from C0000, bit 12 for F0000-FFFFF, in 70h-71h
-                # (reads from RAM) and in 72h-73h (writes to RAM)
+            if reg <= 0x73 and 0x70 < reg + size:  # a bit per 16 KB from C0000, bit 12
+                # F0000-FFFFF: 70h-71h read from RAM, 72h-73h write to it (as POST uses them:
+                # both set, copied, then the bit in 72h-73h cleared)
                 reads, writes = struct.unpack("<HH", host[0x70:0x74])
-                pam = [((reads >> 12 & 1) | (writes >> 12 & 1) << 1) << 4] + [0] * 6
-                for b in range(12):
-                    pam[1 + b // 2] |= ((reads >> b & 1) | (writes >> b & 1) << 1) << 4 * (b & 1)
+                fields = [(reads >> b & 1) | (writes >> b & 1) << 1 for b in range(13)]
+                pam = [fields[12] << 4] + [fields[b] | fields[b + 1] << 4 for b in range(0, 12, 2)]
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
         if host is not None and host[0:4] == b"\x39\x10\x97\x55":
@@ -4709,6 +4732,8 @@ class BiosEmulator:
         if (space := self.io_bases.get("pm")) is None:
             space = self.io_bases["pm"] = self._pm_space()
         if space[1]:
+            if self.sis630 and self.smbus_base is not None and 0 <= port - self.smbus_base < 16:
+                return None  # (its SMBus host)
             base, size = space
             return port - base if base and 0 <= port - base < size else None
         if self.via_pm_base and 0 <= port - self.via_pm_base < 0x100:
@@ -4725,6 +4750,16 @@ class BiosEmulator:
             pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71))
         )
 
+    def _sis_pm_space(self) -> tuple[int, int] | None:
+        """That of a SiS 5597/5598 or 5595 ISA bridge: at 90h (64 ports; ASUS SP-AX halts when
+        its status register at +0 reads bit 8 set). A 630's: at 74h (256 ports)."""
+        isa = self.pci_devices.get((1, 0))
+        if isa is None or isa[0:4] != bytes((0x39, 0x10, 0x08, 0x00)):
+            return None
+        if self.pci_devices[(0, 0)][0:4] == SIS_630:
+            return isa[0x75] << 8, 0x100
+        return int.from_bytes(bytes(isa[0x90:0x92]), "little") & 0xFFC0, 0x40
+
     def _pm_space(self) -> tuple[int, int]:
         """The chipset's power management I/O space for _pm_offset: (base, ports), base 0 when
         not set; (0, 0) where no such chipset is modelled."""
@@ -4734,11 +4769,8 @@ class BiosEmulator:
         pm = self.pci_devices.get((7, 3))
         if pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71)):
             return int.from_bytes(bytes(pm[0x40:0x42]), "little") & 0xFFC0, 0x40
-        isa = self.pci_devices.get((1, 0))
-        if isa is not None and isa[0:4] == bytes((0x39, 0x10, 0x08, 0x00)):
-            # SiS 5597/5598 ISA bridge: ACPI/power management I/O at 90h (64 ports; ASUS SP-AX
-            # halts when its status register at +0 reads bit 8 set)
-            return int.from_bytes(bytes(isa[0x90:0x92]), "little") & 0xFFC0, 0x40
+        if (sis := self._sis_pm_space()) is not None:
+            return sis
         via = self.pci_devices.get((17, 0))
         if via is not None and via[0:2] == b"\x06\x11":
             # VT8233 and later (VT8237, VX855): power management I/O base at 88h, 128 ports
@@ -5348,6 +5380,8 @@ class BiosEmulator:
                 # a high pin, which GPI_INV does not invert, for the recovery jumper; the
                 # GA-6CXB7, an 820 board, takes a low one)
                 regs[0x2D - pm] |= 0x01
+            if pm <= 0x1D < pm + size and self.io_bases["pm"] == self._sis_pm_space():
+                regs[0x1D - pm] = regs[0x1D - pm] & 0x0F | self.sis_gpi_inputs
             south = self.pci_devices.get((17, 0), b"")
             if 0x48 <= pm < 0x4C and bytes(south[0:4]) in VT823X:
                 # the VT8233's and its successors' GPI pins, unconnected ones pulled high (low,
