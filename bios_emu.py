@@ -314,7 +314,8 @@ ICH_FUNCTIONS = {
         (1, 0): (0x7123, 0x030000),
     },
 }
-SMBUS_FUNCTIONS = {(31, 3): 0x20, (7, 3): 0x90, (17, 0): 0xD0, (7, 4): 0x90}  # (VIA: 17.0, 7.4)
+# (VIA: 17.0, 7.4; a PIIX4's: 7.3, 2.3)
+SMBUS_FUNCTIONS = {(31, 3): 0x20, (7, 3): 0x90, (2, 3): 0x90, (17, 0): 0xD0, (7, 4): 0x90}
 # VIA chipsets, modelled loosely: their host bridge (an ID from the ROM), the AGP bridge at
 # device 1 and the south bridge with its IDE function; no shadow RAM registers (C0000-FFFFF
 # stay plain RAM, which is what a BIOS sees once it has copied itself there). South bridges:
@@ -2115,6 +2116,8 @@ class BiosEmulator:
         # Super I/O's index and data register for that: see _flash_bank
         self.acer_flash, self.sio_gp_index, self.sio_gp1 = False, 0, 0
         self.piix4_gpo0_low = False
+        self.piix4_gpi = PIIX4_GPI
+        self.acer_flash_512 = False  # 512 KB of flash (set by acer_setup), see _flash_pins
         # port 94h bit 3 as address line 16 of a 128 KB flash chip (NEC PowerMate 486: its
         # setup is in the lower half): the half that is not shown (see _flash_half)
         self.port94, self.flash_half = 0xFF, b""
@@ -2197,7 +2200,9 @@ class BiosEmulator:
             and not host_named
             and any(_named(rom + hints, 0x1106, i) for i in VIA_SOUTH)
         )
-        self.via_shadow = via_host[0:2] == b"\x06\x11" and host_named or self.via_shadow_reset
+        # (a host the driver gives is one, too)
+        self.via_shadow = via_host[0:2] == b"\x06\x11" and (host_named or devices is not None)
+        self.via_shadow = self.via_shadow or self.via_shadow_reset
         # VT82C686: its PM I/O where the chip leaves it (5000h) for BIOSes that never set it
         # (MSI MS-6316 reads 50CAh, wants 2020h clear, and its SMBus at +E0h)
         south = self.pci_devices.get((7, 0), b"")
@@ -2982,8 +2987,9 @@ class BiosEmulator:
             self.uc.emu_stop()  # (_go writes it and continues right after this instruction)
 
     def _flash_pins(self, bank: int) -> None:
-        """The flash's top address lines (FLASH_BANK_PORT, FLASH_BANK_PCI): another 128 KB of it
-        at E0000-FFFFF, where no shadow RAM is shown, and below 4 GB."""
+        """The flash's top address lines (FLASH_BANK_PORT, FLASH_BANK_PCI; acer_flash_512: Acer's
+        POST unpacks its SMM handler from F000:6100 of bank 2): another 128 KB of it at
+        E0000-FFFFF, where no shadow RAM is shown, and below 4 GB."""
         bank &= len(self.bank_flash) // 0x20000 - 1
         if bank == self.bank_shown:
             return
@@ -3465,6 +3471,13 @@ class BiosEmulator:
                     self.smram_at_d000 = not self.smram_at_d000
                     self.smram_d000_pending = not self.smram_d000_pending
                     self.uc.emu_stop()
+            elif key == (0, 0) and self.via_shadow and reg <= 0x63 < reg + size:
+                # VIA: 63h bits 1-0, 01: open to code outside SMM (dx34r111's POST does so for
+                # its handler at A8000)
+                smram, is_open = 0x63, cfg[0x63] & 3 == 1
+            elif key == (16, 0) and self.nx450 and reg <= 0x6F < reg + size:
+                # 450NX: SMRAM on (6Fh bit 7) and open to all accesses (bit 2)
+                smram, is_open = 0x6F, cfg[0x6F] & 0x84 == 0x84
             else:
                 is_open = smram is not None and bool(cfg[smram] & 0x40)
             if smram is not None and reg <= smram < reg + size and is_open != self.smram_open:
@@ -3519,6 +3532,8 @@ class BiosEmulator:
                 # a SiS 630's SMBus host: in the ACPI space, laid out as the 96x's
                 self.smbus_base = (cfg[0x75] << 8) + 0x80 if cfg[0x75] else None
             smbus_bar = SMBUS_FUNCTIONS.get(key)
+            if key == (2, 3) and cfg is not self._piix4_function():
+                smbus_bar = None
             if smbus_bar is not None and smbus_bar <= reg + size - 1 and reg <= smbus_bar + 1:
                 base = int.from_bytes(bytes(cfg[smbus_bar : smbus_bar + 2]), "little") & 0xFFF0
                 self.smbus_base = base or None
@@ -5169,13 +5184,19 @@ class BiosEmulator:
             return port - self.via_pm_base
         return None
 
+    def _piix4_function(self) -> bytearray | None:
+        """A PIIX4's power management function: 7.3, on Acer's x5-r01b4 2.3."""
+        for at in ((7, 3), (2, 3)):
+            pm = self.pci_devices.get(at)
+            if pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71)):
+                return pm
+        return None
+
     def _piix4_pm(self) -> bool:
-        """The power management I/O space is a PIIX4's (no ICH LPC bridge, 7.3 is 7113h)."""
+        """The power management I/O space is a PIIX4's (no ICH LPC bridge)."""
         lpc = self.pci_devices.get((31, 0))
-        pm = self.pci_devices.get((7, 3))
-        return (lpc is None or lpc[0:2] != bytes((0x86, 0x80))) and (
-            pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71))
-        )
+        no_lpc = lpc is None or lpc[0:2] != bytes((0x86, 0x80))
+        return no_lpc and self._piix4_function() is not None
 
     def _sis_pm_space(self) -> tuple[int, int] | None:
         """That of a SiS 5597/5598 or 5595 ISA bridge: at 90h (64 ports; ASUS SP-AX halts when
@@ -5193,8 +5214,7 @@ class BiosEmulator:
         lpc = self.pci_devices.get((31, 0))
         if lpc is not None and lpc[0:2] == bytes((0x86, 0x80)):
             return int.from_bytes(bytes(lpc[0x40:0x42]), "little") & 0xFF80, 0x80
-        pm = self.pci_devices.get((7, 3))
-        if pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71)):
+        if (pm := self._piix4_function()) is not None:
             return int.from_bytes(bytes(pm[0x40:0x42]), "little") & 0xFFC0, 0x40
         if (sis := self._sis_pm_space()) is not None:
             return sis
@@ -5817,7 +5837,7 @@ class BiosEmulator:
                 self.pm_timer = (self.pm_timer + 0x40) & 0xFFFFFF
                 return self.pm_timer >> 8 * (pm - 8) & ((1 << 8 * size) - 1)
             if 0x30 <= pm < 0x34 and self.io_bases["pm"][1] == 0x40 and self._piix4_pm():
-                gpi = PIIX4_GPI.to_bytes(4, "little")[pm - 0x30 :]  # (read-only inputs)
+                gpi = self.piix4_gpi.to_bytes(4, "little")[pm - 0x30 :]  # (read-only inputs)
                 return int.from_bytes(gpi[:size].ljust(size, bytes(1)), "little")
             regs = bytearray(self.pm_regs[pm : pm + size]).ljust(size, bytes(1))
             host = self.pci_devices.get((0, 0), b"")
@@ -6534,7 +6554,11 @@ class BiosEmulator:
                         if pm + i == 0x34 and self.acer_flash:
                             self.piix4_gpo0_low = not b & 1
                             self._flash_bank()
-                    elif pm + i in PM_STATUS:
+                    elif pm + i == 0x37 and self.acer_flash_512 and self._piix4_pm():
+                        # GPO 26 and 24 are the flash's A17 and A18 (dx6gr109)
+                        self.pm_regs[0x37] = b
+                        self._flash_pins((b >> 2 & 1) + (b & 1) * 2)
+                    elif pm + i in PM_STATUS or pm + i in (0x18, 0x19) and self._piix4_pm():
                         self.pm_regs[pm + i] &= ~b & 0xFF
                     elif pm + i in (0x2C, 0x2D) and self._ich2_gpe1():
                         # ICH/ICH0/ICH2: GPE1_STS, the GPIO inputs' status (FSC D1372's boot

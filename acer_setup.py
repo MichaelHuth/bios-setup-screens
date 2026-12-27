@@ -27,6 +27,7 @@ from textscreen import Screen
 CTRL_ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]
 SPACE, ENTER, ESC = [0x39, 0xB9], [0x1C, 0x9C], [0x01, 0x81]
 F2 = [0x3C, 0xBC]
+DELETE = [0x53, 0xD3]
 DOWN, UP, PGDN, LEFT = [0x50, 0xD0], [0x48, 0xC8], [0x51, 0xD1], [0x4B, 0xCB]
 LOAD_DEFAULTS = "Load Setup Default Settings"
 # Acer's later "Setup Utility" (about 2000: Acer 815 boards, s58mf2s1): a framed list of entries
@@ -34,8 +35,15 @@ LOAD_DEFAULTS = "Load Setup Default Settings"
 # each entry one page scrolled with PgDn, its title in the frame of row 1
 UTILITY = "Setup Utility"
 LOAD_DEFAULT = "Load Default Settings"
-PRESS_F2 = "Press F2 key to enter Setup"  # (Fujitsu's boards by Acer: r01-f1f2)
-ABORT = "Abort Settings Change"
+# the prompts for setup and their keys: Acer's own, Fujitsu's boards by Acer (r01-f1f2), Acer's
+# server board dx34r111
+PROMPTS = {
+    "Ctrl_Alt_Esc": CTRL_ALT_ESC,
+    "Press F2 key to enter Setup": F2,
+    "Press <Del> to enter Setup": DELETE,
+}
+# (entries that leave the setup)
+ABORT = ("Abort Settings Change", "Abort Setting Changed", "Exit Setup Utility")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 8
 PROBE_SECONDS = 20  # (POSTs that need no chipset reach the setup prompt in half of that)
@@ -161,7 +169,40 @@ class It8661:
         return {0x20: 0x86, 0x21: 0x61}.get(self.index, self.registers.get(self._register(), 0))
 
 
+# 8-bit I/O expanders on the SMBus of Acer's server boards: a service of dx34r111's SMM handler
+# reads the first four at the end of POST ("0211 I2C Interface or Device(s) Error" without them),
+# x5-r01b4's reads five pins of each of the others (for ever without them)
+PCF8574 = (0x20, 0x24, 0x25, 0x27, 0x38, 0x39)
+
+
+class Latch:
+    """A port that reads back the byte written last, over a reset too: dx6gr109's CPU ratio at
+    4A0h (bits 4-7; when CMOS C4h asks for another one, POST sets it and resets)."""
+
+    PORTS = (0x4A0,)
+
+    def __init__(self) -> None:
+        self.value = 0xFF
+
+    def write(self, port: int, value: int) -> None:
+        self.value = value
+
+    def read(self, port: int) -> int:
+        return self.value
+
+
 HOST_430FX = 0x122D  # (any host bridge of the kind will do: the 440BX's works as well)
+
+
+def same_page(before: str, after: str) -> bool:
+    """PgDn did not scroll: half of the lines with text or more are where they were (a value was
+    changed, a list put in another order or a box opened)."""
+    pairs = [
+        (a, b) for a, b in zip(before.splitlines(), after.splitlines()) if re.search(r"\w{3}", a)
+    ]
+    head, foot = 2, 2  # (the utility's name and the page's title; the entry's help and the keys)
+    body = pairs[head:-foot] or pairs
+    return 2 * sum(a == b for a, b in body) >= len(body)
 
 
 def ali_devices(
@@ -230,6 +271,25 @@ def sis_devices(
     }
 
 
+def via_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The same for a VIA Apollo Pro 133 (dx34r111), by the host's DRAM and shadow registers
+    (60h-6Fh) and a VT82C686's functions: IDE at 7.1, power management at 7.4 (48h, 90h)."""
+    host, south = written.get((0, 0), set()), written.get((7, 0), set())
+    if not ({*range(0x60, 0x70), 0xAC} <= host and {0x54, 0x5A} <= south):
+        return None
+    if not {0x48, 0x90} <= written.get((7, 4), set()):
+        return None
+    return {
+        (0, 0): bios_emu.pci_config(0x1106, 0x0691, 0x060000),
+        (1, 0): bios_emu.pci_config(0x1106, 0x8598, 0x060400, header=0x01),
+        (7, 0): bios_emu.pci_config(0x1106, 0x0686, 0x060100, header=0x80),
+        (7, 1): bios_emu.pci_config(0x1106, 0x0571, 0x010180),
+        (7, 4): bios_emu.pci_config(0x1106, 0x3057, 0x068000),
+    }
+
+
 def intel_devices(
     written: dict[tuple[int, int], set[int]],
 ) -> dict[tuple[int, int], bytearray] | None:
@@ -249,11 +309,35 @@ def intel_devices(
     }
 
 
+def nx450_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The same for Intel's 450NX (x5-r01b4): the MIOC at 0:10h by its memory attributes and row
+    limits (61h-67h, 80h-9Fh), its PCI bridges (PXB) at 0:12h, 0:13h, a PIIX4 at 0:2."""
+    mioc, bridge = written.get((16, 0), set()), written.get((18, 0), set())
+    if not ({*range(0x61, 0x68), *range(0x80, 0xA0)} <= mioc and 0x61 in bridge):
+        return None
+    if (2, 0) not in written or (2, 3) not in written:
+        return None
+    host = bios_emu.pci_config(0x8086, 0x84CA, 0x060000)
+    host[0xA3] = 0x01  # RCGP: a memory card in the first slot
+    return {
+        (2, 0): bios_emu.pci_config(0x8086, 0x7110, 0x060100, header=0x80),
+        (2, 1): bios_emu.pci_config(0x8086, 0x7111, 0x010180),
+        (2, 2): bios_emu.pci_config(0x8086, 0x7112, 0x0C0300),
+        (2, 3): bios_emu.pci_config(0x8086, 0x7113, 0x068000),
+        (16, 0): host,
+        (18, 0): bios_emu.pci_config(0x8086, 0x84CB, 0x060000),
+        (19, 0): bios_emu.pci_config(0x8086, 0x84CB, 0x060000),
+    }
+
+
 def chipset_devices(
     written: dict[tuple[int, int], set[int]],
 ) -> dict[tuple[int, int], bytearray] | None:
     """The devices of the chipset POST set up in a run without them, if it is one of these."""
-    return ali_devices(written) or sis_devices(written) or intel_devices(written)
+    known = ali_devices(written) or sis_devices(written) or via_devices(written)
+    return known or nx450_devices(written) or intel_devices(written)
 
 
 class AcerSetup:
@@ -284,7 +368,7 @@ class AcerSetup:
             screen = self._keys([UP] * n)  # back to the first entry
         emu.rtc_frozen = True  # (its ticking Time line looked like a page of its own)
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
-        self.entries = [e for e in entries if e not in (LOAD_DEFAULTS, LOAD_DEFAULT, ABORT)]
+        self.entries = [e for e in entries if e not in (LOAD_DEFAULTS, LOAD_DEFAULT, *ABORT)]
 
     def _start(
         self,
@@ -305,10 +389,18 @@ class AcerSetup:
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         emu.keep_rom = True  # (the ROM stays ROM when the bot gives up on its PAM)
         emu.acer_flash = len(rom) == 0x40000  # (its lower half holds the packed setup)
+        emu.acer_flash_512 = len(rom) == 0x80000
+        if emu.acer_flash_512:
+            emu.pm_regs[0x37] = 0x7F  # (a PIIX4's GPOREG after a reset: its pins high)
         if devices is not None and devices.get((0, 0), b"")[0:2] == b"\x39\x10":
             emu.sis_dimm()
+        if emu.nx450:  # GPI 3 low: a display in the front panel, told each POST code by SMBus
+            emu.piix4_gpi |= 0x08
         if It8661.IN_ROM in rom:
             emu.board_chips.update(dict.fromkeys(It8661.PORTS, It8661()))
+        emu.board_chips.update(dict.fromkeys(Latch.PORTS, Latch()))
+        for address in PCF8574:  # (all pins high)
+            emu.smbus_devices[address] = bytearray(b"\xff" * 256)
         emu.kbc_input_port = 0xBB  # the password jumper open
         emu.ich_gpio_inputs = 0  # (the 815 boards halt at POST code F2h with GPIO 27 high)
         emu.ich_gpe1_inputs = 0x100  # the recovery jumper open (ed71d1: boot block recovery)
@@ -318,6 +410,9 @@ class AcerSetup:
         # SMSC's general purpose register 1 at its reset value: POST reads bit 1 of EBh into
         # the flag that lets the setup module start (V35ND1S1)
         emu.io_reads = {0xEA: 0x00, 0xEB: 0x00}
+        # the server boards' inputs: bit 4 low lets the setup start without a password set (POST
+        # keeps it in 40:B8h bit 4, where the setup looks; dx6gr109: 702h, x5-r01b4: 4A6h)
+        emu.io_reads |= {0x702: 0xEF, 0x4A6: 0xEF}
         probing = devices is None and not emu.pci_devices
         if probing:  # (a board whose chipset is not known: soon enough seen to be stuck)
             emu.max_seconds = PROBE_SECONDS
@@ -326,20 +421,20 @@ class AcerSetup:
             if chipset_devices(emu.pci_written) is None:
                 emu.max_seconds = bios_emu.MAX_SECONDS
                 screen = emu.resume()
-        by_f2 = PRESS_F2 in screen.text()
-        if emu.stopped_reason not in WAITING or not (by_f2 or "Ctrl_Alt_Esc" in screen.text()):
+        keys = next((keys for text, keys in PROMPTS.items() if text in screen.text()), None)
+        if emu.stopped_reason not in WAITING or keys is None:
             raise ValueError(f"Acer POST did not offer setup (stopped: {emu.stopped_reason})")
         emu.max_instructions = 60_000_000
         # (caught by the keyboard interrupt, not read as a key)
-        emu.press_keys(F2 if by_f2 else CTRL_ALT_ESC)
+        emu.press_keys(keys)
         screen = emu.resume()
         if "Ctrl_Alt_Esc" in screen.text():  # (V65: Alt lost while it set the keyboard's LEDs)
             emu.press_keys(CTRL_ALT_ESC, paced=True)
             screen = emu.resume()
         utility = UTILITY in screen.text() and "BIOS Utility" not in screen.text()
         if "Press any key to continue" in screen.text() or (
-            utility and "automatically configured" in screen.text()
-        ):  # the errors POST configured (V65's "BIOS Utility" has "Exit Setup Utility")
+            (utility or "WARNING" in screen.text()) and "automatically configured" in screen.text()
+        ):  # the errors POST configured, in a box over the menu (hiding half of x5-r01b4's)
             emu.press_keys(SPACE, paced=True)
             screen = emu.resume()
         if "BIOS Utility" not in screen.text() and UTILITY in screen.text():
@@ -367,16 +462,19 @@ class AcerSetup:
         return screen, self.emu.stopped_reason
 
     def walk_utility(self, path: list[list[int]]) -> list[tuple[str, Screen, str]]:
-        """A "Setup Utility" entry's page, scrolled with PgDn until it no longer moves."""
+        """A "Setup Utility" entry's page, scrolled with PgDn until it no longer moves (on
+        dx34r111 the key changes the chosen value where there is nothing to scroll)."""
         out: list[tuple[str, Screen, str]] = []
         before = ""
         for page in range(MAX_PAGES):
             screen, reason = self.capture(path, page)
             title = utility_title(screen)
-            if not title or screen.text() == before:
+            if not title or out and same_page(before, screen.text()):
                 break
             before = screen.text()
             out.append((title, screen, reason))
+            if "<PgDn><-><+> Change setting" in before:  # (dx6gr109: nothing scrolls)
+                break
         if len(out) > 1:
             out = [(f"{t} ({i})", s, r) for i, (t, s, r) in enumerate(out, start=1)]
         return out

@@ -751,6 +751,29 @@ def test_acer_boards_tell_their_chipset_by_the_registers_post_writes() -> None:
     assert ids(sis) == {(0, 0): 0x5597, (1, 0): 0x0008, (1, 1): 0x5513}
     sis_630 = ids({(0, 0): {0x9C, 0xA3}, (1, 0): {0x67, 0x75}})
     assert sis_630[0, 0] == 0x0630 and sis_630[1, 0] == 0x0008 and sis_630[2, 0] == 0x6001
+    host_via = {*range(0x60, 0x70), 0xAC}
+    via = ids({(0, 0): host_via, (7, 0): {0x54, 0x5A}, (7, 4): {0x48, 0x90}})
+    assert via[0, 0] == 0x0691 and via[7, 0] == 0x0686 and via[7, 4] == 0x3057
+    mioc = {*range(0x61, 0x68), *range(0x80, 0xA0)}
+    south_nx: dict[tuple[int, int], set[int]] = {(2, 0): {0x4E}, (2, 3): {0x40}}
+    nx450 = ids({(16, 0): mioc, (18, 0): {0x61}, **south_nx})
+    assert nx450[16, 0] == 0x84CA and nx450[19, 0] == 0x84CB and nx450[2, 3] == 0x7113
+
+
+def test_acers_setup_page_that_pgdn_changes_does_not_count_as_scrolled() -> None:
+    lines = ["Setup Utility", "Boot Options"] + [f"Item {i} ---- [Enabled ]" for i in range(8)]
+    lines += ["Help of the item", "<ALT+H>  Key Help"]
+    page = "\n".join(lines)
+    changed = page.replace("Item 0 ---- [Enabled ]", "Item 0 ---- [Disabled]")
+    assert acer_setup.same_page(page, page) and acer_setup.same_page(page, changed)
+    assert not acer_setup.same_page(page, page.replace("Item", "Port"))
+
+
+def test_a_latch_reads_back_what_was_written() -> None:
+    latch = acer_setup.Latch()
+    assert latch.read(0x4A0) == 0xFF
+    latch.write(0x4A0, 0x35)
+    assert latch.read(0x4A0) == 0x35
 
 
 def test_the_it8661_opens_with_the_plug_and_play_key() -> None:

@@ -522,6 +522,26 @@ def test_an_smi_to_a_second_processor_does_not_happen() -> None:
     assert not emu.smm and emu.smbase == 0x30000 and memory(emu, 0x4B2) != b"\x5a"
 
 
+def test_a_software_smi_is_noted_in_the_chipsets_status() -> None:
+    emu = piix4_board(rom(HALT), 7)
+    emu.smm = True
+    emu._out(emu.uc, 0xB2, 1, 0x57, None)
+    assert emu.smi_pending and emu._in(emu.uc, 0x418, 1, None) == 0x20
+    emu._out(emu.uc, 0x418, 1, 0x20, None)  # (cleared by writing it)
+    assert emu._in(emu.uc, 0x418, 1, None) == 0
+
+
+def test_a_via_host_and_a_450nx_open_their_smram() -> None:
+    via = {(0, 0): bios_emu.pci_config(0x1106, 0x0691, 0x060000)}
+    nx = {(16, 0): bios_emu.pci_config(0x8086, 0x84CA, 0x060000)}
+    for devices, device, reg, opened, closed in ((via, 0, 0x63, 1, 0), (nx, 16, 0x6F, 0x84, 0x80)):
+        emu = bios_emu.BiosEmulator(rom(HALT), devices=devices)
+        write_config(emu, reg, opened, device=device)
+        assert emu.smram_open and emu.smram_pending
+        write_config(emu, reg, closed, device=device)
+        assert not emu.smram_open and not emu.smram_pending
+
+
 def test_a_sis_530_and_630_tell_a_16_mb_dimm_by_its_address_lines() -> None:
     def word(at: int) -> bytes:  # mov edi,<at> ; mov dword [edi],A55A55AAh
         return b"\x66\xbf" + struct.pack("<I", at) + bytes.fromhex("6766C707AA555AA5")
@@ -559,6 +579,26 @@ def piix4_board(image: bytes, device: int) -> bios_emu.BiosEmulator:
     for reg, value in ((0x40, 0x01), (0x41, 0x04)):
         write_config(emu, reg, value, device=device, function=3)
     return emu
+
+
+def test_a_piix4_is_found_at_device_2_as_well() -> None:
+    emu = piix4_board(rom(HALT), 2)
+    assert emu._in(emu.uc, 0x430, 1, None) == 0x02  # its inputs
+    emu.piix4_gpi |= 0x08
+    assert emu._in(emu.uc, 0x430, 1, None) == 0x0A
+    write_config(emu, 0x90, 0x01, device=2, function=3)
+    write_config(emu, 0x91, 0x08, device=2, function=3)
+    assert emu.smbus_base == 0x800
+
+
+def test_a_piix4s_gpo_24_and_26_choose_the_bank_of_acers_512_kb_flash() -> None:
+    emu = piix4_board(b"".join(bytes([i]) * 0x10000 for i in range(7)) + rom(HALT), 7)
+    emu._out(emu.uc, 0x437, 1, 0x7B, None)
+    assert banks(emu) == (6, 0xFF)  # (not wired to the flash on other boards)
+    emu.acer_flash_512 = True
+    for value, shown in ((0x7B, (4, 5)), (0x7E, (2, 3)), (0x7A, (0, 1)), (0x7F, (6, 0xFF))):
+        emu._out(emu.uc, 0x437, 1, value, None)
+        assert banks(emu) == shown
 
 
 def test_registers_written_are_noted_where_no_device_answers() -> None:
