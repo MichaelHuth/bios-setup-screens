@@ -217,11 +217,17 @@ REVISIONS = {0x2570: 2, 0x2578: 2}
 # on Winbond and ITE chips: Vcore 1.6 V, 2.5 V, 3.3 V, 5 V (behind a 1.68 divider) and 12 V
 # (3.8-4.1); all ones showed as 4.08 V, 16.32 V ... on the hardware monitor pages
 HWMON_VOLTAGES = {0x20: 0x64, 0x21: 0x9C, 0x22: 0xCE, 0x23: 0xBA, 0x24: 0xBB}
+# their SMBus address (both makers' register 48h, power-on value 2Dh): MSI MS-6339's POST takes
+# FFh there for a missing monitor and hides its setup page
+HWMON_VOLTAGES[0x48] = 0x2D
 # ITE IT87xx (taken unless the BIOS chooses a Winbond-only register): -12 V at 25h (the scale
 # of AMI's Hi-Flex
 # setup) or 26h (AMIBIOS 7's), 5 V standby at 27h, the battery at 28h, temperatures in degrees
 # at 29h-2Bh. Winbond has a temperature at 27h and fan counts at 28h-2Ah instead.
 HWMON_ITE = {0x25: 0x3D, 0x26: 0xEE, 0x27: 0xBA, 0x28: 0xBC, 0x29: 0x26, 0x2A: 0x20, 0x2B: 0x2D}
+# their status registers 01h-03h: no alarm (case closed); 0Ah: the processor's VID pins, 1.60 V
+# (VRM 8.4; all ones is no processor: Gigabyte 6CMC7 showed characters for its "CPU VID")
+HWMON_ITE |= {0x01: 0x00, 0x02: 0x00, 0x03: 0x00, 0x0A: 0x09}
 # Fans turning (CPU, system, third): their counts (ITE 0Dh-0Fh, Winbond 28h-2Ah) are
 # 1,350,000 / (RPM x divisor), with the divisors the BIOS set (ITE 0Bh; Winbond 47h, 4Bh and
 # 5Dh, kept with their power-on values); all ones read as stopped fans (0 RPM)
@@ -234,8 +240,12 @@ FAN_RPM = (4500, 3000, 2700)
 HWMON_ITE_ONLY = frozenset((0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x13, 0x14, 0x15, 0x16, 0x17))
 HWMON_WINBOND_ONLY = frozenset((0x47, 0x4E, 0x4F))
 HWMON_WINBOND_CONFIG = (0x00, 0x80)
-HWMON_WINBOND = {0x27: 0x26}  # (its temperature at 27h: 38 C)
-HWMON_DIVISORS = {0x0B: 0x09, 0x47: 0x5F, 0x4B: 0x44, 0x5D: 0x00}
+# (Winbond: its temperature at 27h, 38 C; the VID pins, 1.60 V, in 47h bits 0-3 and 49h bit 0;
+# the alarms at 41h and 42h; -12 V and -5 V at 25h and 26h, as the W83782D and W83627HF scale
+# them; in bank 5 the 5 V standby and the battery, 3.0 V)
+HWMON_WINBOND = {0x25: 0x23, 0x26: 0x36, 0x27: 0x26, 0x41: 0x00, 0x42: 0x00, 0x49: 0x02}
+HWMON_WINBOND_BANK5 = {0x50: 0xCE, 0x51: 0xBC}
+HWMON_DIVISORS = {0x0B: 0x09, 0x47: 0x59, 0x4B: 0x44, 0x5D: 0x00}
 # VT82C686A's own hardware monitor (function 4: I/O base at 70h, decoded with 74h bit 0), in
 # the scales of the Linux via686a driver: temperatures 38, 32 and 45 C at 20h, 21h and 1Fh (the
 # chip's curve), Vcore 1.6 V, 2.5 V, 3.3 V, 5 V and 12 V at 22h-26h, fan counts at 29h/2Ah
@@ -4640,6 +4650,8 @@ class BiosEmulator:
             value = HWMON_VOLTAGES.get(index, layout.get(index))
             if self.hwmon_winbond and self.hwmon_bank in (1, 2) and index in (0x50, 0x51):
                 value = 0x20 if index == 0x50 else 0x00  # temperatures 2 and 3: 32.0 C
+            elif self.hwmon_winbond and self.hwmon_bank == 5:
+                value = HWMON_WINBOND_BANK5.get(index, value)
             if value is not None:
                 return value
             if index in self.hwmon_divisors:
@@ -5289,7 +5301,8 @@ class BiosEmulator:
             if self.hwmon_winbond is None and value & 0x7F in HWMON_ITE_ONLY | HWMON_WINBOND_ONLY:
                 self.hwmon_winbond = value & 0x7F in HWMON_WINBOND_ONLY
         if port == 0x296 and size == 1 and self.hwmon_index & 0x7F in self.hwmon_divisors:
-            self.hwmon_divisors[self.hwmon_index & 0x7F] = value & 0xFF
+            index = self.hwmon_index & 0x7F
+            self.hwmon_divisors[index] = value & 0xF0 | 0x09 if index == 0x47 else value & 0xFF
         if port == 0x296 and self.hwmon_index & 0x7F == 0x4E:  # Winbond's bank select
             self.hwmon_bank = value & 0x07
         if (

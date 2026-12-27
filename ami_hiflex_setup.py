@@ -14,6 +14,7 @@ Worked out on a PCChips M572 BIOS (02/24/1999, Intel 430TX + PIIX4):
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -80,6 +81,21 @@ class PostStopped(ValueError):
         super().__init__(message)
         self.devices, self.via_hwmon = emu.pci_devices, bytes(emu.via_hwmon)
         self.hwmon = (emu.hwmon_winbond, emu.hwmon_started, dict(emu.hwmon_divisors))
+
+
+ITE_MONITOR_INDEX = re.compile(rb"\xba\x05([\x04-\x0f])\xee")
+
+
+def enable_ite_monitor(emu: bios_emu.BiosEmulator, server: bytes) -> None:
+    """An ITE environment controller the Setup Server (module 1) reads at its own base (mov
+    dx,805h ; out dx,al: PCChips' ITE boards at 800h), which a real chip has in logical device
+    4: set there where POST did not (it was skipped, or leaves the device as it is: PCChips's
+    810 boards)."""
+    ite = ITE_MONITOR_INDEX.search(server)
+    if ite and not emu.ite_monitor:
+        for reg, value in ((0x60, ite.group(1)[0]), (0x61, 0x00), (0x30, 0x01)):
+            emu.sio_regs[(0x2E, 4, reg)] = value
+        emu._ite_monitor_base(0x2E)
 
 
 def _modules(rom: bytes) -> list[dict]:
@@ -277,6 +293,9 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 emu,
             )
         emu.max_instructions = 50_000_000
+        for m in modules:
+            if m["id"] == 1:
+                enable_ite_monitor(emu, m.get("data") or b"")
         self.kind = "menu"
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.states = {}

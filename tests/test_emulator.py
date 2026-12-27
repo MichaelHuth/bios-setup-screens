@@ -801,12 +801,22 @@ def hwmon_write(index: int, value: int) -> bytes:
 
 def test_a_winbond_monitor_keeps_its_own_registers_above_24h() -> None:
     # once the BIOS chooses Winbond's bank select (4Eh), 28h is a fan count again: the CPU
-    # fan at 4500 RPM (divisor 2); fan 2 with divisor 4 set in 47h: 3000 RPM
+    # fan at 4500 RPM (divisor 2); fan 2 with divisor 4 set in 47h: 3000 RPM. 47h bits 0-3 stay
+    # what the processor's VID pins say (1.60 V)
     code = DS0 + hwmon_read(0x4E, OUT) + hwmon_read(0x20, OUT) + hwmon_read(0x28, OUT + 1)
     code += hwmon_write(0x47, 0x9F) + hwmon_read(0x29, OUT + 2) + hwmon_read(0x47, OUT + 3)
     emu = bios_emu.BiosEmulator(rom(code + HALT))
     emu.run(0xF000, 0xFFF0)
-    assert memory(emu, OUT, 4) == bytes((0x64, 150, 112, 0x9F))
+    assert memory(emu, OUT, 4) == bytes((0x64, 150, 112, 0x99))
+
+
+def test_a_monitor_is_found_by_its_address_register_and_raises_no_alarm() -> None:
+    # 48h is the chip's own SMBus address (MSI MS-6339 takes FFh for no monitor); ITE's alarms
+    # at 01h-03h are clear and its 0Ah holds the VID pins, 1.60 V
+    code = DS0 + b"".join(hwmon_read(i, OUT + k) for k, i in enumerate((0x48, 0x01, 0x02, 0x0A)))
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 4) == bytes((0x2D, 0, 0, 0x09))
 
 
 def test_an_ite_monitor_counts_its_fans_with_the_divisors_set() -> None:
