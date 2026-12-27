@@ -196,8 +196,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         cmos: bytes = bytes(fresh)
         cmos_hi: bytes | None = None
         serverworks = SERVERWORKS in rom  # (its POST's own table of CNB20 registers)
-        booted = False
-        for _ in range(4):  # some boards reset once early in POST (noted in the CMOS)
+        booted = mono = False
+        for _ in range(5):  # some boards reset once early in POST (noted in the CMOS)
             emu = bios_emu.BiosEmulator(
                 rom,
                 cmos=cmos,
@@ -212,6 +212,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 # (POST tests text memory if INT 10h stays in F000, with a count the APIC
                 # code left in EBX: over its own copy in the F000 shadow)
                 emu._video_rom(hook_int10=True)
+            if mono:  # (S821: on the 810's own graphics, whose video ROM is not in the BIOS)
+                emu.hooking_video_rom()
             if booted:
                 # POST went through without a pause: again with DEL pressed at its prompt.
                 # Supermicro 370SSE+ takes the VGA ROM lying at C0000 for an ISA card, does not
@@ -227,6 +229,9 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
+            if emu.on_mono_page() and emu.vga_card_rom is None and not mono:
+                mono = True
+                continue
             if emu.stopped_reason.startswith("booting") and not booted:
                 booted = True
                 continue

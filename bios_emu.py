@@ -2574,6 +2574,14 @@ class BiosEmulator:
         at = 0xC0000 - SHADOW_BASE
         self.rom_view = self.rom_view[:at] + empty + self.rom_view[at + 0x8000 :]
 
+    def hooking_video_rom(self) -> None:
+        """The video ROM that points INT 10h into itself, also behind the shadow RAM: some POSTs
+        change the shadow registers of C0000 before they call it."""
+        self._video_rom(hook_int10=True)
+        at = 0xC0000 - SHADOW_BASE
+        shown = bytes(self.uc.mem_read(0xC0000, 0x8000))
+        self.rom_view = self.rom_view[:at] + shown + self.rom_view[at + 0x8000 :]
+
     def _video_rom(self, hook_int10: bool = False) -> None:
         """A VGA card's ROM as POST finds it at C0000 (55AAh, 32 KB, checksum 0): its
         initialisation returns at once, as INT 10h is provided by the emulator; the fonts lie

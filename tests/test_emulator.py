@@ -78,6 +78,16 @@ def test_a_paced_key_after_a_stop_waits_for_new_looks_at_the_keyboard() -> None:
     assert bios_emu.IDLE_LOOKS - 1 <= looks < 3 * bios_emu.IDLE_LOOKS
 
 
+def test_the_hooking_video_rom_stays_behind_the_shadow_ram() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.hooking_video_rom()
+    shown = memory(emu, 0xC0000, 0x8000)
+    assert shown[:3] == b"\x55\xaa\x40" and sum(shown) % 256 == 0
+    at = 0xC0000 - bios_emu.SHADOW_BASE
+    assert emu.rom_view[at : at + 0x8000] == shown
+    assert len(emu.rom_view) == 0x40000
+
+
 def test_cmos_read_and_write() -> None:
     cmos = bytearray(128)
     cmos[0x30] = 0x42
