@@ -40,6 +40,7 @@ LIST_ENTER, LIST_DOWN = [0x1C, 0x9C], [0x50, 0xD0]
 MAX_LIST, MAX_LIST_DOWNS = 20, 40
 ARROW = ""
 F1, F2, DEL, ESC = [0x3B, 0xBB], [0x3C, 0xBC], [0x53, 0xD3], [0x01, 0x81]
+F2_PROMPT = b"Press F2 to enter SETUP"
 MAX_ENTRIES = 30  # Down presses before giving up on the cursor coming back
 # pages of the main menu, the pages they open and theirs (two left out Standard CMOS Features >
 # IDE Device Config > Primary IDE Master ... on 13 boards; 1.4 s more on s85div4l)
@@ -197,8 +198,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         cmos_hi: bytes | None = None
         # (their POST's own table of CNB20 registers, or the Grand Champion SL)
         serverworks = SERVERWORKS in rom or bios_emu.GRAND_CHAMPION in rom + hints
-        booted = mono = False
-        for _ in range(5):  # some boards reset once early in POST (noted in the CMOS)
+        booted = mono = f2 = False
+        for _ in range(6):  # some boards reset once early in POST (noted in the CMOS)
             emu = bios_emu.BiosEmulator(
                 rom,
                 cmos=cmos,
@@ -221,7 +222,7 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 # start the PCI card's and draws its setup into a monochrome card's memory
                 if emu.vga_card_rom is not None:
                     emu.no_video_rom()
-                emu.press_keys(DEL, when_text="DEL")
+                emu.press_keys(F2 if f2 else DEL, when_text="Press F2" if f2 else "DEL")
             if not emu.pci_devices:  # the POST would only wander about
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
@@ -235,6 +236,9 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 continue
             if emu.stopped_reason.startswith("booting") and not booted:
                 booted = True
+                continue
+            if emu.stopped_reason.startswith("booting") and not f2 and F2_PROMPT in rom + hints:
+                f2 = True  # (DEL changed nothing: P4S61 stops for a moment at this prompt)
                 continue
             if emu.stopped_reason != "reset":
                 break

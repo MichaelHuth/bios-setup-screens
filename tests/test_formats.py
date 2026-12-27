@@ -18,6 +18,7 @@ import award_cf_bug
 import award_emu_setup
 import award_menubar_setup
 import award_setup
+import bios_emu
 import bios_summary
 import hfjump_setup
 import intelexp_setup
@@ -879,3 +880,35 @@ def test_a_winbios_without_a_default_window_has_no_defaults_to_load() -> None:
     assert setup._default_window() is None  # (the third Tab is back at the first window)
     windows[2] = "Load Optimal Settings"
     assert setup._default_window() == (2, 1)
+
+
+def test_amibios_7_types_f2_where_del_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    typed: list[tuple[list[int], str]] = []
+
+    class Boots:
+        """An emulator whose POST boots each time without a pause."""
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.pci_devices, self.vga_card_rom = {(0, 0): b""}, None
+            self.stopped_reason = "booting (INT 19h)"
+
+        def use_processor(self, _signature: object) -> None: ...
+
+        def press_keys(self, keys: list[int], when_text: str = "") -> None:
+            typed.append((keys, when_text))
+
+        def run(self, *_at: int) -> Screen:
+            return Screen()
+
+        def on_mono_page(self) -> bool:
+            return False
+
+    monkeypatch.setattr(bios_emu, "BiosEmulator", Boots)
+    setup = object.__new__(ami7_setup.AmiBios7)
+    with pytest.raises(ValueError):
+        setup._start(bytes(0x10000), b"", False)
+    assert typed == [(ami7_setup.DEL, "DEL")]
+    typed.clear()
+    with pytest.raises(ValueError):
+        setup._start(bytes(0x10000), ami7_setup.F2_PROMPT, False)
+    assert typed == [(ami7_setup.DEL, "DEL"), (ami7_setup.F2, "Press F2")]

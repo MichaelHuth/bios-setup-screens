@@ -1718,7 +1718,7 @@ class BiosEmulator:
         self.smram_early: list[tuple[int, bytes, bytes]] = []
         # a "jmp $" with interrupts off where the hardware resets the PC (ASRock boot blocks
         # program the clock generator over the SMBus and wait for the reset that follows)
-        self.spin_resets = 0
+        self.spin_resets, self.spin_cmos = 0, b""  # (see _waits_for_reset)
         # floppy disk controller (765/82077) without disks: commands and results, the drives'
         # cylinders, IRQ 6 after reset, recalibrate and seek (POST tests the controller)
         self.fdc_cmd, self.fdc_results, self.fdc_pcn = [], [], [0, 0, 0, 0]
@@ -3131,6 +3131,11 @@ class BiosEmulator:
                 # outside SMM; Fujitsu-Siemens D1185's Phoenix copies code there and calls it)
                 smram = 0x70
                 is_open = cfg[0x70] >> 2 & 3 == 1
+            elif device in SIS_MUTIOL_HOSTS and key == (0, 0):
+                # SiS: 6Ah bit 4 opens the SMRAM (SiS 620 datasheet), bits 7-5 where it is: all
+                # set for A0000-BFFFF (P4S61's POST opens it so for its handler at B8000)
+                smram = 0x6A
+                is_open = cfg[0x6A] >> 4 == 0xF
             else:
                 is_open = smram is not None and bool(cfg[smram] & 0x40)
             if smram is not None and reg <= smram < reg + size and is_open != self.smram_open:
@@ -5578,6 +5583,16 @@ class BiosEmulator:
             for reg in (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX):
                 uc.reg_write(reg, 0)
             return 1
+        if leaf == 0x80000000 and not self.cpu_amd and not self.cpu_cyrix:
+            # an Intel processor answers with the highest leaf alone, the other registers 0
+            # (AMD's with its vendor, as Unicorn does): AMIBIOS 7 on the SiS 645 stores through
+            # the BX it had before, which then wrote into its runtime code
+            for reg, value in zip(
+                (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX),
+                (0x80000008 if self.cpu_brand is None else 0x80000004, 0, 0, 0),
+            ):
+                uc.reg_write(reg, value)
+            return 1
         if self.cpu_brand is None:
             return 0
         if self.cpu_p4_signature and leaf == 2 and not self.cpu_amd:
@@ -6380,13 +6395,23 @@ class BiosEmulator:
     def _waits_for_reset(self) -> bool:
         """The program spins on "jmp $" (EB FE) or "loop $" (E2 FE) with interrupts off, before
         POST's first restarts: only a hardware reset ends that (MSI MS-6119's boot block, with
-        an empty CMOS, notes the CPU ratio there and resets the PC through a chipset pin)."""
-        if self.spin_resets >= 2 or self.uc.reg_read(UC_X86_REG_EFLAGS) & 0x200:
+        an empty CMOS, notes the CPU ratio there and resets the PC through a chipset pin). A
+        third and later time only while the program gets on, that is, notes something else in
+        the CMOS each time (P4S61's sets its clock generator in six steps, one per start)."""
+        if self.uc.reg_read(UC_X86_REG_EFLAGS) & 0x200 or (
+            self.spin_resets >= 2
+            and (self.spin_resets >= 8 or self._cmos_notes() == self.spin_cmos)
+        ):
             return False
         try:
             return bytes(self.uc.mem_read(self._code_address(), 2)) in (b"\xeb\xfe", b"\xe2\xfe")
         except UcError:
             return False
+
+    def _cmos_notes(self) -> bytes:
+        """The CMOS without the running time and the clock's own registers (P4S61 counts its
+        steps in 06h, the day of the week)."""
+        return bytes(self.cmos[5:0x0A] + self.cmos[0x0E:])
 
     def _rtc_seconds(self) -> int:
         """The clock's seconds (BCD): they advance as they are read, by 1 per 20 reads."""
@@ -6833,6 +6858,7 @@ class BiosEmulator:
                     break
                 if remaining <= 0 and self._waits_for_reset():
                     self.spin_resets += 1
+                    self.spin_cmos = self._cmos_notes()
                     self._cpu_reset()  # (memory and CMOS kept: the flag that the clock is set)
                     remaining, pc = self.max_instructions, 0xFFFF0
                     continue

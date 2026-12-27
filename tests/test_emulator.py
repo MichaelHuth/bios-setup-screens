@@ -1588,3 +1588,38 @@ def test_a_piix_lets_writes_through_to_the_flash_only_with_4eh_bit_2() -> None:
     south[0x4E] = 0x77
     emu._intel_flash_write(0, 0x90)
     assert memory(emu, 0xFFFE0000, 2) == b"\x89\x94"
+
+
+@pytest.mark.parametrize("amd", [False, True])
+def test_an_intel_cpu_answers_cpuid_80000000h_with_the_highest_leaf_alone(amd: bool) -> None:
+    from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX
+
+    emu = bios_emu.BiosEmulator(rom(b"\x66\xb8\x00\x00\x00\x80\x0f\xa2" + HALT))
+    emu.cpu_amd = amd  # mov eax,80000000h ; cpuid ; hlt
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.reg_read(UC_X86_REG_EAX) >= 0x80000004
+    others = [emu.uc.reg_read(r) for r in (UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX)]
+    assert amd or others == [0, 0, 0]  # (SiS 645 AMIBIOS 7 stores through BX after it)
+
+
+def test_a_sis_645_era_host_opens_its_smram_with_6ah() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x800C] = struct.pack("<HHHHHH", 0x1039, 0x0661, 0x1039, 0x0963, 0x1106, 0x0686)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    _pci_byte(emu, 0x6A, 0xF9)
+    assert emu.smram_open and emu.smram_pending
+    _pci_byte(emu, 0x6A, 0xE9)
+    assert not emu.smram_open
+
+
+@pytest.mark.parametrize("steps, reason", [(6, "halted"), (0, "instruction limit reached")])
+def test_a_wait_for_a_reset_goes_on_while_the_cmos_notes_progress(steps: int, reason: str) -> None:
+    # CMOS 06h counts the starts up to "steps": cmp al,steps ; jae end ; inc it ; jmp $
+    count = b"\xb0\x06\xe6\x70\xe4\x71\x3c" + bytes([steps or 0xFF]) + b"\x73\x06"
+    note = b"\xfe\xc0\xe6\x71" if steps else b"\x90\x90\xe6\x71"  # (without steps: the same)
+    emu = bios_emu.BiosEmulator(rom(b"\xfa" + count + note + b"\xeb\xfe" + HALT))
+    emu.max_instructions = 20_000
+    emu.cmos[6] = 0
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == reason
+    assert emu.cmos[6] == steps
