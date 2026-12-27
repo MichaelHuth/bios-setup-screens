@@ -708,6 +708,12 @@ PIIX4_GPI = 0x0202
 FLASH_COMMANDS = (0xAA, 0x55, 0x80, 0x90, 0xA0, 0xF0)  # (JEDEC: see _flash_write)
 # a chipset with its registers at F2h (index) and F3h, as ACC Micro's: their read routine
 ACC_PORTS = (b"\xeb\x00\xe6\xf2\xeb\x00\xe4\xf3", b"\xe6\xf2\xe4\xf3")
+# Intel's 28F001BX-T, a 128 KB flash chip of 1992-97 with its parameter block for the ESCD at
+# 1D000h: AMI's boot block identifies it, and finds its module chain below that block then
+# (romo130; without an answer it looks for the chain below 1E000h, where nothing is)
+INTEL_FLASH_ID = b"\x89\x94"
+# the PIIX, PIIX3 and PIIX4, whose 4Eh bit 2 lets writes through to the BIOS chip
+PIIX_IDS = (b"\x86\x80\x2e\x12", b"\x86\x80\x00\x70", b"\x86\x80\x10\x71")
 # an ICH's status registers in the PM I/O space: PM1, GPE0, SMI and TCO
 PM_STATUS = (0, 1, 0x28, 0x29, 0x2A, 0x2B, 0x34, 0x35, 0x64, 0x65, 0x66, 0x67)
 # the south bridges with their GPI inputs at 48h-4Bh of the PM I/O space
@@ -1531,6 +1537,7 @@ class BiosEmulator:
     prefetched: tuple[int, bytes, bytes] | None
     hw_keys: list[int]
     irq_hook: int | None
+    intel_flash_shown: int | None  # where the chip shows a register instead of its contents
 
     def __init__(
         self,
@@ -1931,6 +1938,8 @@ class BiosEmulator:
         self.bank_shown = len(full_rom) // 0x20000 - 1
         self.bank_index, self.bank_regs = 0, bytearray(b"\xff" * 256)
         self.a16_switch = len(rom) == 0x20000 and A16_SWITCH in rom  # (see A16_SWITCH)
+        self.intel_flash = len(rom) == 0x20000 == len(full_rom) and b"AMIBIOSC" in rom
+        self.intel_flash_command, self.intel_flash_shown = 0, None
         self.scat_regs = bytearray(b"\xff" * 256)
         self.scat_regs[0x40], self.scat_regs[0x45], self.scat_regs[0x48] = 1, 0x37, 0xC0
         self.cr0_at_reset = 0  # (set by a driver whose POST checks it: chips_setup)
@@ -2929,6 +2938,10 @@ class BiosEmulator:
         x555h, 55h to x2AAh, a command to x555h) change nothing in it: as data they spoiled
         the ROM that POST copies to RAM (821LR: F0h in a setup module, which then unpacked
         over its own stack). A byte to program, and anything else, is stored."""
+        if self.intel_flash:
+            if size == 1 and addr >= 0xFFFE0000:
+                self._intel_flash_write(addr - 0xFFFE0000, value & 0xFF)
+            return True
         data = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
         if self.flash_program:
             self.flash_program = False
@@ -2972,7 +2985,54 @@ class BiosEmulator:
             self.shadow[off : off + size] = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
             self.shadow_used[block] = True
             self.shadow_newer[block] = True
+        elif self.intel_flash and addr >= 0xE0000 and size == 1 and not self._reads_ram(block):
+            self._intel_flash_write(addr - 0xE0000, value & 0xFF)
         return True  # the visible ROM (or read-only RAM) keeps its contents
+
+    def _intel_flash_write(self, at: int, value: int) -> None:
+        """A command cycle of Intel's 28F001BX-T at an offset in the chip (datasheet 290406):
+        90h shows the maker and the type at its start, 70h the status (ready, no error), FFh its
+        contents; 20h and D0h erase a block, 40h or 10h and a byte program it. Only the two
+        4 KB parameter blocks change (AMI's POST stores its ESCD in the one at 1D000h and waits
+        for the status): the main block and the locked boot block hold the BIOS. (pci58pl
+        writes at 0D000h, where its image has code: it may switch A16 for that.)"""
+
+        def show(start: int, data: bytes) -> None:
+            """What the CPU reads: below 4 GB, and at E0000-FFFFF where that is not RAM."""
+            self.uc.mem_write(0xFFFE0000 + start, data)
+            for i, byte in enumerate(data):
+                if not self._reads_ram(8 + (start + i >> 14)):
+                    self.uc.mem_write(0xE0000 + start + i, bytes([byte]))
+
+        def store(start: int, data: bytes) -> None:
+            view = 0x20000 + start
+            self.rom_view = self.rom_view[:view] + data + self.rom_view[view + len(data) :]
+            show(start, data)
+
+        south = self.pci_devices.get((7, 0), b"")
+        if bytes(south[0:4]) in PIIX_IDS and not south[0x4E] & 0x04:
+            return  # (writes do not reach the chip: a memory test at F00FA before DRAM is there)
+        before, self.intel_flash_command = self.intel_flash_command, value
+        if self.intel_flash_shown is not None:  # (the contents again where it showed a register)
+            old = self.intel_flash_shown
+            show(old, self.rom_view[0x20000 + old : 0x20000 + old + 2])
+            self.intel_flash_shown = None
+        shown, parameters = b"", 0x1C000 <= at < 0x1E000
+        if before in (0x10, 0x40):
+            self.intel_flash_command, shown = 0, b"\x80"
+            if parameters:
+                store(at, bytes([self.rom_view[0x20000 + at] & value]))
+        elif before == 0x20 and value == 0xD0:
+            shown = b"\x80"
+            if parameters:
+                store(at & 0x1F000, b"\xff" * 0x1000)
+        elif value == 0x70:
+            shown = b"\x80"
+        elif value == 0x90:
+            at, shown = 0, INTEL_FLASH_ID
+        if shown:
+            show(at, shown)
+            self.intel_flash_shown = at
 
     def _pci_config(self) -> bytearray | None:
         """Configuration space addressed through port CF8h (bus 0 only), None if no device."""

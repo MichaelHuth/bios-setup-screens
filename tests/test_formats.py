@@ -864,3 +864,18 @@ def test_tabbed_amibios7_opens_entries_below_the_panel(monkeypatch: pytest.Monke
     out: list = []
     setup._open_submenus(0, [], "Advanced", page, out, 1)
     assert [title for title, _, _ in out] == ["Advanced (2)", "Advanced > Video Configuration"]
+
+
+def test_a_winbios_without_a_default_window_has_no_defaults_to_load() -> None:
+    windows = ["Set Date, Time", "Change Password", "Detect Hard Disk"]
+    setup = object.__new__(winbios_setup.WinBios)
+
+    def capture(keys: list) -> tuple[Screen, str]:
+        screen = Screen()
+        screen.write(0, 24, windows[len(keys) % len(windows)].encode(), 0x07)
+        return screen, "waiting for a key"
+
+    setup.capture = capture  # type: ignore[method-assign, assignment]
+    assert setup._default_window() is None  # (the third Tab is back at the first window)
+    windows[2] = "Load Optimal Settings"
+    assert setup._default_window() == (2, 1)

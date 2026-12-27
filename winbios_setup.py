@@ -295,7 +295,7 @@ class WinBios:
             emu.hw_keys = []
         emu.stopped_reason = ""
         self.emu, self.start = emu, emu.snapshot()
-        self.has_failsafe = False
+        self.has_failsafe, self.has_defaults = False, True
 
     def capture(self, keys: list) -> tuple[Screen, str]:
         """The screen after pressing keys (names from SCANCODES) from setup's start."""
@@ -312,14 +312,18 @@ class WinBios:
             screen = emu.resume()
         return screen, emu.stopped_reason
 
-    def _default_window(self) -> tuple[int, int]:
+    def _default_window(self) -> tuple[int, int] | None:
         """Tab presses from the Setup window to the Default window, and which of its icons
         (Original 0, Optimal 1, Fail-safe 2) has the focus there: read from the help line
         (syl586: two Tabs, on Optimal; DEFAULT_WINDOW's three would open Security's
-        password dialog)."""
+        password dialog). None without that window: the Tabs come back to the first one before
+        (romo130: Setup, Password and Utility)."""
+        first_help = (plain_text(self.capture([])[0]).splitlines() or [""])[-1]
         for n in range(1, 4):
             screen, _ = self.capture(["tab"] * n)
             last = (plain_text(screen).splitlines() or [""])[-1]
+            if last == first_help and last:
+                return None
             for first, mark in enumerate(
                 ("Restore Old Setup Values", "Load Optimal", "Load Fail-safe")
             ):
@@ -342,8 +346,14 @@ class WinBios:
         main, reason = self.capture([])
         self.has_failsafe = "Fail-safe" in plain_text(main)
         prefix, focus = [], 0
-        if defaults == "setup" or (defaults == "bios" and self.has_failsafe):
-            window, first = self._default_window()
+        default_window = (
+            self._default_window()
+            if defaults == "setup" or (defaults == "bios" and self.has_failsafe)
+            else None
+        )
+        self.has_defaults = default_window is not None
+        if default_window is not None:
+            window, first = default_window
             rights = (1 if defaults == "setup" else 2) - first  # Original, Optimal, Fail-safe
             moves = ["right"] * rights if rights >= 0 else ["left"] * -rights
             prefix = ["tab"] * window + moves + ["enter", "right", "enter"]

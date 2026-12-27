@@ -3114,7 +3114,9 @@ def _winbios_screens(path: Path, rom: bytes, pages: str | None, defaults: str, c
     screens = bios.screens(defaults, color)
     titles = [t for t, _, _ in screens[1:]]
     chosen = _chosen_pages(pages, len(titles))
-    if defaults == "setup":
+    if defaults == "setup" and not bios.has_defaults:
+        values = "those after POST with cleared CMOS (this setup has no Default window)"
+    elif defaults == "setup":
         values = "the Optimal defaults"
     elif bios.has_failsafe:
         values = "the Fail-safe defaults"

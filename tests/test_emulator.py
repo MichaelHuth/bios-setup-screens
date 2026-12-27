@@ -1520,3 +1520,52 @@ def test_a_sis_5600_board_shadows_per_16_kb_and_sizes_its_dimm_in_bank_0() -> No
     assert read(0x1000) == b"\0\0"
     _pci_byte(emu, 0x60, 0x04)
     assert read(0) == b"\xff\xff"  # EDO: the DIMM is SDRAM
+
+
+def _flash_board(south: bytes = b"") -> bios_emu.BiosEmulator:
+    image = bytearray(b"\x5a" * 0x10000 + rom(HALT))
+    image[0x100:0x108] = b"AMIBIOSC"
+    image[0x1D000:0x1E000] = bytes(0x1000)  # the parameter block
+    if south:
+        image[0x200:0x204] = south
+    return bios_emu.BiosEmulator(bytes(image))
+
+
+@pytest.mark.parametrize("base", [0xE0000, 0xFFFE0000])
+def test_an_intel_flash_chip_shows_its_id_and_programs_its_parameter_block(base: int) -> None:
+    emu = _flash_board()
+    emu.pam_valid, emu.pci_used, emu.pam = True, True, bytearray(7)  # (reads from the ROM)
+
+    def write(at: int, value: int) -> None:
+        if base < 0x100000:
+            emu._shadow_write(emu.uc, 0, base + at, 1, value, None)
+        else:
+            emu._flash_write(emu.uc, 0, base + at, 1, value, None)
+
+    write(0, 0x90)
+    assert memory(emu, base, 2) == b"\x89\x94"
+    write(0, 0xFF)
+    assert memory(emu, base, 2) == b"\x5a\x5a"
+    for value in (0x20, 0xD0, 0x70):
+        write(0x1D000, value)
+        assert value == 0x20 or memory(emu, base + 0x1D000) == b"\x80"  # ready
+    write(0x1D000, 0xFF)
+    assert memory(emu, base + 0x1D000, 0x1000) == b"\xff" * 0x1000
+    write(0x1D001, 0x40)
+    write(0x1D001, 0x12)
+    write(0x1D001, 0xFF)
+    assert memory(emu, base + 0x1D000, 3) == b"\xff\x12\xff"
+    for value in (0x20, 0xD0, 0xFF):  # the main block holds the BIOS: not erased
+        write(0x0D000, value)
+    assert memory(emu, base + 0x0D000, 0x1000) == b"\x5a" * 0x1000
+
+
+def test_a_piix_lets_writes_through_to_the_flash_only_with_4eh_bit_2() -> None:
+    emu = _flash_board(struct.pack("<HH", 0x8086, 0x7000))
+    south = emu.pci_devices[(7, 0)]
+    south[0x4E] = 0x73  # (a memory test writes 90h at F00FA before that)
+    emu._intel_flash_write(0x100FA, 0x90)
+    assert memory(emu, 0xFFFE0000, 2) == b"\x5a\x5a"
+    south[0x4E] = 0x77
+    emu._intel_flash_write(0, 0x90)
+    assert memory(emu, 0xFFFE0000, 2) == b"\x89\x94"
