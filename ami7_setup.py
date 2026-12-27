@@ -196,6 +196,7 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         cmos: bytes = bytes(fresh)
         cmos_hi: bytes | None = None
         serverworks = SERVERWORKS in rom  # (its POST's own table of CNB20 registers)
+        booted = False
         for _ in range(4):  # some boards reset once early in POST (noted in the CMOS)
             emu = bios_emu.BiosEmulator(
                 rom,
@@ -211,6 +212,13 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 # (POST tests text memory if INT 10h stays in F000, with a count the APIC
                 # code left in EBX: over its own copy in the F000 shadow)
                 emu._video_rom(hook_int10=True)
+            if booted:
+                # POST went through without a pause: again with DEL pressed at its prompt.
+                # Supermicro 370SSE+ takes the VGA ROM lying at C0000 for an ISA card, does not
+                # start the PCI card's and draws its setup into a monochrome card's memory
+                if emu.vga_card_rom is not None:
+                    emu.no_video_rom()
+                emu.press_keys(DEL, when_text="DEL")
             if not emu.pci_devices:  # the POST would only wander about
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
@@ -219,6 +227,9 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
+            if emu.stopped_reason.startswith("booting") and not booted:
+                booted = True
+                continue
             if emu.stopped_reason != "reset":
                 break
             cmos, cmos_hi = bytes(emu.cmos), bytes(emu.cmos_hi)

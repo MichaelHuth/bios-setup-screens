@@ -743,6 +743,24 @@ def test_flash_commands_leave_the_rom_as_it_is() -> None:
     assert memory(emu, 0xFFFF1234) == b"\xaa"
 
 
+def test_a_loop_waiting_for_the_timers_handler_ends_without_the_timer() -> None:
+    main = bytearray(DS0 + b"\xc6\x06" + struct.pack("<HB", OUT, 0))  # mov byte [OUT],0
+    vector_at = len(main)
+    main += set_vector(8, 0)
+    main += b"\xb0\xfe\xe6\x21"  # mov al,FEh ; out 21h,al (IRQ 0 only)
+    loop = len(main)
+    main += b"\xfb\x80\x3e" + struct.pack("<HB", OUT, 2)  # sti ; cmp byte [OUT],2
+    main += b"\x75" + bytes(((loop - (len(main) + 2)) & 0xFF,))  # jne loop
+    main += HALT
+    handler = b"\x50\xfe\x06" + struct.pack("<H", OUT) + b"\xb0\x20\xe6\x20\x58\xcf"
+    # (push ax ; inc byte [OUT] ; mov al,20h ; out 20h,al ; pop ax ; iret)
+    struct.pack_into("<H", main, vector_at + 4, CODE_AT + len(main))
+    emu = bios_emu.BiosEmulator(rom(bytes(main) + handler), max_instructions=20_000_000)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert memory(emu, OUT) == b"\x02"
+
+
 @pytest.mark.parametrize("spin", [b"\xeb\xfe", b"\xe2\xfe"])  # jmp $ ; loop $
 def test_a_spin_with_interrupts_off_ends_in_a_reset(spin: bytes) -> None:
     code = DS0 + b"\xfe\x06" + struct.pack("<H", OUT)  # inc byte [OUT]
@@ -763,6 +781,16 @@ def test_a_vt8233s_input_pins_read_high() -> None:
     emu.io_bases.clear()
     assert emu._in(emu.uc, 0x4048, 4, None) == 0xFFFFFFFF
     assert emu._in(emu.uc, 0x404C, 1, None) == 0
+
+
+def test_text_on_the_monochrome_page_in_mode_3_is_noticed() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.video_mode = 3
+    assert not emu.on_mono_page()
+    emu.uc.mem_write(bios_emu.MDA_VRAM, b"M\x07D\x07A\x07")
+    assert emu.on_mono_page()
+    emu.uc.mem_write(bios_emu.VRAM, b"V\x07G\x07A\x07")
+    assert not emu.on_mono_page()
 
 
 def test_mode_7_is_read_from_the_monochrome_page() -> None:

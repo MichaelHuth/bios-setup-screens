@@ -164,7 +164,8 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         # does not take: Gigabyte 6CMC7's POST stops with error 09h)
         host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
         ram_mb = 64 if bytes(host[0:4]) in RAM64_IDS else 16
-        for _ in range(5):  # some boards reset early in POST (Zida LX98: after setting the
+        mono = False
+        for _ in range(7):  # some boards reset early in POST (Zida LX98: after setting the
             # CPU ratio in the CMOS): POST again with the CMOS they left. One that boots
             # without an error pause: again, with DEL tapped once POST offers it
             emu = bios_emu.BiosEmulator(
@@ -181,8 +182,12 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 emu.max_instructions = 500_000_000
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
+            if mono:
+                emu._video_rom(hook_int10=True)
             screen = emu.run(0xF000, 0xFFF0)
-            if (
+            if emu.on_mono_page() and not mono:
+                mono = True  # (a9622d; its setup has no colours there to find the cursor by)
+            elif (
                 ram_mb == 64
                 and bytes(host[0:4]) in I810_IDS
                 and emu.stopped_reason == "instruction limit reached"

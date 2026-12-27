@@ -104,6 +104,9 @@ FONT_PLANE = 0xA0000  # fonts loaded into plane 2: 32 bytes per character
 SHADOW_BASE = 0xC0000
 ALI_P54C = b"PCI/ISA P54C BIOS"  # (Acer: see _ali_pam)
 TIMER_SLICE = 500_000  # instructions between two timer interrupts (with timer_irq)
+# without timer_irq: slices spent in one loop that only an interrupt can end (_tick_wait) before
+# it gets timer ticks, and the instructions between two of them then
+TICK_WAIT_SLICES, TICK_WAIT_SLICE = 3, 20_000
 # refresh toggles (port 61h bit 4, one per 15 us) in one 55 ms timer tick: a POST counting them
 # between two timer interrupts expects about 1820 cycles (Award 286: "REFRESH TIMING ERROR")
 REFRESH_PER_TICK = 3640
@@ -170,7 +173,7 @@ PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
-VGA_CARD_HOSTS = {0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
+VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
 VGA_CARD = (2, 0, 0x1234, 0x1111)
 DDR_HOSTS = {0x2560, 0x2570, 0x2578}
 # read-only strap bits: device ID -> {register: (mask, value)} (845G/GE/PE: DRC bits 1-0 tell
@@ -830,6 +833,13 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     return devices
 
 
+def _count(rom: bytes, device: int) -> int:
+    """How often the ROM holds an Intel device's ID, in either order of the two words."""
+    return rom.count(struct.pack("<HH", 0x8086, device)) + rom.count(
+        struct.pack("<HH", device, 0x8086)
+    )
+
+
 def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     """Configuration spaces of the chipset devices the ROM's code refers to: for Intel at most
     one host bridge and one ISA/LPC bridge (with its IDE function), or a SiS or UMC chipset."""
@@ -876,9 +886,12 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
             found.setdefault((1, 0), (0x1131, 0x060400))
     if found.get((31, 0), (0,))[0] in (0x2410, 0x2420) and _named(rom, 0x8086, 0x2440):
         # the ICH2 named beside the ICH/ICH0 (generic tables): the ICH2's board, and with the
-        # 815's graphics (1132h) named an 815 host (Tiga T-815E)
+        # 815's graphics (1132h) named an 815 host (Tiga T-815E), also in place
+        # of an 810 host that is not named more often than the 815's (Supermicro 370SSE+)
         found[(31, 0)] = (0x2440, 0x060100)
         if _named(rom, 0x8086, 0x1132):
+            if _count(rom, 0x1130) >= _count(rom, found.get((0, 0), (0x1130,))[0]):
+                found.pop((0, 0), None)
             found.setdefault((0, 0), (0x1130, 0x060000))
             found.setdefault((1, 0), (0x1131, 0x060400))
     if (31, 0) in found:  # an ICH board: PIIX IDs elsewhere in the ROM are generic tables
@@ -1409,6 +1422,7 @@ class BiosEmulator:
         # which breaks some memory tests. timer_slice: those instructions (a shorter tick for
         # a POST whose handler waits for the next tick in a short loop: AMI's 1987-88 PIC test)
         self.timer_irq, self.timer_slice = timer_irq, TIMER_SLICE
+        self.tick_waits: set[int] = set()  # the loops _tick_wait found
         rom = _boot_sum_skipped(rom)
         full_rom = rom[-0x100000:]  # the whole flash chip is seen at the top of the 4 GB space
         # a BIOS of 1996 or later by its date at F000:FFF5 ("mm/dd/yy"): 20h written to CMOS
@@ -2521,6 +2535,13 @@ class BiosEmulator:
                 at = block * 0x4000
                 self.uc.mem_write(SHADOW_BASE + at, self.rom_view[at : at + 0x4000])
         _flush_tb(self.uc)
+
+    def no_video_rom(self) -> None:
+        """Nothing at C0000 at the start: POST copies the PCI VGA card's ROM there itself."""
+        empty = bytes(0x8000)
+        self.uc.mem_write(0xC0000, empty)
+        at = 0xC0000 - SHADOW_BASE
+        self.rom_view = self.rom_view[:at] + empty + self.rom_view[at + 0x8000 :]
 
     def _video_rom(self, hook_int10: bool = False) -> None:
         """A VGA card's ROM as POST finds it at C0000 (55AAh, 32 KB, checksum 0): its
@@ -3747,7 +3768,7 @@ class BiosEmulator:
         if intno in (0x13, 0x14, 0x15, 0x17) and self._deliver(uc, intno):
             return
         # (the tick of the ROM's own INT 08h: ServerWorks' POST shows its logo from there)
-        if intno == 0x1C and self.timer_irq and self._deliver(uc, intno):
+        if intno == 0x1C and (self.timer_irq or self.tick_waits) and self._deliver(uc, intno):
             return
         if intno == 0x1A and ah == 0xB1:  # PCI BIOS: the ROM's own services (Fujitsu-Siemens
             if self._deliver(uc, intno):  # D1185 looks for its audio device by class until
@@ -6147,6 +6168,39 @@ class BiosEmulator:
             self.pit0_running = False
         self._raise_irq0()
 
+    def _tick_wait(self) -> int:
+        """The address of the loop the program is in, if it only looks at memory with interrupts
+        on and IRQ 0 or the clock's IRQ 8 let through ("sti / cmp byte [m],n / je $-7"): a wait
+        for the interrupt's handler (Supermicro 370SSE+; 3388-1 tests both). Else 0."""
+        uc = self.uc
+        if (
+            not uc.reg_read(UC_X86_REG_EFLAGS) & 0x200
+            or uc.reg_read(UC_X86_REG_CR0) & 1
+            or self.pic_mask & 1
+            and (self.pic_mask & 4 or self.pic2_mask & 1 or not self.cmos[0x0B] & 0x40)
+        ):
+            return 0
+        at = pc = self._code_address()
+        looks = False
+        for _ in range(8):  # from here to the jump back, and round to here again
+            insn = next(self.disasm.disasm(bytes(uc.mem_read(at, 16)), at), None)
+            if insn is None:
+                return 0
+            name = insn.mnemonic
+            if name in ("cmp", "test") and "[" in insn.op_str:
+                looks = True
+            elif name.startswith("j") and insn.op_str.startswith("0x"):
+                target = int(insn.op_str, 16)
+                if pc - 24 <= target <= at and name != "jcxz":
+                    at = target
+                    if looks and target <= pc:
+                        return target
+                    continue
+            elif name not in ("sti", "nop", "pause"):
+                return 0
+            at += insn.size
+        return 0
+
     def _raise_irq0(self) -> None:
         self.irq0_pending, self.refresh_toggles = True, 0
         self._want_hook("irq0_hook")
@@ -6212,11 +6266,14 @@ class BiosEmulator:
         timer.start()
         try:
             remaining, pc = self.max_instructions, begin
+            wait_at, waited = 0, 0  # (see _tick_wait)
             while True:
                 # (slices also without the timer: a chunk that ends early with no flag - a
                 # HLT, a double fault - is charged at most one slice, not the whole rest of
                 # the budget)
                 count = min(self.timer_slice, remaining)
+                if waited >= TICK_WAIT_SLICES:
+                    count = min(count, TICK_WAIT_SLICE)
                 if time_up.is_set():
                     self.stopped_reason = self.stopped_reason or "time limit reached"
                     if (hits := time_limits_hit.get()) is not None:
@@ -6345,6 +6402,19 @@ class BiosEmulator:
                     break
                 if self.timer_irq:
                     self._timer_irq()
+                elif loop := self._tick_wait():
+                    waited = waited + 1 if loop == wait_at else 1
+                    wait_at = loop
+                    if waited >= TICK_WAIT_SLICES or loop in self.tick_waits:
+                        waited = TICK_WAIT_SLICES
+                        self.tick_waits.add(loop)
+                        if self.cmos[0x0B] & 0x40:
+                            self.rtc_pending = True
+                        if not self.pic_mask & 1:
+                            self.irq0_pending = True
+                        self._want_hook("irq0_hook")
+                else:
+                    waited = 0
                 pc = self._code_address()
         except Stop:
             self._remove_retired_hooks()
@@ -6417,6 +6487,15 @@ class BiosEmulator:
             screen = self.screen()
             if screen.text().strip():
                 self.post_screen = screen
+
+    def on_mono_page(self) -> bool:
+        """The program drew its screen in a monochrome card's memory, though mode 7 is not set:
+        POST took the PC for one without a VGA card (INT 10h still pointed into F000)."""
+        return (
+            self.video_mode in (0, 1, 2, 3)
+            and not _has_text(self.uc.mem_read(VRAM, COLS * ROWS * 2))
+            and _has_text(self.uc.mem_read(MDA_VRAM, COLS * ROWS * 2))
+        )
 
     def screen(self) -> Screen:
         if self.video_mode in PLANAR_MODES:
