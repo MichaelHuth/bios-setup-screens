@@ -1391,6 +1391,10 @@ PORT92_WAIT = bytes.fromhex("e492a88074fa")
 # "in al,94h / and al,F7h": shows the lower half of the flash chip (see _flash_half)
 FLASH_HALF = bytes.fromhex("e49424f7")
 
+# Phoenix on a VLSI SCAMP: from its table of the sizes found in banks 0 to 3 (2 bits each),
+# the memory configuration for them and the memory's size in 64 KB
+SCAMP_BANKS = bytes.fromhex("0f090001300a8000f00b0001")
+
 # a server's name in PhoenixBIOS 4.0's multiprocessor table: Micron's own chipset
 SAMURAI = b"MICRON  SAMURAI"
 # Siemens Nixdorf's flash of 256 or 512 KB, of which the CPU sees one bank of 128 KB: the boot
@@ -1733,6 +1737,8 @@ class BiosEmulator:
         # it never reached 9 and sized the memory for ever). Only 4: with 3, 5 and 13h read
         # back too the Commodore PC 50 counted 32 MB on its board instead of 1 MB
         self.ec_regs: dict[int, int] = {}
+        # VLSI SCAMP: the memory configuration (register 3 bits 0-3), as POST sizes the banks
+        self.scamp, self.scamp_mode = SCAMP_BANKS in rom, 0
         # I/O bases taken from configuration registers, looked up on every port access: kept
         # until a configuration write or the next slice (code here may set registers too)
         self.io_bases: dict[str, Any] = {}
@@ -2285,6 +2291,8 @@ class BiosEmulator:
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
         if self.champion:
             self.uc.hook_add(UC_HOOK_MEM_WRITE, self._mirrored_write, None, self.ram_top, 0xFFFFFFF)
+        if self.scamp:
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self._scamp_write, None, 0, 0x1FFF)
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
             self.pci_used = True
@@ -4112,6 +4120,15 @@ class BiosEmulator:
                 self.shadow_newer[b] = True
         self.pam_valid, self.pci_used = False, False
         self.pam_off_pending, self.pam_gone = True, self.keep_rom
+
+    def _scamp_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """VLSI SCAMP, banks 0 and 1 taken for 8 MB each (mode 9) while they hold 2 MB: these
+        leave address bit 12 out, so what is written is seen 4 KB on too."""
+        if self.scamp_mode == 9 and self.ram_top == 0x400000:
+            data = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
+            uc.mem_write(addr ^ 0x1000, data)
 
     def _mirrored_write(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -6196,6 +6213,9 @@ class BiosEmulator:
             self.ec_index = None
             self._e000_rom(value & 0xFF)
             return
+        if port == 0xED and size == 1 and self.ec_index == 3 and self.scamp:
+            self.scamp_mode = value & 0x0F
+            self._dram_row0(self.scamp_mode not in (0x0A, 0x0B))  # (only banks 2 and 3: empty)
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
         if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):

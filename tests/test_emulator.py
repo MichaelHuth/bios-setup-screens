@@ -2320,3 +2320,21 @@ def test_necs_auto_setup_can_be_missing_from_the_file() -> None:
     whole = b"Auto Setup Summary".ljust(0x10000, b"\0") + post
     assert not phoenix_old_setup.auto_setup_missing(whole)
     assert phoenix_old_setup.is_old_phoenix(whole)
+
+
+def test_a_vlsi_scamp_shows_which_banks_hold_memory() -> None:
+    # POST's probe: 5555h at 0, AAAAh at 1000h, then address 0 again, in one memory configuration
+    def probe(mode: int, ram_mb: int) -> bytes:
+        code = DS0 + b"\xb0\x03\xe6\xec\xb0" + bytes((mode,)) + b"\xe6\xed"
+        code += b"\xb8\x55\x55\xa3\x00\x00\xf7\xd0\xa3\x00\x10\xa1\x00\x00\x89\xc3"
+        code += b"\xb0\x03\xe6\xec\xb0\x05\xe6\xed"  # (banks 0 and 1 of 2 MB each)
+        code += b"\x89\x1e" + struct.pack("<H", OUT) + HALT
+        image = bytearray(rom(code))
+        image[0x9000 : 0x9000 + len(bios_emu.SCAMP_BANKS)] = bios_emu.SCAMP_BANKS
+        emu = bios_emu.BiosEmulator(bytes(image), ram_mb=ram_mb)
+        emu.run(0xF000, 0xFFF0)
+        return memory(emu, OUT, 2)
+
+    assert probe(0x09, 4) == b"\xaa\xaa"  # 2 MB banks taken for 8 MB: seen again 4 KB on
+    assert probe(0x09, 16) == b"\x55\x55"  # two banks of 8 MB
+    assert probe(0x0B, 4) == b"\xff\xff"  # only banks 2 and 3: empty
