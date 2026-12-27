@@ -828,6 +828,40 @@ def test_a_bios_for_cyrix_processors_alone_finds_one() -> None:
     assert memory(emu, OUT, 5) == b"Cyri\x1b"  # (a Cx486DX2)
 
 
+def hiflex_page(rows: list[bytes], cursor: int, bar: int = 48) -> Screen:
+    """A Hi-Flex page of 20 rows with a help panel, whose list is scrolled to the cursor."""
+    screen, top = Screen(80, 25), max(0, cursor - 19)
+    for r in range(20):
+        line = rows[top + r] if top + r < len(rows) else b""
+        screen.chars[4 + r][2 : 2 + len(line)] = line
+        screen.chars[4 + r][bar] = 0xB3
+        screen.attrs[4 + r][2:40] = bytes((0x71 if top + r == cursor else 0x17,)) * 38
+        screen.chars[4 + r][bar - 2] = 0xB0 + (r + cursor) % 3  # (a scroll bar)
+    screen.chars[4][60:67] = b"Help %02d" % (cursor % 100)
+    return screen
+
+
+@pytest.mark.parametrize("length, screens", [(12, 1), (20, 1), (21, 2), (33, 2), (57, 3)])
+@pytest.mark.parametrize("wraps", [False, True])
+def test_a_hiflex_pages_rows_below_the_panel_are_shown(
+    length: int, screens: int, wraps: bool
+) -> None:
+    rows = [b"Item %02d              Value" % i for i in range(length)]
+
+    def grab(downs: int) -> tuple[Screen, str]:
+        at = downs % length if wraps else min(downs, length - 1)
+        return hiflex_page(rows, at), "polling the keyboard"
+
+    first = hiflex_page(rows, 0)
+    more = ami_hiflex_setup.further_screens("PCI Setup", first, grab)
+    shown = first.text() + "".join(s.text() for _title, s, _reason in more)
+    missing = [r for r in rows if r.decode() not in shown]
+    assert len(missing) <= (3 if wraps else 0)  # (a list that starts again: to the last step)
+    assert 1 + len(more) >= screens - wraps
+    assert [t for t, _s, _r in more] == [f"PCI Setup ({n + 2})" for n in range(len(more))]
+    assert not ami_hiflex_setup.further_screens("Standard CMOS Setup", first, grab)
+
+
 def test_the_selected_tab_has_the_pages_background() -> None:
     screen = Screen(80, 25)
     for i, c in enumerate(b" Main  Advanced  Exit "):

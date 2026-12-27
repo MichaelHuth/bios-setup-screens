@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import struct
+from functools import partial
 from typing import Any
 
 from unicorn.x86_const import UC_X86_REG_AX, UC_X86_REG_EFLAGS
@@ -282,6 +283,9 @@ class Direct:
         self.emu.press_keys(list(keys), paced=True)
         return self._as_text(self.emu.resume()), self.emu.stopped_reason
 
+    def _further_down(self, keys: list[int], downs: int) -> tuple[Screen, str]:
+        return self._capture(keys + K_DOWN * downs)
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         """The main menu with the optimal defaults loaded, then every entry that opens a page
         (pages with garbled item names left out)."""
@@ -302,9 +306,12 @@ class Direct:
         for downs, text in entries:
             if not text or any(w in text.upper() for w in ACTIONS):
                 continue
-            page, reason = self._capture(prefix + K_DOWN * downs + K_ENTER)
+            keys = prefix + K_DOWN * downs + K_ENTER
+            page, reason = self._capture(keys)
             if page.text() != main.text() and not garbled(page):
                 out.append((text, page, reason))
+                grab = partial(self._further_down, keys)
+                out += ami_hiflex_setup.further_screens(text, page, grab)
         if len(out) < 2:
             raise ValueError("the setup started, but none of its pages could be read without POST")
         return out

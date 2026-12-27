@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from unicorn import UC_HOOK_BLOCK
@@ -71,6 +72,9 @@ TABLET_BUTTONS = bytes.fromhex("BA0D10ECEB00EB002468")
 
 ARROW = bytes([0x10]).decode("cp437")
 MAX_TABS, MAX_DOWNS = 8, 24
+SCROLL_STEP, SCROLL_STEPS = 4, 20
+# (some draw the blanks of the row with the cursor as 00h or FFh)
+NO_SCROLL_BAR = bytes.maketrans(b"\x18\x19\x1e\x1f\xb0\xb1\xb2\xdb\x00\xff", b" " * 10)
 
 
 def selected_tab(screen: Screen) -> str:
@@ -84,6 +88,64 @@ def selected_tab(screen: Screen) -> str:
 def _entry(line: str) -> str:
     """The name of an entry: its row up to the value or the frame."""
     return re.split(r"\s{2,}|\s*:|│", line.replace(ARROW, " ").strip("│ "))[0].strip()
+
+
+def _panel(screen: Screen) -> list[bytes]:
+    """The rows of a page's list, without the frame, the scroll bar some have and the help
+    panel at the right (which the oldest pages set off by a blank only); none where the page
+    has no list (Standard CMOS Setup)."""
+    lines = screen.chars[3 : screen.rows - 1]
+    bars = [c for c in range(15, 65) if sum(line[c] == 0xB3 for line in lines) >= len(lines) // 2]
+    if bars:
+        right = bars[0] if len(bars) == 1 and bars[0] >= 35 else screen.cols - 1
+    elif any(b"Available Options" in bytes(line[48:]) for line in lines):
+        right = 47
+    else:
+        return []
+    return [bytes(line[1:right]).translate(NO_SCROLL_BAR) for line in lines]
+
+
+def _overlaps(above: list[bytes], below: list[bytes]) -> bool:
+    """The list of the second screen begins at a row that the first one shows (their first and
+    last rows may be a heading and a key help, which stay)."""
+    pairs = list(zip(above, below))
+    top = next((i for i, (a, b) in enumerate(pairs) if a != b), 0)
+    end = len(pairs) - next((i for i, (a, b) in enumerate(reversed(pairs)) if a != b), 0)
+    for a, b in ((above, below), (above[top:end], below[top:end])):
+        if any(a[s:] == b[: len(b) - s] for s in range(len(a))):
+            return True
+    return False
+
+
+def further_screens(
+    label: str, page: Screen, grab: Callable[[int], tuple[Screen, str]]
+) -> list[tuple[str, Screen, str]]:
+    """A page with more rows than its panel (PCI / Plug and Play, Power Management) goes on
+    with Down past the last one, a row at a time and without any mark. The screens that show
+    all its rows between them; grab(n) is the page after n Down presses."""
+    out: list[tuple[str, Screen, str]] = []
+    # (the pages of an Award look, with their names in capitals, have two columns instead)
+    first = kept = _panel(page)
+    if not first or label.isupper() or label.startswith("Standard"):
+        return []
+    rows = sum(bool(row.strip()) for row in first)
+    before: tuple[Screen, str] = (page, "")
+    looks = [(page.chars, page.attrs)]
+    for step in range(1, SCROLL_STEPS + 1):
+        here, reason = grab(SCROLL_STEP * step)
+        unmoved = _panel(here) == _panel(before[0]) == first
+        if (here.chars, here.attrs) in looks or unmoved and SCROLL_STEP * step > rows:
+            break  # (at the end, or round to where it was)
+        looks.append((here.chars, here.attrs))
+        if _panel(here) == first and _panel(before[0]) != first:
+            break  # (round to the top)
+        if _panel(before[0]) != kept and not _overlaps(kept, _panel(here)):
+            out.append((f"{label} ({len(out) + 2})", *before))
+            kept = _panel(before[0])
+        before = here, reason
+    if _panel(before[0]) != kept:
+        out.append((f"{label} ({len(out) + 2})", *before))
+    return out
 
 
 def _pause_key(text: str, unchanged: bool) -> list[int]:
@@ -333,6 +395,9 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         self.kind = "tabs" if selected_tab(screen) else "menu"
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.states = {}
+
+    def _further(self, label: str, keys: list[int], page: Screen) -> list[tuple[str, Screen, str]]:
+        return further_screens(label, page, lambda downs: self.capture(0, keys + DOWN * downs))
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         return self._tabs() if self.kind == "tabs" else super().screens()

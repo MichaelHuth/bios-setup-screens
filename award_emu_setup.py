@@ -233,7 +233,15 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
         for downs, label in entries:
             if not label or any(word in label.upper() for word in self.ACTIONS):
                 continue
-            page, reason = self.capture(0, prefix + DOWN * downs + ENTER)
+            keys = prefix + DOWN * downs + ENTER
+            page, reason = self.capture(0, keys)
             if page.text() != main.text():
                 out.append((label, page, reason))
+                out += self._further(label, keys, page)
         return out
+
+    def _further(
+        self, _label: str, _keys: list[int], _page: Screen
+    ) -> list[tuple[str, Screen, str]]:
+        """The further screens of a page that scrolls (none here)."""
+        return []
