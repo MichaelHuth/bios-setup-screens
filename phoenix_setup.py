@@ -401,6 +401,9 @@ def _setup_heading(text: str) -> bool:
     return "PhoenixBIOS Setup" in text or "Item Specific Help" in text
 
 
+TEXT_POST_SECONDS = 240  # (ALR 9200's POST takes 50 s alone, more on a busy PC)
+
+
 def is_phoenix_text_setup(rom: bytes) -> bool:
     """PhoenixBIOS 4.0x of 1994-96 (e.g. NuBIOS 4.04): the same menu-bar setup in text mode
     (its texts compressed in the ROM)."""
@@ -424,8 +427,7 @@ class PhoenixTextSetup(PhoenixSetup):
         )
         emu.protect_e000 = protect_e000
         emu._protect()
-        if protect_e000:  # (the second POST, see below: ALR 9200's takes 50 s alone)
-            emu.max_seconds = 240
+        emu.max_seconds = TEXT_POST_SECONDS
         # (with no chipset found POST may still get through: Anigma P4D-420TX, Intel 420TX
         # "Saturn", which the ROM addresses by device number only; NEC's 4.04 of 1995,
         # nec486 and nec-adc006, 64 KB: tried as well, the message below names the chipset)
@@ -443,6 +445,7 @@ class PhoenixTextSetup(PhoenixSetup):
             emu._protect()
             emu.kbc_reset_in_place = True
             emu.cf9_resets_in_place = 2
+            emu.max_seconds = TEXT_POST_SECONDS
             emu.press_keys(F_KEYS[2], when_text="to enter SETUP")
             screen = emu.run(0xF000, 0xFFF0)
         for _ in range(4):
