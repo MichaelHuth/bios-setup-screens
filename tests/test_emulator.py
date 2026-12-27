@@ -2171,3 +2171,65 @@ def test_the_recovery_boot_block_goes_below_the_bios() -> None:
     assert phoenix_setup.bios_bank_last(b"".join(banks)) == b"".join(
         (banks[0], banks[1], banks[3], banks[2])
     )
+
+
+def _champion(*patterns: bytes) -> bios_emu.BiosEmulator:
+    table = "00e0400002000073 0a0f000f 00000000 00f0400002000073 a0f000f0".replace(" ", "")
+    image = bytearray(rom(HALT))
+    at = 0x8000
+    for pattern in (bytes.fromhex(table), *patterns):
+        image[at : at + len(pattern)] = pattern
+        at += len(pattern) + 16
+    return bios_emu.BiosEmulator(bytes(image))
+
+
+def test_a_reliance_host_shadows_and_sizes_its_banks() -> None:
+    emu = _champion()
+    host = 0x80000000  # 71h-73h: two bits per 16 KB (73h: 32 KB), the lower one writes the RAM
+    assert _pam_after(emu, host, (0x71, 0x0A), (0x72, 0xC4)) == [0, 0x11, 0, 0x20, 0x30, 0, 0]
+    assert _pam_after(emu, host, (0x71, 0), (0x72, 0), (0x73, 0xA5)) == [0x10, 0, 0, 0, 0, 34, 34]
+
+    assert emu.ram_top == 32 << 20
+    _pam_after(emu, host, (0x81, 0x10), (0x90, 0x01))  # bank 0, set to 256 MB
+    assert emu.row_aliased == 256 << 20
+    _pam_after(emu, host, (0x81, 0x02), (0x90, 0x01))  # its size
+    assert emu.row_aliased == 0 and emu.dram_saved is None
+    _pam_after(emu, host, (0x90, 0x02))  # bank 1, which is empty
+    assert emu.dram_saved is not None
+
+
+def test_necs_server_board_panel_ram_cards_and_monitor() -> None:
+    emu = _champion(bytes.fromhex("bac90cb002eeb0ff0ac0bac80cec"))
+
+    def port(at: int, value: int | None = None) -> int:
+        if value is not None:
+            emu._out(emu.uc, at, 1, value, None)
+        return emu._in(emu.uc, at, 1, None)
+
+    assert port(0xCC8) & 0x80 == 0  # (the LCD is not busy)
+    port(0xF498, 0x10)
+    port(0xF499, 0x3D)
+    assert port(0xF0F0) == 0 and port(0xF0F0, 0x5A) == 0x5A
+    port(0xF499, 0x3C)
+    assert port(0xF0F0) == 0  # (another page)
+    assert port(0x78, 0xFE) == 0xFE and port(0x79) == 0
+    port(0xCC5, 0x22)
+    assert 0xC3 < port(0xCC6) < 0xDA  # (3.3 V, within POST's limits)
+
+
+def test_a_reliance_bank_shows_its_ram_again_for_writes_too() -> None:
+    # POST writes 0 to 0, sets bits at 32 MB and reads address 0 again
+    code = bytes.fromhex(
+        "6631c08ed8 66bb00000000 67668903 66bb00000002 6766c70300a50000".replace(" ", "")
+    )
+    code += bytes.fromhex("67a100000000") + b"\xa2" + struct.pack("<H", OUT)
+    code += b"\x88\x26" + struct.pack("<H", OUT + 1) + HALT
+    table = bytes.fromhex("00e04000020000730a0f000f0000000000f0400002000073a0f000f0")
+    image = bytearray(rom(code))
+    image[0x7000 : 0x7000 + len(table)] = table
+    for end, seen in ((0x10, b"\x00\xa5"), (0x02, b"\x00\x00")):
+        emu = bios_emu.BiosEmulator(bytes(image))
+        _pam_after(emu, 0x80000000, (0x81, end), (0x90, 0x01))
+        emu.uc.mem_map(0x2000000, 0x100000)
+        emu.run(0xF000, 0xFFF0)
+        assert memory(emu, OUT, 2) == seen

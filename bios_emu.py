@@ -94,6 +94,7 @@ from unicorn.x86_const import (
 )
 
 import megaplex
+import necserver
 import rdram
 import siemens
 import smsc
@@ -893,6 +894,20 @@ def _serverworks_devices() -> dict[tuple[int, int], bytearray]:
     return devices
 
 
+def _champion_devices() -> dict[tuple[int, int], bytearray]:
+    """The Reliance (later ServerWorks) host of 1998 with two bridges, at 0:0 and 0:11h, and an
+    ISA bridge at 0:0Fh, as NEC's Express5800 HX4100 sets them up by number. POST looks for a
+    device 1166:0100 until it finds one; that this is the ISA bridge, and the hosts' IDs, are a
+    guess."""
+    devices = {
+        (0, 0): pci_config(0x1166, 0x0008, 0x060000),
+        (15, 0): pci_config(0x1166, 0x0100, 0x060100),
+        (17, 0): pci_config(0x1166, 0x0005, 0x060000),
+    }
+    devices[(17, 0)][0x44] = devices[(17, 0)][0x45] = 0x80
+    return devices
+
+
 def _grand_champion_devices() -> dict[tuple[int, int], bytearray]:
     """ServerWorks Grand Champion SL: the host 1166:0017 with its DDR training engine in function
     1, the CSB6 south bridge at 0Fh and a PCI VGA card (the functions the boot block sets up; it
@@ -968,6 +983,8 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
         devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
         return devices
+    if not devices and CHAMPION_SHADOW.search(rom):
+        return _champion_devices()
     if not devices and SAMURAI in rom:
         # Micron's Samurai: two host bridges at 0:18h and 0:19h (with the shadow registers, see
         # _samurai_pam), here with a PIIX4 at device 1; the ROM names no ID
@@ -1362,6 +1379,12 @@ P4_RATIO_FIXED = bytes.fromhex("6633C9B12C0F3266A90000100075")
 # board (s76bios) sets bit 5 of port F000h, the flash's address line A16, and jumps to the
 # reset vector: the two 64 KB halves of its 128 KB trade places at E0000/F0000 (_a16_switch)
 A16_SWITCH = bytes.fromhex("BA00F0ED0D2000")
+# PhoenixBIOS 4.0's shadow table for a Reliance host: E0000 and F0000, 64 KB each, in register
+# 73h: read-only 0Ah/A0h, read/write 0Fh/F0h, off 0
+CHAMPION_SHADOW = re.compile(
+    rb"(?s)\x00\xe0\x40\x00\x02..\x73\x0a\x0f\x00\x0f.{4}\x00\xf0\x40\x00\x02..\x73\xa0\xf0\x00\xf0"
+)
+
 # a server's name in PhoenixBIOS 4.0's multiprocessor table: Micron's own chipset
 SAMURAI = b"MICRON  SAMURAI"
 # Siemens Nixdorf's flash of 256 or 512 KB, of which the CPU sees one bank of 128 KB: the boot
@@ -1727,6 +1750,10 @@ class BiosEmulator:
         # VT82C686's SMBus host in its PM I/O space (+E0h-EFh, see _via_smbus): registers, the
         # state of a transfer (0 idle, 1 busy, 2 done) and the byte read
         self.via_smb, self.via_smb_state, self.via_smb_data = bytearray(16), 0, 0
+        reliance = self.pci_devices.get((0, 0), b"")[0:2] == b"\x66\x11"
+        self.champion = reliance and (17, 0) in self.pci_devices
+        if self.champion:
+            ram_mb = max(ram_mb, 32)  # (the smallest bank its POST tells from the others)
         host = self.pci_devices.get((0, 0))
         host_id = int.from_bytes(bytes(host[2:4]), "little") if host is not None else 0
         self.rdram = rdram.Rdram(host_id) if host_id in rdram.HOSTS else None
@@ -2241,6 +2268,8 @@ class BiosEmulator:
         if self.sio_bridge is not None:
             self.sio_bridge[0x80] = 0x78
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
+        if self.champion:
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self._mirrored_write, None, self.ram_top, 0xFFFFFFF)
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
             self.pci_used = True
@@ -2249,6 +2278,8 @@ class BiosEmulator:
             self.board_chips.update(dict.fromkeys((0x370, 0x371), smsc.SuperIO()))
         if siemens.CHIP_CODE.search(full_rom):
             self.board_chips.update(dict.fromkeys(siemens.PORTS, siemens.ServerChip()))
+        if necserver.PANEL_CODE.search(full_rom):
+            self.board_chips.update(necserver.chips())
         # Acer's "PCI/ISA P54C BIOS" (V50LC, R02-E1): its ALi host bridge shadows through a mask
         # of 16 KB blocks in 4Ch/4Dh and a direction in 4Ah bits 1-2 (read off
         # POST's own use, the ID is a guess)
@@ -3450,6 +3481,24 @@ class BiosEmulator:
             pam = [n[7] << 4] + [bits * 0x11 for bits in n[:6]]
             self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
+        if self.champion and cfg is not None and self.pci_addr == 0x80000090 and reg == 0x90:
+            # a bit per DRAM bank, 8 here and 8 at 0:11h.0, which POST sizes one by one at
+            # address 0, by where the RAM is seen again in the bank (81h: bank 0's end, 16 MB
+            # units; 32 MB is the smallest it finds): the emulated memory is bank 0
+            self._dram_row0(bool(cfg[0x90] & 1))
+            end = cfg[0x81] << 24
+            self.row_aliased = end if cfg[0x90] & 1 and end > self.ram_top else 0
+            return
+        if self.champion and cfg is not None and (self.pci_addr & 0x80FFFFFC) == 0x80000070:
+            # 71h-73h: two bits per 16 KB from C0000 on, the lower one writes the RAM, the
+            # upper one reads it (an Intel PAM's the other way round); 73h: per 32 KB
+            swapped = [(b & 0x55) << 1 | (b & 0xAA) >> 1 for b in cfg[0x71:0x74]]
+            pam = [swapped[2] & 0x30]
+            for b in swapped[:2]:
+                pam += [(b & 3) | (b & 0x0C) << 2, b >> 4 & 3 | (b & 0xC0) >> 2]
+            pam += [(swapped[2] & 3) * 0x11, (swapped[2] >> 2 & 3) * 0x11]
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+            return
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
             return
@@ -4031,6 +4080,15 @@ class BiosEmulator:
                 self.shadow_newer[b] = True
         self.pam_valid, self.pci_used = False, False
         self.pam_off_pending, self.pam_gone = True, self.keep_rom
+
+    def _mirrored_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """The other half of row_aliased (see _open_bus_read), for a POST that sets bits in the
+        mirrors and looks at address 0 for them."""
+        if self.row_aliased and addr + size <= self.row_aliased:
+            data = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
+            uc.mem_write(addr % self.ram_top, data)
 
     def _open_bus_read(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
