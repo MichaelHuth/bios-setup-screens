@@ -1062,3 +1062,16 @@ def test_a_program_of_a_flash_chips_size_is_not_the_image() -> None:
         z.writestr("BIOS.WPH", image + b"BC\xd6\xf1".ljust(0x5072, b"\0"))
     assert screen_tools._unzipped(buf.getvalue()) == image
     assert screen_tools._is_program(program) and not screen_tools._is_program(image)
+
+
+def test_a_hiflex_setup_whose_letters_the_update_leaves_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # (Zida BXi98-ATX: the lower 128 KB are empty, and POST copies them)
+    runtime = {"data": b"\x90" + ami_hiflex_setup.LANGUAGE_COPY}
+    monkeypatch.setattr(ami_hiflex_setup, "_modules", lambda rom: [runtime])
+    update = b"\xff" * 0x20000 + b"\x90" * 0x20000
+    assert ami_hiflex_setup.language_block_missing(update)
+    assert not ami_hiflex_setup.language_block_missing(b"\x55" * 0x20000 + update[0x20000:])
+    runtime["data"] = b"\x90"  # (a setup in text mode copies none)
+    assert not ami_hiflex_setup.language_block_missing(update)

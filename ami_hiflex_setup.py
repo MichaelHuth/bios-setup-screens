@@ -162,6 +162,22 @@ def _pause_key(text: str, unchanged: bool) -> list[int]:
     return F1 if "F1 TO RUN SETUP" in upper or unchanged else DEL
 
 
+# "mov esi,0FFFD4000h / mov edi,70000h": POST copies the setup's texts and letters (32 KB) from
+# the lower half of the 256 KB flash chip
+LANGUAGE_COPY = bytes.fromhex("66be0040fdff66bf00000700")
+
+
+def language_block_missing(rom: bytes) -> bool:
+    """Whether the file lacks that block: an update that leaves the lower half empty (Zida
+    BXi98-ATX), whose setup then draws solid blocks for letters."""
+    if len(rom) != 0x40000 or rom[0x14000:0x1C000].strip(b"\xff"):
+        return False
+    try:
+        return any(LANGUAGE_COPY in (m.get("data") or b"") for m in _modules(rom))
+    except ValueError:
+        return False
+
+
 class PostStopped(ValueError):
     """POST did not get to setup; what it had set up by then: the PCI configuration (devices),
     the VT82C686A's hardware-monitor registers (via_hwmon) and the 295h monitor's layout,

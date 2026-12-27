@@ -1836,6 +1836,12 @@ def _setup_screens(
             if not static:
                 raise
             return _ami8_static_screens(path, raw, pages, emulation_error)
+    if ami_hiflex_setup.language_block_missing(raw):
+        raise ValueError(
+            "this is an AMIBIOS with the Hi-Flex setup drawn in graphics, whose texts and "
+            "letters are in the flash chip's lower 128 KB. This file leaves them out (an update "
+            "keeps what is on the board): attach a dump of the whole chip"
+        )
     if ami_hiflex_setup.is_hiflex(raw):  # (also on AMIBIOS 7 cores: before the new setup)
         try:
             return _hiflex_screens(path, raw, pages)
