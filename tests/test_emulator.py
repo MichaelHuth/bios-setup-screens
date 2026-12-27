@@ -522,6 +522,32 @@ def test_an_smi_to_a_second_processor_does_not_happen() -> None:
     assert not emu.smm and emu.smbase == 0x30000 and memory(emu, 0x4B2) != b"\x5a"
 
 
+def test_a_sis_530_and_630_tell_a_16_mb_dimm_by_its_address_lines() -> None:
+    def word(at: int) -> bytes:  # mov edi,<at> ; mov dword [edi],A55A55AAh
+        return b"\x66\xbf" + struct.pack("<I", at) + bytes.fromhex("6766C707AA555AA5")
+
+    def look(host: int, kind: int, there: int, at: int, back: int) -> bytes:
+        code = DS0 + b"\x66\xc7\x06" + struct.pack("<HI", 0, 0x11111111) + word(at)
+        code += b"\x66\xa1" + struct.pack("<H", back) + b"\x66\xa3" + struct.pack("<H", OUT) + HALT
+        emu = bios_emu.BiosEmulator(
+            rom(code), devices={(0, 0): bios_emu.pci_config(0x1039, host, 0x060000)}
+        )
+        emu.sis_dimm()
+        write_config(emu, 0x60, kind)
+        write_config(emu, 0x63, there)
+        emu.run(0xF000, 0xFFF0)
+        return memory(emu, OUT, 4)
+
+    seen, plain = b"\xaa\x55\x5a\xa5", b"\x11" * 4
+    for host, kind, used, unused in ((0x5597, 0x0B, 13, 14), (0x0630, 0x2F, 23, 24)):
+        assert look(host, kind, 1, 1 << unused, 0) == seen
+        assert look(host, kind, 1, 1 << used, 0) == plain
+        assert look(host, 0x04, 1, 1 << unused, 0) == plain  # (its own type: no longer)
+        assert look(host, kind, 2, 1 << used, 0) == b"\xff" * 4  # (nothing in the other banks)
+    assert look(0x0630, 0x24, 1, 0x2000, 0x2000) == b"\xff" * 4  # (one side only)
+    assert look(0x0630, 0x04, 1, 0x2000, 0x2000) == seen
+
+
 def piix4_board(image: bytes, device: int) -> bios_emu.BiosEmulator:
     """A PIIX4 with its power management I/O space at 400h."""
     devices = {

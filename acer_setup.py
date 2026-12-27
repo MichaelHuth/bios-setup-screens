@@ -305,6 +305,8 @@ class AcerSetup:
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         emu.keep_rom = True  # (the ROM stays ROM when the bot gives up on its PAM)
         emu.acer_flash = len(rom) == 0x40000  # (its lower half holds the packed setup)
+        if devices is not None and devices.get((0, 0), b"")[0:2] == b"\x39\x10":
+            emu.sis_dimm()
         if It8661.IN_ROM in rom:
             emu.board_chips.update(dict.fromkeys(It8661.PORTS, It8661()))
         emu.kbc_input_port = 0xBB  # the password jumper open

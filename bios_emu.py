@@ -1442,6 +1442,10 @@ DELL_SMI_WAIT = re.compile(
     rb"\x26\x67\xf6\x07[\x01\x02]\x74.\x66\x26\x67\x83\x3e\x00\x75\xf1", re.S
 )
 DELL_MARK = b"DELLXBIOS"
+# the largest DRAM type of a SiS 530 (0Bh: 13 rows, 10 columns, 4 internal banks) and 630 (0Fh)
+# -> the address lines that a 16 MB DIMM (type 4: 11 rows, 9 columns, 2 banks) leaves unused, as
+# in the tables of Acer's POST (ea72c0r0, ec41e0)
+SIS_UNUSED_LINES = {0x0B: (12, 14, 26, 27), 0x0F: (24, 26, 27, 28, 29)}
 # "lock xchg [00B2h],al / cmp al,5Ah / jne $-7" with DS = 0040h: Acer's POST waits so for its SMM
 # handler after an SMI through the local APIC, with which it moves SMBASE. From here on SMIs are
 # real (_smm_switch): it calls services of that handler later. PhoenixBIOS on Fujitsu Siemens
@@ -4378,6 +4382,42 @@ class BiosEmulator:
             uc.mem_write(addr, b"\xff" * size)
         elif addr >= 0x1000 and host[0x60] & 0x0F == 0x0B:
             uc.mem_write(addr, bytes(uc.mem_read(addr & 0xF, size)))
+
+    def sis_dimm(self) -> None:
+        """The DRAM banks of a SiS 530 (given as a 5597, whose shadow registers it has) or 630: the
+        RAM is the SDRAM DIMM in bank 0, for a POST that sizes the banks one after the other."""
+        self.uc.hook_add(UC_HOOK_MEM_READ, self._sis_bank_read, None, 0, 7)
+        for line in SIS_UNUSED_LINES[0x0F if self.sis630 else 0x0B]:
+            at = 1 << line
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self._sis_bank_write, None, at, at + 7)
+        if self.sis630:
+            self.uc.hook_add(UC_HOOK_MEM_READ, self._sis630_side_read, None, 0x2000, 0x2007)
+
+    def _sis_bank_read(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """Nothing at address 0 while 63h (bits 0-2: the banks that are there) has bank 0 off."""
+        if self.pci_devices[(0, 0)][0x63] & 0x07 in (2, 4, 6):
+            uc.mem_write(addr, b"\xff" * size)
+
+    def _sis630_side_read(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """With bank 0 set up as double-sided (60h bit 5) A13 selects the side: the DIMM has one."""
+        host = self.pci_devices[(0, 0)]
+        if host[0x63] & 0x01 and host[0x60] & 0x2F == 0x24:
+            uc.mem_write(addr, b"\xff" * size)
+
+    def _sis_bank_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """With bank 0 set up as the largest type (60h bits 3-0), what is written at an address
+        line the DIMM does not use lands at address 0: Acer's POST looks the DIMM's type up by
+        these lines."""
+        host = self.pci_devices[(0, 0)]
+        if host[0x63] & 0x01 and host[0x60] & 0x0F == (0x0F if self.sis630 else 0x0B):
+            data = (value & (1 << 8 * size) - 1).to_bytes(size, "little")
+            uc.mem_write(addr & 7, data)
 
     def _clear_screen(self, attr: int) -> None:
         self.uc.mem_write(VRAM, bytes([0x20, attr]) * (COLS * ROWS))
