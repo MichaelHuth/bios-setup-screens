@@ -2549,13 +2549,13 @@ def _intelexp_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result["bios"] = (
         "Intel's Express BIOS of 1995-97 (AMIBIOS core, menu-bar setup), rebuilt from "
         "the update's flash parts and captured by running it in an x86 emulator "
-        "(POST programs the flash; F1 at 'Press <F1> for Setup'; the menus with Right; "
+        "(POST programs the flash; F1 at 'Press <F1> for Setup'; the menus with Right, the "
+        "pages behind their entries with Enter; "
         "the setup draws in monochrome text mode)"
     )
     result["note"] = (
         "Values are what POST found in the emulated PC (the CMOS was empty, so they are "
-        "the BIOS's defaults; memory and drives are the emulator's). The sub-pages "
-        "behind 'Press Enter' are not opened. Images are attached."
+        "the BIOS's defaults; memory and drives are the emulator's). Images are attached."
     )
     return result
 

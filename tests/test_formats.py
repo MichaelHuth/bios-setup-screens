@@ -20,6 +20,7 @@ import award_menubar_setup
 import award_setup
 import bios_summary
 import hfjump_setup
+import intelexp_setup
 import phoenix
 import phx2
 import phoenix_tc_setup as tc
@@ -739,6 +740,58 @@ def test_phoenix_release_6_type_2_loader_is_found_from_its_two_calls() -> None:
     seg[0x77E0:0x77E5] = b"\x2e\xa1\xe5\x7f\xc3"
     near(0x343F, 0xE9, 0x79E6)
     assert phx2._decompressor(bytes(0x10000) + bytes(seg)) == (0xF79E6, 0x7FE5)
+
+
+class _Pages:
+    """A setup of pages {path of opened entries: rows} for the readers that press keys:
+    capture() of the tabbed AMIBIOS 7, and the emulator calls of Intel's Express BIOS."""
+
+    def __init__(self, pages: dict[tuple[str, ...], list[str]], shown: int = 22) -> None:
+        self.pages, self.shown, self.path, self.row = pages, shown, (), 0
+        self.video_mode, self.stopped_reason = 7, "waiting for a key"
+
+    def snapshot(self) -> tuple:
+        return self.path, self.row
+
+    def restore(self, state: tuple) -> None:
+        self.path, self.row = state
+
+    def resume(self) -> None:
+        pass
+
+    def key(self, name: str) -> None:
+        rows = self.pages[self.path]
+        if name == "down":
+            self.row = (self.row + 1) % len(rows)
+        elif self.path + (rows[self.row],) in self.pages:
+            self.path, self.row = self.path + (rows[self.row],), 0
+
+
+def test_intel_express_opens_the_pages_behind_its_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = _Pages(
+        {
+            (): ["System Date  Jan 01", "Floppy Options  Press Enter", "Set User Password  Press"],
+            ("Floppy Options  Press Enter",): ["Floppy A:  Installed"],
+            ("Set User Password  Press",): ["Enter Password"],
+        }
+    )
+
+    def drawn(emu: _Pages) -> Screen:
+        screen = Screen(80, 24)
+        title = emu.path[-1].split("  ")[0] if emu.path else "Main   Advanced   Exit"
+        screen.write(3, 0, title.encode(), 0x0F)
+        for n, text in enumerate(emu.pages[emu.path]):
+            screen.write(3, 3 + n, text.encode(), 0x70 if n == emu.row else 0x0F)
+        return screen
+
+    monkeypatch.setattr(intelexp_setup, "current_screen", drawn)
+    names = {intelexp_setup.NEXT: "down", intelexp_setup.OPEN: "enter"}
+    monkeypatch.setattr(intelexp_setup, "ring_key", lambda emu, *key: emu.key(names[key]))
+    setup = object.__new__(intelexp_setup.IntelExpressSetup)
+    setup.emu = pages  # type: ignore[assignment]
+    opened = setup._open_entries(drawn(pages))
+    assert [title for title, _, _ in opened] == ["Floppy Options"]  # (no password dialog)
+    assert pages.snapshot() == ((), 0)  # (the setup is left where it was)
 
 
 def test_tabbed_amibios7_opens_entries_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -14,7 +14,8 @@ How it works:
 - POST leaves interrupts off and reads "Press <F1> for Setup" from the 8042 itself;
 - the setup draws in video mode 7 (monochrome, its page at B0000h, 24 rows) and reads its keys
   from the BIOS key ring through INT 16h, still with interrupts off; Right moves to the next
-  menu.
+  menu, Down to the next entry, and Enter opens the page of an entry ("Press Enter", or an IDE
+  drive): its title then stands where the menu bar was.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ from textscreen import Screen
 SIGNATURE = bytes.fromhex("00bb440066535167662e8b730867662e8b7b04672e8b4b02")
 F1 = [0x3B, 0xBB]
 RIGHT = (0x00, 0x4D)  # (ASCII, scan code) as the key ring holds it
+NEXT, OPEN = (0x00, 0x50), (0x0D, 0x1C)  # Down and Enter
+CURSOR, PANEL = 0x70, slice(1, 53)  # the selected entry's colours; the columns of the entries
+MAX_DOWNS, LEVELS = 24, 2
 ALT_P = [0x38, 0x19, 0x99, 0xB8]  # (make and break codes: Dell's reads the keyboard itself)
 DELL_PAGES = re.compile(r"Screen 1 of (\d+)")
 PROMPT = "for Setup"
@@ -124,6 +128,15 @@ def ring_key(emu: bios_emu.BiosEmulator, ascii_: int, scan: int) -> None:
     emu.uc.mem_write(0x41C, struct.pack("<H", tail + 2 if tail + 2 < end else start))
 
 
+def selected(screen: Screen) -> tuple[int, str] | None:
+    """(row, label) of the entry under the cursor."""
+    for row in range(2, screen.rows - 1):
+        if CURSOR in screen.attrs[row][PANEL]:
+            text = bytes(screen.chars[row][PANEL]).decode("cp437").strip()
+            return row, re.split(r"\s{2,}", text)[0]
+    return None
+
+
 class IntelExpressSetup:
     def __init__(self, rom: bytes):
         if not is_intel_express(rom):
@@ -183,6 +196,7 @@ class IntelExpressSetup:
                 out.append((f"Screen {page}", screen, self.emu.stopped_reason))
             return out
         out = [(MENUS[0], self.main, self.emu.stopped_reason)]
+        subs = [self._open_entries(self.main)]
         seen = {fingerprint(self.main)}
         for _ in MENUS_POWER[1:]:  # (until Right comes back to a page already seen)
             if self.emu.video_mode in bios_emu.PLANAR_MODES:  # (reads the keyboard itself)
@@ -205,10 +219,46 @@ class IntelExpressSetup:
                 break
             seen.add(fingerprint(screen))
             out.append(("", screen, self.emu.stopped_reason))
+            subs.append(self._open_entries(screen))
         if len(out) == 1 and self.emu.video_mode in bios_emu.PLANAR_MODES:
             return self._ibm_pages() or out
         names = MENUS_POWER if len(out) == len(MENUS_POWER) else MENUS
-        return [(name, page[1], page[2]) for name, page in zip(names, out)]
+        result = []
+        for name, (_, screen, reason), below in zip(names, out, subs):
+            result.append((name, screen, reason))
+            result += [(f"{name} > {title}", sub, why) for title, sub, why in below]
+        return result
+
+    def _open_entries(self, page: Screen, levels: int = LEVELS) -> list[tuple[str, Screen, str]]:
+        """The pages the entries of a page open with Enter, the setup left as it was.
+        Passwords and the Exit menu only open dialogs."""
+        if self.emu.video_mode in bios_emu.PLANAR_MODES or not levels:
+            return []
+        out: list[tuple[str, Screen, str]] = []
+        start = here = self.emu.snapshot()
+        visited, screen, title = set(), page, page.text().split("\n")[0].strip()
+        for _ in range(MAX_DOWNS):
+            entry = selected(screen)
+            if entry is None or entry[0] in visited or re.match("(Exit|Discard|Load) ", entry[1]):
+                break
+            visited.add(entry[0])
+            if "Password" not in entry[1]:
+                ring_key(self.emu, *OPEN)
+                self.emu.resume()
+                sub = current_screen(self.emu)
+                head = sub.text().split("\n")[0].strip()
+                if head and head != title and not head.startswith(MENUS[0]):
+                    out.append((entry[1], sub, self.emu.stopped_reason))
+                    out += [
+                        (f"{entry[1]} > {name}", deeper, reason)
+                        for name, deeper, reason in self._open_entries(sub, levels - 1)
+                    ]
+                self.emu.restore(here)
+            ring_key(self.emu, *NEXT)
+            self.emu.resume()
+            screen, here = current_screen(self.emu), self.emu.snapshot()
+        self.emu.restore(start)
+        return out
 
     def _press(self, key: list[int]) -> Screen:
         # (in the pictures' mode: it reads the keyboard itself and looks for keys while it draws)
