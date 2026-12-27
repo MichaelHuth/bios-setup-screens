@@ -332,12 +332,33 @@ def nx450_devices(
     }
 
 
+def i820_devices(
+    written: dict[tuple[int, int], set[int]], rom: bytes
+) -> dict[tuple[int, int], bytearray] | None:
+    """The same for Intel's 820 with an ICH (v68x1d4): a ROM that names RIMM sockets sets the PM
+    and TCO base and the GPIO base of an LPC bridge at 31.0 (40h-44h, 58h-5Ch), and resets the
+    board through the TCO timer's bits for as long as nothing is there."""
+    if not {0x40, 0x41, 0x44, 0x58, 0x5C} <= written.get((31, 0), set()) or b"RIMM" not in rom:
+        return None
+    devices = {
+        (0, 0): bios_emu.pci_config(0x8086, 0x2500, 0x060000),
+        (1, 0): bios_emu.pci_config(0x8086, 0x250F, 0x060400, header=1),
+        (31, 0): bios_emu.pci_config(0x8086, 0x2410, 0x060100, header=0x80),
+    }
+    for place, (device_id, class_code) in bios_emu.ICH_FUNCTIONS[0x2410].items():
+        if place not in devices:  # (its 1.0 is the 810's graphics)
+            header = 1 if class_code == 0x060400 else 0
+            devices[place] = bios_emu.pci_config(0x8086, device_id, class_code, header=header)
+    return devices
+
+
 def chipset_devices(
-    written: dict[tuple[int, int], set[int]],
+    written: dict[tuple[int, int], set[int]], rom: bytes = b""
 ) -> dict[tuple[int, int], bytearray] | None:
     """The devices of the chipset POST set up in a run without them, if it is one of these."""
     known = ali_devices(written) or sis_devices(written) or via_devices(written)
-    return known or nx450_devices(written) or intel_devices(written)
+    known = known or nx450_devices(written) or intel_devices(written)
+    return known or i820_devices(written, rom)
 
 
 class AcerSetup:
@@ -349,7 +370,7 @@ class AcerSetup:
         except ValueError as e:
             written, devices = self.last.pci_written, None
             if "did not offer" in str(e):
-                devices = chipset_devices(written)
+                devices = chipset_devices(written, rom)
             if devices is not None:
                 emu, screen, entries = self._start(rom, devices=devices)
             elif "instruction limit" in str(e):  # (V12C: its IDs are not in the ROM)
@@ -378,10 +399,13 @@ class AcerSetup:
     ) -> tuple[bios_emu.BiosEmulator, Screen, list[str]]:
         """POST up to the setup's main menu: (emulator, its screen, the menu's entries)."""
         # (V35ND1S1's memory test runs in protected mode: about 1 G instructions, 40 s)
+        # (V68X1D4 tries each RDRAM device of the 820's 64 MB module: rdram.TOTAL_MB)
+        rdram = devices is not None and devices.get((0, 0), b"")[0:4] == b"\x86\x80\x00\x25"
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
             max_instructions=1_500_000_000,
+            ram_mb=64 if rdram else 16,
             host_id=host_id,
             devices=devices,
         )
@@ -403,7 +427,8 @@ class AcerSetup:
             emu.smbus_devices[address] = bytearray(b"\xff" * 256)
         emu.kbc_input_port = 0xBB  # the password jumper open
         emu.ich_gpio_inputs = 0  # (the 815 boards halt at POST code F2h with GPIO 27 high)
-        emu.ich_gpe1_inputs = 0x100  # the recovery jumper open (ed71d1: boot block recovery)
+        # the recovery jumper open (ed71d1: bit 8, v68x1d4: bit 5; else boot block recovery)
+        emu.ich_gpe1_inputs = 0x120
         emu.sis_gpi_inputs = 0x10  # GPI12, the switch that allows setup (ea72c0r0)
         emu.vbe_info = True  # (the logo of ed71d1)
         emu.cf9_resets_in_place = 4  # (the first boot sets CMOS 8Fh and resets)
@@ -418,7 +443,7 @@ class AcerSetup:
             emu.max_seconds = PROBE_SECONDS
         screen = emu.run(0xF000, 0xFFF0)
         if probing and emu.stopped_reason == "time limit reached":
-            if chipset_devices(emu.pci_written) is None:
+            if chipset_devices(emu.pci_written, rom) is None:
                 emu.max_seconds = bios_emu.MAX_SECONDS
                 screen = emu.resume()
         keys = next((keys for text, keys in PROMPTS.items() if text in screen.text()), None)

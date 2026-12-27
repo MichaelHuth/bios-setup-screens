@@ -760,6 +760,16 @@ def test_acer_boards_tell_their_chipset_by_the_registers_post_writes() -> None:
     assert nx450[16, 0] == 0x84CA and nx450[19, 0] == 0x84CB and nx450[2, 3] == 0x7113
 
 
+def test_acer_i820_board_is_known_by_its_ich_and_rimm_sockets() -> None:
+    written = {(31, 0): {0x40, 0x41, 0x44, 0x58, 0x59, 0x5C, 0xD5}}
+    devices = acer_setup.chipset_devices(written, b"RIMM1")
+    assert devices is not None
+    ids = {place: bytes(config[0:4]).hex() for place, config in devices.items()}
+    assert ids[0, 0] == "86800025" and ids[1, 0] == "86800f25" and ids[31, 0] == "86801024"
+    assert ids[31, 3] == "86801324"  # the SMBus, for the module's SPD
+    assert acer_setup.chipset_devices(written, b"DIMM1") is None
+
+
 def test_acers_setup_page_that_pgdn_changes_does_not_count_as_scrolled() -> None:
     lines = ["Setup Utility", "Boot Options"] + [f"Item {i} ---- [Enabled ]" for i in range(8)]
     lines += ["Help of the item", "<ALT+H>  Key Help"]
