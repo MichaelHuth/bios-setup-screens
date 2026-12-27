@@ -688,6 +688,8 @@ ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1
 # diskette and beeps -, GPI9 low "NVRAM/CMOS/PASSWORD Cleared By Jumper")
 PIIX4_GPI = 0x0202
 FLASH_COMMANDS = (0xAA, 0x55, 0x80, 0x90, 0xA0, 0xF0)  # (JEDEC: see _flash_write)
+# a chipset with its registers at F2h (index) and F3h, as ACC Micro's: their read routine
+ACC_PORTS = (b"\xeb\x00\xe6\xf2\xeb\x00\xe4\xf3", b"\xe6\xf2\xe4\xf3")
 # an ICH's status registers in the PM I/O space: PM1, GPE0, SMI and TCO
 PM_STATUS = (0, 1, 0x28, 0x29, 0x2A, 0x2B, 0x34, 0x35, 0x64, 0x65, 0x66, 0x67)
 # the south bridges with their GPI inputs at 48h-4Bh of the PM I/O space
@@ -1767,6 +1769,8 @@ class BiosEmulator:
         self.pci_cse, self.pci_forward = 0, 0  # configuration mechanism #2 registers
         self.hwmon_index, self.apm_status = 0xFF, 0
         # Headland HT101/102 (286 boards, about 1988): index at 1EDh, data at 1EFh, read back
+        self.acc_regs = bytearray(256) if any(s in rom + hints for s in ACC_PORTS) else None
+        self.acc_index, self.acc_hidden, self.acc_rom = 0, b"", full_rom
         self.headland_index, self.headland = 0, bytearray(256)
         self.hwmon_divisors = dict(HWMON_DIVISORS)
         self.hwmon_winbond: bool | None = None  # (not chosen yet: ITE's layout)
@@ -2022,6 +2026,10 @@ class BiosEmulator:
         self.cpu_amd = b"AuthenticAMD" in rom + hints and b"GenuineIntel" not in rom + hints
         if self.cpu_amd:
             self.cpu_brand = "AMD Athlon(tm) Processor"
+        # one that knows only Cyrix ones (486 boards s08-11, ie18r18) gets such a 486
+        self.cpu_cyrix = b"CyrixInstead" in rom + hints and not any(
+            vendor in rom + hints for vendor in (b"AuthenticAMD", b"GenuineIntel")
+        )
         self.uc.hook_add(UC_HOOK_INSN, self._cpuid, None, 1, 0, UC_X86_INS_CPUID)
         # the time stamp counter (_rdtsc): what the PIT model counted, port 61h refresh
         # reads and timer ticks, as of the last RDTSC
@@ -2707,6 +2715,20 @@ class BiosEmulator:
         if self.smram_pending:
             data = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
             self.smram_early.append((addr, bytes(uc.mem_read(addr, size)), data))
+
+    def _acc_rom_window(self, on: bool) -> None:
+        """The ROM below 16 MB too, in place of the RAM (register 12h bit 5): the boot block
+        copies the BIOS to 120000h from there (s08-11, 18dstn2a: FC0000h or FE0000h up; from
+        the empty RAM its checksum was wrong, and it waited for a recovery diskette)."""
+        rom = self.acc_rom
+        if on == bool(self.acc_hidden) or self.ram_top < 0x1000000:
+            return
+        at = 0x1000000 - len(rom)
+        if on:
+            self.acc_hidden = bytes(self.uc.mem_read(at, len(rom)))
+        self.uc.mem_write(at, rom if on else self.acc_hidden)
+        if not on:
+            self.acc_hidden = b""
 
     def _flash_write(
         self, uc: Uc, _access: int, addr: int, size: int, value: int, _user: object
@@ -4743,6 +4765,8 @@ class BiosEmulator:
             return uc.reg_read(UC_X86_REG_EBX) >> 16 & 0xFF  # compared with its own in EBX)
         if port == 0x2A and self.um8498_phase == 2:
             return self.um8498_regs[self.um8498_index]
+        if port == 0x23 and self.cpu_cyrix and self.ali_index == 0xFE:
+            return 0x1B  # DIR0, the processor's own ID: a Cx486DX2 (18dstn2a looks it up)
         if port == 0x23 and self.scat:
             if self.ali_index > 0x4F and self.ali_index != 1:
                 return 0xFF
@@ -4968,6 +4992,8 @@ class BiosEmulator:
             # CBVC105E reads 4Ah bit 5 high as "set the clock generator", does so, resets
             # the board and asks again, forever
             return 0
+        if port == 0xF3 and self.acc_regs is not None:
+            return self.acc_regs[self.acc_index]
         if port == 0x1EF:  # (Award 3.03 on an HT101/102 board stops at POST code 03 on FFh)
             return self.headland[self.headland_index]
         if port == 0x863:  # (AMIBIOS 7 on SiS 645/650: goes on when 0F0h of it is clear)
@@ -5180,6 +5206,17 @@ class BiosEmulator:
         as on the board's own CPUs, and the signature (CPUID 1) a driver chose (reset_edx); the
         emulated CPU answers everything else."""
         leaf = uc.reg_read(UC_X86_REG_EAX) & 0xFFFFFFFF
+        if self.cpu_cyrix and leaf in (0, 1):
+            for reg, value in zip(
+                (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_EDX, UC_X86_REG_ECX),
+                (
+                    (1, *struct.unpack("<3I", b"CyrixInstead"))
+                    if leaf == 0
+                    else (self._reset_signature(), 0, 0x00000001, 0)
+                ),
+            ):
+                uc.reg_write(reg, value)
+            return 1
         if leaf == 1 and self.reset_edx is not None:
             family = self.reset_edx >> 8 & 0x0F
             # (features of that time: FPU ... CMOV and MMX from the Pentium II on, the
@@ -5589,6 +5626,12 @@ class BiosEmulator:
             self._irq1_again()
         elif port == 0xA1:
             self.pic2_mask = value & 0xFF
+        elif port == 0xF2 and self.acc_regs is not None:
+            self.acc_index = value & 0xFF
+        elif port == 0xF3 and self.acc_regs is not None:
+            self.acc_regs[self.acc_index] = value & 0xFF
+            if self.acc_index == 0x12:
+                self._acc_rom_window(bool(value & 0x20))
         elif port == 0x80:  # POST code: a moment to look at the screen
             self.dma_pages[0] = value & 0xFF
             if size == 2:  # (a word: 81h too, see _in)

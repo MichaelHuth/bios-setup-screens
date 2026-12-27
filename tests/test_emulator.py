@@ -805,6 +805,29 @@ def test_text_on_the_monochrome_page_in_mode_3_is_noticed() -> None:
     assert not emu.on_mono_page()
 
 
+def test_an_acc_chipset_shows_the_rom_below_16_mb() -> None:
+    code = b"".join(
+        b"\xb0" + bytes((v,)) + b"\xe6" + bytes((p,)) for p, v in ((0xF2, 0x12), (0xF3, 0x20))
+    )
+    image = rom(code + HALT + bios_emu.ACC_PORTS[0])
+    emu = bios_emu.BiosEmulator(image)
+    emu.uc.mem_write(0xFFFFF0, b"RAM")
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, 0xFFFFF0, 16) == image[-16:]
+    emu._out(emu.uc, 0xF3, 1, 0x00, None)
+    assert memory(emu, 0xFFFFF0, 3) == b"RAM"
+
+
+def test_a_bios_for_cyrix_processors_alone_finds_one() -> None:
+    code = (
+        DS0 + b"\x66\x31\xc0\x0f\xa2\x66\x89\x1e" + struct.pack("<H", OUT)
+    )  # cpuid; mov [OUT],ebx
+    code += b"\xb0\xfe\xe6\x22\xe4\x23" + store_al(OUT + 4)  # DIR0
+    emu = bios_emu.BiosEmulator(rom(code + HALT + b"CyrixInstead"))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 5) == b"Cyri\x1b"  # (a Cx486DX2)
+
+
 def test_the_selected_tab_has_the_pages_background() -> None:
     screen = Screen(80, 25)
     for i, c in enumerate(b" Main  Advanced  Exit "):
