@@ -968,6 +968,16 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
         devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
         return devices
+    if not devices and SAMURAI in rom:
+        # Micron's Samurai: two host bridges at 0:18h and 0:19h (with the shadow registers, see
+        # _samurai_pam), here with a PIIX4 at device 1; the ROM names no ID
+        devices[(0x18, 0)] = pci_config(0x1042, 0x3000, 0x060000)
+        devices[(0x19, 0)] = pci_config(0x1042, 0x3010, 0x060000)
+        devices[(1, 0)] = pci_config(0x8086, 0x7110, 0x060100, header=0x80)
+        devices[(1, 1)] = pci_config(0x8086, 0x7111, 0x010180)
+        devices[(1, 2)] = pci_config(0x8086, 0x7112, 0x0C0300)
+        devices[(1, 3)] = pci_config(0x8086, 0x7113, 0x068000)
+        return devices
     if not devices and (chip := HP_CHIP.search(rom)) and chip[1] == b"\x96\x04":
         # HP Vectra XM 5/xxx: the ROM names no ID and addresses its bridges by number, the
         # PIIX3 at device 15 (without its IDE function, 15.1, whose resources it then edits,
@@ -1352,6 +1362,8 @@ P4_RATIO_FIXED = bytes.fromhex("6633C9B12C0F3266A90000100075")
 # board (s76bios) sets bit 5 of port F000h, the flash's address line A16, and jumps to the
 # reset vector: the two 64 KB halves of its 128 KB trade places at E0000/F0000 (_a16_switch)
 A16_SWITCH = bytes.fromhex("BA00F0ED0D2000")
+# a server's name in PhoenixBIOS 4.0's multiprocessor table: Micron's own chipset
+SAMURAI = b"MICRON  SAMURAI"
 # Siemens Nixdorf's flash of 256 or 512 KB, of which the CPU sees one bank of 128 KB: the boot
 # block is in the last one and jumps to the reset vector of the BIOS's bank after switching with
 # the output pins of a chip at ports 26h/27h ("mov al,5 / out 26h,al / mov al,0 / mov dx,27h",
@@ -3231,6 +3243,35 @@ class BiosEmulator:
         if before is not None and cfg is not None and cfg != before:
             self.io_bases.clear()
 
+    def _reset_control(self, value: int) -> None:
+        """A write to a reset control register: bit 2 resets, hard with bit 1. The run ends
+        there, unless the driver has some resets done in place (cf9_resets_in_place)."""
+        if not value & 4:
+            return
+        if not self.cf9_resets_in_place:
+            self.stopped_reason = "reset"
+            raise Stop()
+        self.cf9_resets_in_place -= 1
+        self.reset_control = value & 0xFF
+        self.cpu_reset_pending = True
+        if value & 2:
+            self._hard_reset()
+        self.uc.emu_stop()
+
+    def _hard_reset(self) -> None:
+        """What a hard reset does to the chipset, where a POST looks for it."""
+        self.kbc_command_byte &= ~0x04  # the 8042 too: a cold start for POST
+        if (isa := self.pci_devices.get((7, 0))) is not None:
+            isa[0x4E] = PIIX_XBCS.get(int.from_bytes(isa[2:4], "little"), isa[0x4E])
+        pb = self.pci_devices.get((25, 0))
+        if pb is not None and pb[0:4] == b"\x86\x80\xc4\x84":
+            # 82454GX: a hard reset takes the configuration values set in B0h-B1h over into
+            # the captured ones, B4h-B5h (AP450GX resets until they agree)
+            pb[0xB4:0xB6] = pb[0xB0:0xB2]
+            # and it ends the memory controller's shadowing: the boot block runs again
+            self.pci_devices[20, 0][0x59:0x60] = b"\x03" + bytes(6)
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
+
     def _pci_write_config(self, port: int, size: int, value: int) -> None:
         reg = (self.pci_addr & 0xFC) + (port - 0xCFC)
         if self.pci_addr >> 16 == 0x8000:
@@ -3336,7 +3377,7 @@ class BiosEmulator:
                 raise Stop()
             if (
                 key == (1, 0)
-                and self.pci_devices[(0, 0)][2:4] == b"\x30\x07"
+                and self.pci_devices.get((0, 0), b"")[2:4] == b"\x30\x07"
                 and reg <= 0x46 < reg + size
                 and cfg[0x46] & 0xC0 == 0xC0
                 and was46 & 0xC0 != 0xC0
@@ -3395,6 +3436,19 @@ class BiosEmulator:
             if reg <= 0x67 and 0x60 < reg + size and cfg is not None:
                 mar = bytes(b & 0x33 for b in cfg[0x61:0x68])  # (as the PAM of a 440BX)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(mar)))
+            return
+        samurai = cfg is not None and cfg[0:4] == b"\x42\x10\x00\x30"
+        if samurai and cfg is not None and reg == 0xCC:  # (its reset control register; POST
+            cfg[0xCC] &= ~0x04  # sets bit 1, then bit 2, and waits in "jmp $")
+            self._reset_control(value)
+            return
+        if samurai and cfg is not None and reg & 0xFC == 0x5C:
+            # Micron's Samurai (0:18h.0): 5Ch-5Fh, a nibble per 32 KB from C0000 on: bit 0
+            # writes the RAM, bit 1 reads it (an Intel PAM's the other way round), bits 2 and 3
+            # pass the same to PCI; F0000-FFFFF as one here
+            n = [b"\0\2\1\3"[cfg[0x5C + b // 2] >> 4 * (b % 2) & 3] for b in range(8)]
+            pam = [n[7] << 4] + [bits * 0x11 for bits in n[:6]]
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
@@ -5651,7 +5705,7 @@ class BiosEmulator:
         if (
             port & 0x7F == 0x60
             and (lpc := self.pci_devices.get((1, 0))) is not None
-            and self.pci_devices[(0, 0)][2:4] == b"\x30\x07"
+            and self.pci_devices.get((0, 0), b"")[2:4] == b"\x30\x07"
             and port - 0x60 == int.from_bytes(bytes(lpc[0x74:0x76]), "little") & ~0x7F
         ):
             return 0  # the same on the SiS 730, its ACPI base in device 1's 74h (810-bios)
@@ -6202,27 +6256,8 @@ class BiosEmulator:
                 self.stopped_reason = "reset"
                 raise Stop()
         elif port == 0xCF9 and size == 1:  # reset control register: bit 2 resets (hard or
-            if value & 4 and self.cf9_resets_in_place:
-                self.cf9_resets_in_place -= 1
-                self.reset_control = value & 0xFF
-                if value & 2 and (isa := self.pci_devices.get((7, 0))) is not None:
-                    isa[0x4E] = PIIX_XBCS.get(int.from_bytes(isa[2:4], "little"), isa[0x4E])
-                pb = self.pci_devices.get((25, 0))
-                if value & 2 and pb is not None and pb[0:4] == b"\x86\x80\xc4\x84":
-                    # 82454GX: a hard reset takes the configuration values set in B0h-B1h
-                    # over into the captured ones, B4h-B5h (AP450GX resets until they agree)
-                    pb[0xB4:0xB6] = pb[0xB0:0xB2]
-                    # and it ends the memory controller's shadowing: the boot block runs again
-                    self.pci_devices[20, 0][0x59:0x60] = b"\x03" + bytes(6)
-                    self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
-                self.cpu_reset_pending = True
-                if value & 2:  # a hard reset, of the 8042 too: a cold start for POST
-                    self.kbc_command_byte &= ~0x04
-                uc.emu_stop()
-                return
-            if value & 4:  # soft); the others are kept (bit 0: deturbo on the 430LX/NX, which
-                self.stopped_reason = "reset"  # reads it back and clears it)
-                raise Stop()
+            self._reset_control(value)  # soft); the others are kept (bit 0: deturbo on the
+            # 430LX/NX, which reads it back and clears it)
             self.reset_control = value & 0xFF
         elif port == 0xB2 or port == self._via_smi_port():
             if self.dell_nvram and port == 0xB2 and value & 0xFF == 0x67:

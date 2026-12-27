@@ -412,6 +412,19 @@ def is_phoenix_text_setup(rom: bytes) -> bool:
     )
 
 
+# "mov esi,0FFFD0000h / xor ecx,ecx / mov dl,0FFh / lodsb / cmp al,'B'": the recovery boot block
+# sums up the BIOS below it at 4 GB and stops with five beeps when that is in order
+RECOVERY_CHECK = bytes.fromhex("66BE0000FDFF33C9B2FF67AC3C42")
+
+
+def bios_bank_last(rom: bytes) -> bytes:
+    """The flash as the CPU sees it: Micron's Samurai update has the recovery boot block (which
+    probably a jumper brings to the reset vector) in the last 128 KB, the BIOS in those before."""
+    if len(rom) >= 0x40000 and RECOVERY_CHECK in rom[-0x10000:]:
+        return rom[:-0x40000] + rom[-0x20000:] + rom[-0x40000:-0x20000]
+    return rom
+
+
 class PhoenixTextSetup(PhoenixSetup):
     """The menu-bar setup of early PhoenixBIOS 4.0x (worked out on Micronics M54Pi, NuBIOS
     4.04, Intel 430NX "Neptune" with PCI configuration mechanism #2): POST stops at its errors
@@ -419,33 +432,32 @@ class PhoenixTextSetup(PhoenixSetup):
     invalid and default values will be loaded ([Continue] with Enter). The rest is walked as
     in the later versions."""
 
-    def __init__(self, rom: bytes, protect_e000: bool = False):
-        if not is_phoenix_text_setup(rom):
-            raise ValueError("not an early PhoenixBIOS 4.0 with the text-mode menu-bar setup")
+    @staticmethod
+    def _emulator(rom: bytes, protect_e000: bool) -> bios_emu.BiosEmulator:
         emu = bios_emu.BiosEmulator(
             rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
         )
         emu.protect_e000 = protect_e000
         emu._protect()
         emu.max_seconds = TEXT_POST_SECONDS
+        emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
+        emu.cf9_resets_in_place = 2  # (Siemens Nixdorf: once with new settings, POST again)
+        return emu
+
+    def __init__(self, rom: bytes, protect_e000: bool = False):
+        if not is_phoenix_text_setup(rom):
+            raise ValueError("not an early PhoenixBIOS 4.0 with the text-mode menu-bar setup")
+        rom = bios_bank_last(rom)
         # (with no chipset found POST may still get through: Anigma P4D-420TX, Intel 420TX
         # "Saturn", which the ROM addresses by device number only; NEC's 4.04 of 1995,
         # nec486 and nec-adc006, 64 KB: tried as well, the message below names the chipset)
-        emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
-        emu.cf9_resets_in_place = 2  # (Siemens Nixdorf: once with new settings, POST again)
+        emu = self._emulator(rom, protect_e000)
         screen = emu.run(0xF000, 0xFFF0)
         if emu.stopped_reason.startswith("booting"):
             # the prompt goes by without a pause (Tatung TCS-9510, PhoenixBIOS 4.01; packed in
             # the ROM of Siemens Nixdorf's Primergy): POST again, F2 pressed once it is on the
             # screen
-            emu = bios_emu.BiosEmulator(
-                rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
-            )
-            emu.protect_e000 = protect_e000
-            emu._protect()
-            emu.kbc_reset_in_place = True
-            emu.cf9_resets_in_place = 2
-            emu.max_seconds = TEXT_POST_SECONDS
+            emu = self._emulator(rom, protect_e000)
             emu.press_keys(F_KEYS[2], when_text="to enter SETUP")
             screen = emu.run(0xF000, 0xFFF0)
         for _ in range(4):

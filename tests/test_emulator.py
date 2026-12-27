@@ -17,6 +17,8 @@ import award_emu_setup
 import dell_setup
 import intelexp_setup
 import mylex_setup
+import phoenix_old_setup
+import phoenix_setup
 import prompt_setup
 import quadtel_setup
 import screen_tools
@@ -2137,3 +2139,35 @@ def test_the_express_flash_answers_below_4_gb_too() -> None:
     uc = types.SimpleNamespace(hook_add=lambda _k, _f, _user, *span: hooks.append(span))
     intelexp_setup.Flash(types.SimpleNamespace(uc=uc))  # type: ignore[arg-type]
     assert hooks == [(0xC0000, 0xFFFFF), (0xFFF00000, 0xFFFFFFFF)]
+
+
+def _pam_after(emu: bios_emu.BiosEmulator, address: int, *writes: tuple[int, int]) -> list[int]:
+    emu.pci_addr = address
+    for register, value in writes:
+        emu.pci_addr = address | register & 0xFC
+        emu._pci_write(0xCFC + (register & 3), 1, value)
+    return list(emu.pam)
+
+
+def test_microns_samurai_shadows_and_resets_by_its_host_bridge() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000 : 0x8000 + len(bios_emu.SAMURAI)] = bios_emu.SAMURAI
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert emu.pci_devices[(1, 0)][2:4] == b"\x10\x71"
+    host = 0x8000C000  # 0:18h.0: a nibble per 32 KB, bit 0 writes the RAM, bit 1 reads it
+    assert _pam_after(emu, host, (0x5C, 0x63), (0x5F, 0x66)) == [0x10, 0x33, 0x11, 0, 0, 0, 0]
+    assert _pam_after(emu, host, (0x5C, 0xCC), (0x5E, 0x5C)) == [0x10, 0, 0, 0, 0, 0, 0x22]
+    emu.cf9_resets_in_place = 1
+    _pam_after(emu, host, (0xCC, 0x02))
+    assert not emu.cpu_reset_pending
+    _pam_after(emu, host, (0xCC, 0x06))
+    assert emu.cpu_reset_pending and emu.pci_devices[(0x18, 0)][0xCC] == 0x02
+
+
+def test_the_recovery_boot_block_goes_below_the_bios() -> None:
+    banks = [bytes((n,)) * 0x20000 for n in range(4)]
+    assert phoenix_setup.bios_bank_last(b"".join(banks)) == b"".join(banks)
+    banks[3] = banks[3][: -len(phoenix_setup.RECOVERY_CHECK)] + phoenix_setup.RECOVERY_CHECK
+    assert phoenix_setup.bios_bank_last(b"".join(banks)) == b"".join(
+        (banks[0], banks[1], banks[3], banks[2])
+    )
