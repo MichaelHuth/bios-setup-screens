@@ -1297,3 +1297,17 @@ def test_an_alis_m1429_shadow_ram_has_its_own_registers() -> None:
     assert shadow(bytes(image)) != [0, 0, 0, 0, 0, 0x22, 0x22]  # (an M1489's)
     image[0x8000 : 0x8000 + len(bios_emu.M1429_SHADOW)] = bios_emu.M1429_SHADOW
     assert shadow(bytes(image)) == [0, 0, 0, 0, 0, 0x22, 0x22]
+
+
+def test_the_430_familys_cache_enable_bits_are_no_foreign_shadow_registers() -> None:
+    def shadow(device: int, value: int) -> tuple[bool, int]:
+        image = bytearray(rom(HALT))
+        image[0x8000:0x8004] = struct.pack("<HH", 0x8086, device)
+        emu = bios_emu.BiosEmulator(bytes(image))
+        emu.pci_addr = 0x8000005C
+        emu._pci_write(0xCFD, 1, value)  # (5Dh: D8000-DFFFF)
+        return emu.pam_valid, emu.pam[4]
+
+    assert shadow(0x1250, 0x50) == (True, 0x50)  # 430HX: DC000 read from RAM, cacheable
+    assert shadow(0x1250, 0x80)[0] is False  # (reserved there too)
+    assert shadow(0x7190, 0x50)[0] is False  # (440BX: reserved)

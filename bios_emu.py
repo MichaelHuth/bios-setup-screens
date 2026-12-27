@@ -172,6 +172,9 @@ PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
 # hosts with DRAM row boundaries at 60h-67h (row 0 at 60h) that AMI sizes row by row from
 # address 0: 430FX, HX, VX, TX (4 MB units), 440BX (8 MB units) -> the units' shift
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
+# hosts whose PAM registers have a cache enable bit (2 and 6) beside read and write enable:
+# 430LX/NX, FX, HX, VX, TX (82439HX datasheet, 3.2.17); reserved bits on the others
+PAM_CACHE_HOSTS = {0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
 VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
@@ -3097,14 +3100,16 @@ class BiosEmulator:
                 self._dram_row0(not host[0x52] or bool(host[0x52] & 0x0F))
             if not (reg <= 0x5F and 0x59 < reg + size):
                 return
-        shift = ROW_SIZED_HOSTS.get(int.from_bytes(bytes(host[2:4]), "little")) if host else None
+        host_id = int.from_bytes(bytes(host[2:4]), "little") if host else 0
+        shift = ROW_SIZED_HOSTS.get(host_id)
+        reserved = 0x88 if host_id in PAM_CACHE_HOSTS else 0xCC
         if shift and host is not None and reg <= 0x60 < reg + size:
             self._dram_row0(host[0x60] != 0)
             self.row_aliased = host[0x60] << shift if host[0x60] << shift > self.ram_top else 0
         for i in range(size):
             if self.pam_base <= reg + i <= self.pam_base + 6 and self.pam_valid:
                 byte = value >> (8 * i) & 0xFF
-                if byte & 0xCC:  # reserved PAM bits: not an Intel chipset, these mean else
+                if byte & reserved:  # not an Intel chipset, these mean else
                     self._pam_off()
                     return
                 self._set_pam(reg + i - self.pam_base, byte)
