@@ -95,6 +95,7 @@ from unicorn.x86_const import (
 
 import megaplex
 import rdram
+import smsc
 from textscreen import FONTS, Screen
 
 VRAM = 0xB8000
@@ -877,6 +878,14 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         not devices or any(c[0:2] == b"\x06\x11" for c in devices.values())
     ):
         return _serverworks_devices()
+    if not devices and (chip := HP_CHIP.search(rom)) and chip[1] == b"\x96\x04":
+        # HP Vectra XM 5/xxx: the ROM names no ID and addresses its bridges by number, the
+        # PIIX3 at device 15 (without its IDE function, 15.1, whose resources it then edits,
+        # POST wrote through a null pointer over its own memory list and never got out)
+        devices[(0, 0)] = _config(0x8086, 0x1250, 0x060000)
+        devices[(15, 0)] = _config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(15, 1)] = _config(0x8086, 0x7010, 0x010180)
+        return devices
     if (aladdin := _aladdin_host(rom, devices)) is not None:
         return _aladdin_devices(rom, aladdin)
     if not any(c[0:2] == b"\x06\x11" for c in devices.values()):
@@ -1083,6 +1092,11 @@ def _letters_in_font(font: bytes, h: int) -> bool:
 # PhoenixBIOS 4.0's shadow table names its chipset's registers (index, value to read the RAM,
 # to write it, neither, mask): the ALi M1429's at C0000, 13h bit 0 and 14h bits 0-1
 M1429_SHADOW = bytes.fromhex("13 01 01 00 01 14 01 03 00 03")
+
+
+# HP's own chip on Vectras with PhoenixBIOS 4.05: an index at 96h or 496h, the data one above.
+# This is its reading routine: mov dx,index port / out dx,al / xchg ah,al / mov dx,data / in al,dx
+HP_CHIP = re.compile(rb"\xba(\x96[\x00\x04])\xee\x86\xc4\xba\x97[\x00\x04]\xec")
 
 
 def _float_read(_uc: Uc, _offset: int, size: int, _user: object) -> int:
@@ -1856,6 +1870,11 @@ class BiosEmulator:
         # the flash's other 128 KB (set by acer_setup), its bank register: _flash_bank
         self.flash_low, self.flash_upper = b"", True
         self.flash_sio_open, self.flash_sio_index = 0, 0
+        # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
+        chip = HP_CHIP.search(rom)
+        self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
+        self.hp_index, self.hp_regs, self.hp_lower = 0, bytearray(b"\xff" * 256), False
+        self.hp_flash = full_rom if self.hp_port and len(full_rom) == 0x40000 else b""
         self.a16_switch = len(rom) == 0x20000 and A16_SWITCH in rom  # (see A16_SWITCH)
         self.scat_regs = bytearray(b"\xff" * 256)
         self.scat_regs[0x40], self.scat_regs[0x45], self.scat_regs[0x48] = 1, 0x37, 0xC0
@@ -1994,12 +2013,14 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
-        self.board_chips: dict[int, megaplex.Chips] = {}  # by their ports
+        self.board_chips: dict[int, megaplex.Chips | smsc.SuperIO] = {}  # by their ports
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
             self.pci_used = True
-            self.board_chips = megaplex.monitoring()
+            self.board_chips.update(megaplex.monitoring())
+        if smsc.EEPROM_CODE.search(rom):
+            self.board_chips.update(dict.fromkeys((0x370, 0x371), smsc.SuperIO()))
         # Acer's "PCI/ISA P54C BIOS" (V50LC, R02-E1): its ALi host bridge shadows through a mask
         # of 16 KB blocks in 4Ch/4Dh and a direction in 4Ah bits 1-2 (read off
         # POST's own use, the ID is a guess)
@@ -2600,6 +2621,22 @@ class BiosEmulator:
                 at = block * 0x4000
                 self.uc.mem_write(SHADOW_BASE + at, self.rom_view[at : at + 0x4000])
         _flush_tb(self.uc)
+
+    def _hp_write(self, value: int) -> None:
+        """A register of HP's chip: they read back. 12h bit 6 (Vectra XM 5/xxx) or bit 7 (Vectra
+        with a Pentium Pro) drives the top address line of the 256 KB flash: POST looks for its
+        packed modules in the upper half's copy in RAM, then sets the bit and looks for the rest
+        from FFFE0000h on, and searched the whole address space when it met the upper half
+        again. (The view below 1 MB, which it does not use meanwhile, is left as it is.)"""
+        self.hp_regs[self.hp_index] = value
+        if self.hp_index != 0x12 or not self.hp_flash:
+            return
+        lower = value & 0xC0 != 0
+        if lower != self.hp_lower:
+            self.hp_lower = lower
+            half = self.hp_flash[:0x20000] if lower else self.hp_flash[0x20000:]
+            self.mem_writes.append((0xFFFE0000, half))
+            self.uc.emu_stop()  # (_go writes it and continues right after this instruction)
 
     def _a16_switch(self) -> None:
         """Port F000h bit 5 set (A16_SWITCH, once): the ROM's lower 64 KB at F0000, its upper
@@ -4727,6 +4764,15 @@ class BiosEmulator:
             return self.io_reads[port]
         if port in self.board_chips:
             return self.board_chips[port].read(port)
+        if self.hp_port and size == 1 and port - self.hp_port in (0, 1):
+            if port == self.hp_port:
+                return self.hp_index
+            # (input pins, high: setup's lock switch, at 11h bit 3 or, with 12h bit 4 set, at
+            # 14h bit 2; low, Vectra VL's setup shows its values but lets none be changed)
+            pins = {0x11: 0x08, 0x14: 0x04}.get(self.hp_index, 0)
+            return self.hp_regs[self.hp_index] | pins
+        if self.hp_port == 0x96 and port == 0xE0 and size == 1:
+            return 0xFC  # (bits 0-1 strap the bus clock, 0 or 2: a memory test jumps astray at 3)
         if port == 0xED and self.ec_index in self.ec_regs:
             return self.ec_regs[self.ec_index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
@@ -5472,7 +5518,15 @@ class BiosEmulator:
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
         if port in self.board_chips:
-            self.board_chips[port].write(port, value & 0xFF)
+            for i in range(size):  # (a word: index and data, or a 16-bit address)
+                if port + i in self.board_chips:
+                    self.board_chips[port + i].write(port + i, value >> 8 * i & 0xFF)
+            return
+        if self.hp_port and size == 1 and port - self.hp_port in (0, 1):
+            if port == self.hp_port:
+                self.hp_index = value & 0xFF
+            else:
+                self._hp_write(value & 0xFF)
             return
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)

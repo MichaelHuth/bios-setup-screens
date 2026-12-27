@@ -1313,6 +1313,70 @@ def test_the_430_familys_cache_enable_bits_are_no_foreign_shadow_registers() -> 
     assert shadow(0x7190, 0x50)[0] is False  # (440BX: reserved)
 
 
+def test_hps_chip_shows_the_flashs_lower_half_at_the_top() -> None:
+    read_top = b"\x67\x66\xa0\x00\x00\xfe\xff"  # mov al,[FFFE0000h]
+    bank = lambda value: (  # noqa: E731
+        b"\xba\x96\x04\xb0\x12\xee\x42\xb0" + bytes((value,)) + b"\xee"
+    )  # mov dx,496h ; mov al,12h ; out dx,al ; inc dx ; mov al,value ; out dx,al
+    big_real = (  # flat 4 GB data segment, back to real mode
+        b"\x2e\x66\x0f\x01\x16\x00\xd0\x0f\x20\xc0\x0c\x01\x0f\x22\xc0"
+        b"\xbb\x08\x00\x8e\xdb\x24\xfe\x0f\x22\xc0" + DS0
+    )
+    code = big_real + bank(0x50) + read_top + store_al(OUT) + bank(0x10) + read_top
+    code += store_al(OUT + 1) + b"\xec" + store_al(OUT + 2)  # (in al,dx: 12h again)
+    code += b"\x4a\xb0\x11\xee\x42\xb0\x10\xee\xec" + store_al(OUT + 3) + HALT
+    # (dec dx ; mov al,11h ; out dx,al ; inc dx ; mov al,10h ; out dx,al ; in al,dx)
+    top = bytearray(rom(code))
+    top[0xC000:0xC00C] = bytes.fromhex("ba9604ee86c4ba9704ec86c4")
+    top[0xD000:0xD006] = struct.pack("<HI", 15, 0xFD010)
+    top[0xD018:0xD020] = bytes.fromhex("ffff0000 0092cf00".replace(" ", ""))
+    image = b"\x11" * 0x20000 + b"\x22" * 0x10000 + bytes(top)
+    emu = bios_emu.BiosEmulator(image)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert memory(emu, OUT, 3) == b"\x11\x22\x10"
+    assert memory(emu, OUT + 3) == b"\x18"  # (11h bit 3: the lock switch's pin)
+
+
+def test_a_vectras_piix3_is_device_15_and_its_bus_clock_strap_valid() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x800A] = bytes.fromhex("ba9604ee86c4ba9704ec")
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert {k: bytes(c[2:4]) for k, c in emu.pci_devices.items()} == {
+        (0, 0): b"\x50\x12",
+        (15, 0): b"\x00\x70",
+        (15, 1): b"\x10\x70",
+    }
+    image[0x8000:0x800A] = bytes.fromhex("ba9600ee86c4ba9700ec")  # the Pentium Pro models
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert not emu.pci_devices and emu._in(emu.uc, 0xE0, 1, None) & 3 == 0
+
+
+def test_an_smsc_super_io_reads_its_eeprom() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8014] = bytes.fromhex("ba7003b055faeeeeb007ee42b006ee4ab0f4ee4a")
+    emu = bios_emu.BiosEmulator(bytes(image))
+
+    def config(*pairs: tuple[int, int]) -> None:
+        for index, value in pairs:
+            emu._out(emu.uc, 0x370, 1, index, None)
+            emu._out(emu.uc, 0x371, 1, value, None)
+
+    def word(address: int) -> tuple[int, int]:
+        config((0xF4, 0x00), (0xF2, address))
+        emu._out(emu.uc, 0x370, 1, 0xF5, None)
+        return emu._in(emu.uc, 0x371, 1, None), emu._in(emu.uc, 0x371, 1, None)
+
+    assert emu._in(emu.uc, 0x371, 1, None) == 0xFF  # (closed)
+    for _ in range(2):
+        emu._out(emu.uc, 0x370, 1, 0x55, None)
+    config((0x07, 6))
+    assert word(0x17) == (0xDE, 0xAD) and word(0x80) == (0, 0)
+    config((0xF4, 0x80), (0xF2, 0x80), (0xF3, 0x34))
+    emu._out(emu.uc, 0x371, 1, 0x12, None)
+    assert word(0x80) == (0x34, 0x12)
+
+
 def test_phoenixbios_finds_its_tick_count_running_at_the_first_look() -> None:
     code = DS0 + b"\xc7\x06\x6c\x04\x00\x00"  # mov word [46Ch],0
     code += b"\xf7\x06\x6c\x04\xff\xff\x0f\x95\xc0" + store_al(OUT) + HALT
