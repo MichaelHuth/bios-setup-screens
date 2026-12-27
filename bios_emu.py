@@ -1290,6 +1290,16 @@ class Stop(Exception):
     pass
 
 
+GENERAL_REGS = (  # (as an instruction numbers them)
+    UC_X86_REG_EAX,
+    UC_X86_REG_ECX,
+    UC_X86_REG_EDX,
+    UC_X86_REG_EBX,
+    UC_X86_REG_ESP,
+    UC_X86_REG_EBP,
+    UC_X86_REG_ESI,
+    UC_X86_REG_EDI,
+)
 PLANAR_MODES = {0x0D: (320, 200), 0x0E: (640, 200), 0x10: (640, 350), 0x12: (640, 480)}
 
 
@@ -1689,6 +1699,7 @@ class BiosEmulator:
     ali_alias_hook: int | None
     dram_hook: int | None
     dram_saved: bytes | None
+    pit0_status: int | None
     row_hook: int | None
     alias_writes: dict[int, int]
     shadow_before: list[bool] | None
@@ -2037,6 +2048,8 @@ class BiosEmulator:
         # channel 0 timed while a program latches it: cycles counted by the PIT block hook
         self.pit0_timing, self.pit0_cycles, self.pit0_mark = False, 0, 0
         self.pit0_refresh_mark = 0  # (refresh_reads at the last latch of channel 0)
+        # its output, and its status byte latched by the 8254's read-back command
+        self.pit0_output, self.pit0_status = 1, None
         self.pit0_square = False  # channel 0 in mode 3 (written through 43h)
         self.max_instructions = max_instructions
         self.max_seconds = MAX_SECONDS
@@ -2421,6 +2434,9 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_BLOCK, self._past_segment_end, None, 0x100000, 0xFFFEFFFF)
         self.uc.hook_add(UC_HOOK_INTR, self._intr)
         self.test_regs = [0] * 8  # 486 test registers TR3-TR7 (cache and TLB tests)
+        # the cache lines they reach (tag, data) and their two buffers (_test_register)
+        self.cache_lines: dict[int, tuple[int, list[int]]] = {}
+        self.cache_fill, self.cache_read = [0] * 4, [0] * 4
         self.uc.hook_add(UC_HOOK_INSN_INVALID, self._invalid)
         self.uc.hook_add(UC_HOOK_INSN, self._in, None, 1, 0, UC_X86_INS_IN)
         self.uc.hook_add(UC_HOOK_INSN, self._out, None, 1, 0, UC_X86_INS_OUT)
@@ -2762,6 +2778,34 @@ class BiosEmulator:
             self.pit0_count = byte
         elif self.pit0_access == 2:
             self.pit0_count = byte << 8
+
+    def _latch_pit0(self) -> None:
+        """Channel 0's count latched, for the next reads of port 40h."""
+        # the counter runs while the program looks: each latch sees it further down, by
+        # the time the code run since the last latch took (Phoenix 4.04 measures the bus
+        # clock with two latches around a loop of BSRs, and divides by the difference)
+        elapsed = int((self.pit0_cycles - self.pit0_mark) * self.pit_ticks_per_cycle)
+        self.pit0_mark = self.pit0_cycles
+        # refresh toggles read since then took their time too, 15 us each, counted
+        # twice in mode 3 (square wave: the count goes down by 2 per clock). AMI's 1988
+        # POST counts toggles between two latches and wants 2880h-3180h counts: with
+        # the cycles alone it saw 68h and beeped its refresh error (EV-1856)
+        toggles = self.refresh_reads - self.pit0_refresh_mark
+        self.pit0_refresh_mark = self.refresh_reads
+        per_tick = 0x20000 if self.pit0_square else 0x10000
+        elapsed = max(elapsed, toggles * per_tick // REFRESH_PER_TICK)
+        # (at least 25h; the NCR 3315's channel-0 test runs out too soon with that,
+        # and old Phoenix and Dell POSTs stall with less: per driver)
+        floor = self.pit0_latch_floor
+        before = self.pit0_count
+        self.pit0_count = (before - max(floor, elapsed)) & 0xFFFF
+        if self.pit0_count > before:  # (past zero: the square wave's other half)
+            self.pit0_output ^= 1
+        self.pit0_latch, self.pit0_read_high = self.pit0_count, False
+        if not self.pit0_timing:
+            self.pit0_timing = True
+            self._want_hook("pit_hook")
+        self.pit_idle = 0
 
     def _pit1_step(self) -> None:
         """Channel 1 a few ticks on (an odd step, so that every value comes round)."""
@@ -5649,6 +5693,9 @@ class BiosEmulator:
                 self.port61 ^= 0x20
             return self.port61
         if port == 0x40:  # (the timer's counters next: wait loops read them)
+            if self.pit0_status is not None:
+                status, self.pit0_status = self.pit0_status, None
+                return status
             if self.pit0_latch is None:  # not latched: read the running counter
                 self.pit0_count = (self.pit0_count - 0x25) & 0xFFFF
                 counter = self.pit0_count
@@ -6791,28 +6838,13 @@ class BiosEmulator:
             self.smbus_base = port
             self._smbus_write(0, value & 0xFF)
         elif port == 0x43 and value >> 6 == 0 and not value & 0x30:  # latch channel 0
-            # the counter runs while the program looks: each latch sees it further down, by
-            # the time the code run since the last latch took (Phoenix 4.04 measures the bus
-            # clock with two latches around a loop of BSRs, and divides by the difference)
-            elapsed = int((self.pit0_cycles - self.pit0_mark) * self.pit_ticks_per_cycle)
-            self.pit0_mark = self.pit0_cycles
-            # refresh toggles read since then took their time too, 15 us each, counted
-            # twice in mode 3 (square wave: the count goes down by 2 per clock). AMI's 1988
-            # POST counts toggles between two latches and wants 2880h-3180h counts: with
-            # the cycles alone it saw 68h and beeped its refresh error (EV-1856)
-            toggles = self.refresh_reads - self.pit0_refresh_mark
-            self.pit0_refresh_mark = self.refresh_reads
-            per_tick = 0x20000 if self.pit0_square else 0x10000
-            elapsed = max(elapsed, toggles * per_tick // REFRESH_PER_TICK)
-            # (at least 25h; the NCR 3315's channel-0 test runs out too soon with that,
-            # and old Phoenix and Dell POSTs stall with less: per driver)
-            floor = self.pit0_latch_floor
-            self.pit0_count = (self.pit0_count - max(floor, elapsed)) & 0xFFFF
-            self.pit0_latch, self.pit0_read_high = self.pit0_count, False
-            if not self.pit0_timing:
-                self.pit0_timing = True
-                self._want_hook("pit_hook")
-            self.pit_idle = 0
+            self._latch_pit0()
+        elif port == 0x43 and value >> 6 == 3:  # the 8254's read-back command
+            if value & 0x02 and not value & 0x20:
+                self._latch_pit0()
+            if value & 0x02 and not value & 0x10:  # (the status comes before the count)
+                mode = 3 if self.pit0_mode is None else self.pit0_mode
+                self.pit0_status = self.pit0_output << 7 | self.pit0_access << 4 | mode << 1
         elif port == 0x43 and value >> 6 == 0 and value & 0x30 and not self.timer_irq:
             self.pit0_access, self.pit0_read_high, self.pit0_latch = value >> 4 & 3, False, None
             self.pit0_square = value >> 1 & 3 == 3
@@ -7196,8 +7228,7 @@ class BiosEmulator:
 
     def _invalid(self, uc: Uc, _user: object) -> bool:
         """Instructions Unicorn does not know: MOV to and from the 486's test registers
-        (0F 24 / 0F 26), with which BIOSes test the CPU cache (AMI WinBIOS 12/15/93). They
-        keep what is written. Anything else goes to an Invalid-Opcode handler the ROM installed
+        (_test_register). Anything else goes to an Invalid-Opcode handler the ROM installed
         itself, as the CPU raises exception 6 (MR BIOS V1.41: "lock nop" at F000:A1C5 after
         putting its handler into vector 6); without one it stays an invalid
         instruction."""
@@ -7212,7 +7243,7 @@ class BiosEmulator:
             return True
         if code[:2] in UMOV_OPCODES and code[2] < 0xC0 and self._umov(uc, pc, code[1]):
             return True
-        if code[0] != 0x0F or code[1] not in (0x24, 0x26) or code[2] < 0xC0:
+        if not self._test_register(uc):
             if self.invalid6 < 8 and uc.reg_read(UC_X86_REG_CR0) & 1:
                 # (in protected mode through the IDT: the early Award 286 BIOS's test)
                 if self._deliver_pm(uc, 6):
@@ -7223,22 +7254,41 @@ class BiosEmulator:
                 self.invalid6 += 1  # (a ROM faulting in a loop must not spin for ever)
                 return True
             return False
-        regs = [
-            UC_X86_REG_EAX,
-            UC_X86_REG_ECX,
-            UC_X86_REG_EDX,
-            UC_X86_REG_EBX,
-            UC_X86_REG_ESP,
-            UC_X86_REG_EBP,
-            UC_X86_REG_ESI,
-            UC_X86_REG_EDI,
-        ]
-        tr, gpr = code[2] >> 3 & 7, regs[code[2] & 7]
-        if code[1] == 0x24:
-            uc.reg_write(gpr, self.test_regs[tr])
+        return True
+
+    def _test_register(self, uc: Uc) -> bool:
+        """MOV to or from a test register (0F 24 / 0F 26, also with an operand-size prefix) at
+        CS:EIP, done and passed. The 486's TR3-TR5 reach the lines of its cache, as BIOSes
+        test it (AMI WinBIOS 12/15/93, Award 3.04d): TR3 is a doubleword of the fill or read
+        buffer, TR4 the tag, TR5 the set (bits 4-10), the entry or doubleword (bits 2-3) and
+        the command (bits 0-1: 1 writes the line from the fill buffer, 2 reads it into the
+        read buffer, 3 flushes). The others keep what is written."""
+        try:
+            code = bytes(uc.mem_read(self._code_address(), 4))
+        except UcError:
+            return False
+        prefix = int(code[0] == 0x66)
+        op, kind, modrm = code[prefix : prefix + 3]
+        if op != 0x0F or kind not in (0x24, 0x26) or modrm < 0xC0:
+            return False
+        tr, gpr = modrm >> 3 & 7, GENERAL_REGS[modrm & 7]
+        regs, part = self.test_regs, self.test_regs[5] >> 2 & 3
+        if kind == 0x24:
+            uc.reg_write(gpr, self.cache_read[part] if tr == 3 else regs[tr])
         else:
-            self.test_regs[tr] = uc.reg_read(gpr)
-        uc.reg_write(UC_X86_REG_EIP, uc.reg_read(UC_X86_REG_EIP) + 3)
+            regs[tr] = uc.reg_read(gpr)
+            if tr == 3:
+                self.cache_fill[part] = regs[3]
+            elif tr == 5:
+                line = regs[5] >> 2 & 0x1FF
+                if regs[5] & 3 == 1:
+                    self.cache_lines[line] = (regs[4], list(self.cache_fill))
+                elif regs[5] & 3 == 2:
+                    regs[4], data = self.cache_lines.get(line, (0, [0] * 4))
+                    self.cache_read = list(data)
+                elif regs[5] & 3 == 3:
+                    self.cache_lines.clear()
+        uc.reg_write(UC_X86_REG_EIP, uc.reg_read(UC_X86_REG_EIP) + 3 + prefix)
         return True
 
     def _umov(self, uc: Uc, pc: int, opcode: int) -> bool:
@@ -7569,6 +7619,11 @@ class BiosEmulator:
                     if not self.stopped_reason:  # stopped only for this: see above
                         remaining -= 1000
                         continue
+                if not self.stopped_reason and self._test_register(uc):
+                    # (after a double fault that a hook took over Unicorn just stops at an
+                    # instruction it does not know: Award 3.04d, after its exception test)
+                    remaining, pc = remaining - 100, self._code_address()
+                    continue
                 if self.refresh_cut:  # (charged about what it ran: a poll loop of 8 instructions)
                     count = min(count, 8 * REFRESH_PER_TICK)
                 remaining -= count

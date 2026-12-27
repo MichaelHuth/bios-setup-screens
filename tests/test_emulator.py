@@ -17,6 +17,7 @@ import award_emu_setup
 import dell_setup
 import intelexp_setup
 import mylex_setup
+import ncr_setup
 import phoenix_old_setup
 import phoenix_setup
 import prompt_setup
@@ -2465,3 +2466,77 @@ def test_a_vlsi_scamp_shows_which_banks_hold_memory() -> None:
     assert probe(0x09, 4) == b"\xaa\xaa"  # 2 MB banks taken for 8 MB: seen again 4 KB on
     assert probe(0x09, 16) == b"\x55\x55"  # two banks of 8 MB
     assert probe(0x0B, 4) == b"\xff\xff"  # only banks 2 and 3: empty
+
+
+def test_the_486s_test_registers_reach_its_cache_lines() -> None:
+    def mov(kind: int, tr: int, gpr: int) -> bytes:  # (0F 26: to TRn, 0F 24: from it)
+        return bytes((0x66, 0x0F, kind, 0xC0 | tr << 3 | gpr))
+
+    def tr5(value: int) -> bytes:
+        return b"\x66\xbe" + struct.pack("<I", value) + mov(0x26, 5, 6)  # mov esi,value
+
+    code = DS0 + b"\x66\xb8" + struct.pack("<I", 0x12345678)  # mov eax,12345678h
+    code += tr5(0x8) + mov(0x26, 3, 0)  # doubleword 2 of the fill buffer
+    code += b"\x66\xba" + struct.pack("<I", 0x400) + mov(0x26, 4, 2)  # TR4 = 400h (valid)
+    code += tr5(0x11) + b"\x66\x31\xd2" + mov(0x26, 4, 2)  # written to a line; TR4 = 0
+    code += tr5(0x12) + tr5(0x8) + mov(0x24, 3, 3) + mov(0x24, 4, 1)  # read back
+    code += b"\x66\x89\x1e" + struct.pack("<H", OUT) + b"\x66\x89\x0e" + struct.pack("<H", OUT + 4)
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert struct.unpack("<2I", memory(emu, OUT, 8)) == (0x12345678, 0x400)
+
+
+def test_the_read_back_command_gives_status_and_count_of_channel_0() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu._out(emu.uc, 0x43, 1, 0x36, None)  # channel 0: both bytes, mode 3
+    emu._out(emu.uc, 0x40, 1, 0, None)
+    emu._out(emu.uc, 0x40, 1, 0, None)
+    seen = set()
+    for _ in range(4000):
+        emu._out(emu.uc, 0x43, 1, 0xC2, None)
+        status, low, high = (emu._in(emu.uc, 0x40, 1, None) for _ in range(3))
+        assert status & 0x7F == 0x36  # (its mode as it was written)
+        seen.add((status >> 7, high >> 7))
+    assert seen == {(0, 0), (0, 1), (1, 0), (1, 1)}  # output and count both go round
+
+
+class Pages:
+    """A setup that shows the next of some screens after each key."""
+
+    def __init__(self, pages: list[str]):
+        self.pages, self.at, self.typed = pages, 0, [0]
+        self.stopped_reason = "waiting for a key"
+
+    def screen(self) -> Screen:
+        screen = Screen()
+        screen.write(4, 1, self.pages[min(self.at, len(self.pages) - 1)].encode(), 7)
+        return screen
+
+    def press_keys(self, keys: list[int]) -> None:
+        self.typed = keys
+
+    def resume(self) -> Screen:
+        self.at += 1
+        return self.screen()
+
+
+def test_only_ampros_post_gets_the_hot_key_at_its_prompt() -> None:
+    prompt = award_emu_setup.HOT_KEY_PROMPT.encode()
+    assert award_emu_setup.key_at_prompt(prompt + b" Ampro Computers Inc.")
+    assert not award_emu_setup.key_at_prompt(prompt)  # (other boards' errors would be skipped)
+
+
+def test_ampros_extended_pages_follow_the_standard_one() -> None:
+    emu = Pages(["Standard Setup", "CONTINUE WITH EXTENDED SETUP ? Y/N", "Options", "SCSI"])
+    setup = object.__new__(award_emu_setup.AwardEmu)
+    setup.kind, setup.emu, setup.main = "extended", emu, emu.screen()  # type: ignore[assignment]
+    assert [title for title, _, _ in setup.screens()] == ["Standard Setup", "Options", "SCSI"]
+
+
+def test_awards_486_extended_page_opens_with_f3() -> None:
+    emu = Pages(["CMOS SETUP  F3 EXTENDED SETUP", "SHADOW EXTENDED SETUP"])
+    setup = object.__new__(award_emu_setup.AwardEmu)
+    setup.kind, setup.emu, setup.main = "single", emu, emu.screen()  # type: ignore[assignment]
+    assert [title for title, _, _ in setup.screens()] == ["CMOS SETUP", "EXTENDED SETUP"]
+    assert emu.typed == [0x3D, 0xBD]
