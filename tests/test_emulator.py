@@ -2233,3 +2233,90 @@ def test_a_reliance_bank_shows_its_ram_again_for_writes_too() -> None:
         emu.uc.mem_map(0x2000000, 0x100000)
         emu.run(0xF000, 0xFFF0)
         assert memory(emu, OUT, 2) == seen
+
+
+def test_port_92h_resets_the_cpu_when_bit_0_goes_up() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.kbc_reset_in_place = True
+    emu._out(emu.uc, 0x92, 1, 0x02, None)
+    assert not emu.cpu_reset_pending
+    emu._out(emu.uc, 0x92, 1, 0x03, None)
+    assert emu.cpu_reset_pending
+    assert emu._in(emu.uc, 0x92, 1, None) == 0x03
+    emu.cpu_reset_pending = False
+    emu._out(emu.uc, 0x92, 1, 0x01, None)  # (still set: no pulse)
+    assert not emu.cpu_reset_pending
+
+
+def test_necs_port_92h_has_a_slow_clock_in_bit_7() -> None:
+    wait = b"\xe4\x92\xa8\x80\x74\xfa\xe4\x92\xa8\x80\x75\xfa"  # until set, until clear
+    emu = bios_emu.BiosEmulator(rom(wait + HALT))
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    other = bios_emu.BiosEmulator(rom(HALT))  # (no such wait: the bit stays clear)
+    assert not any(other._in(other.uc, 0x92, 1, None) & 0x80 for _ in range(64))
+
+
+def test_the_8042s_input_port_comes_after_a_dummy_read() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu._out(emu.uc, 0x64, 1, 0xC0, None)
+    # (a read that does not wait sees it already, but does not take it away)
+    assert emu._in(emu.uc, 0x60, 1, None) == emu.kbc_input_port
+    status = [emu._in(emu.uc, 0x64, 1, None) for _ in range(4)]
+    assert not status[0] & 1 and status[-1] & 1
+    assert emu._in(emu.uc, 0x60, 1, None) == emu.kbc_input_port
+
+
+def test_a_string_of_delay_port_writes_ends_at_once() -> None:
+    writes = []
+    code = DS0 + b"\xfc\xbe\x00\x10\xb9\x00\x08\xba\xed\x00\xf3\x6e"  # rep outsb, 800h bytes
+    code += b"\x89\x36" + struct.pack("<H", OUT) + b"\x89\x0e" + struct.pack("<H", OUT + 2)
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    ended = emu._end_delay_loop
+    emu._end_delay_loop = lambda uc: (writes.append(1), ended(uc))[1]  # type: ignore
+    emu.run(0xF000, 0xFFF0)
+    assert struct.unpack("<HH", memory(emu, OUT, 4)) == (0x1800, 0)  # (SI and CX at the end)
+    assert len(writes) < 8
+
+
+def test_port_94h_shows_the_flash_chips_lower_half() -> None:
+    lower = bytes((0x11,)) * 0x10000
+    peek = b"\xb8\x00\xf0\x8e\xd8\xa0\x00\x80\x31\xdb\x8e\xdb"  # al = [F000:8000], DS = 0
+    # (from RAM at 0:1000, as POST does: the ROM it came from is away meanwhile)
+    body = b"\xe4\x94\x24\xf7\xe6\x94" + peek + store_al(OUT) + b"\xe4\x94\x0c\x08\xe6\x94"
+    body += peek + store_al(OUT + 1) + HALT
+    code = DS0 + b"".join(
+        b"\xc6\x06" + struct.pack("<HB", 0x1000 + i, v) for i, v in enumerate(body)
+    )
+    code += b"\xea\x00\x10\x00\x00"
+    upper = rom(code)[-0x10000:]
+    assert not bios_emu.BiosEmulator(lower + upper).flash_half  # (its code is not in the ROM)
+    emu = bios_emu.BiosEmulator(lower + upper[:0x100] + bios_emu.FLASH_HALF + upper[0x104:])
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 2) == bytes((0x11, upper[0x8000]))
+
+
+def test_int_18h_without_a_disk_is_the_roms() -> None:
+    main = bytearray(DS0 + set_vector(0x19, 0) + set_vector(0x18, 0) + b"\xcd\x19")
+    base = len(DS0)
+    size = len(set_vector(0x19, 0))
+    struct.pack_into("<H", main, base + 4, CODE_AT + len(main))
+    main += b"\xcd\x18" + HALT
+    struct.pack_into("<H", main, base + size + 4, CODE_AT + len(main))
+    main += text(b"NO DISK") + b"\xcf"
+    emu = bios_emu.BiosEmulator(rom(bytes(main)))
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "booting (INT 19h)"
+    emu = bios_emu.BiosEmulator(rom(bytes(main)))
+    emu.boot_without_disk = True
+    screen = emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted" and "NO DISK" in screen.text()
+
+
+def test_necs_auto_setup_can_be_missing_from_the_file() -> None:
+    post = b"Phoenix Technologies Press F1 to run Auto Setup Utility".ljust(0x10000, b"\0")
+    assert phoenix_old_setup.auto_setup_missing(post)
+    assert not phoenix_old_setup.is_old_phoenix(post)
+    whole = b"Auto Setup Summary".ljust(0x10000, b"\0") + post
+    assert not phoenix_old_setup.auto_setup_missing(whole)
+    assert phoenix_old_setup.is_old_phoenix(whole)

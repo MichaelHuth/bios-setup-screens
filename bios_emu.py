@@ -1385,6 +1385,12 @@ CHAMPION_SHADOW = re.compile(
     rb"(?s)\x00\xe0\x40\x00\x02..\x73\x0a\x0f\x00\x0f.{4}\x00\xf0\x40\x00\x02..\x73\xa0\xf0\x00\xf0"
 )
 
+# "in al,92h / test al,80h / jz": waits for bit 7 of port 92h
+PORT92_WAIT = bytes.fromhex("e492a88074fa")
+
+# "in al,94h / and al,F7h": shows the lower half of the flash chip (see _flash_half)
+FLASH_HALF = bytes.fromhex("e49424f7")
+
 # a server's name in PhoenixBIOS 4.0's multiprocessor table: Micron's own chipset
 SAMURAI = b"MICRON  SAMURAI"
 # Siemens Nixdorf's flash of 256 or 512 KB, of which the CPU sees one bank of 128 KB: the boot
@@ -1859,6 +1865,10 @@ class BiosEmulator:
         # a restart through the keyboard controller resets only the CPU (MR BIOS restarts POST
         # that way); otherwise it stops the run as "reset", for a new POST
         self.kbc_reset_in_place = False
+        # port 92h: bit 0 as written; bit 7 is a slow clock on a chipset whose POST counts reads
+        # during one phase of it (NEC PowerMate 486)
+        self.port92_bit0 = 0
+        self.port92_clocked, self.port92_reads = PORT92_WAIT in full_rom, 0
         self.kbc_last = 0xFF
         # rtc_frozen: the clock (RTC seconds, timer ticks) stops, for a setup redrawing its
         # clock lines on every page
@@ -2059,6 +2069,11 @@ class BiosEmulator:
         # Super I/O's index and data register for that: see _flash_bank
         self.acer_flash, self.sio_gp_index, self.sio_gp1 = False, 0, 0
         self.piix4_gpo0_low = False
+        # port 94h bit 3 as address line 16 of a 128 KB flash chip (NEC PowerMate 486: its
+        # setup is in the lower half): the half that is not shown (see _flash_half)
+        self.port94, self.flash_half = 0xFF, b""
+        if len(rom) == 0x20000 and FLASH_HALF in rom:
+            self.flash_half = rom[:0x10000]
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
         chip = HP_CHIP.search(rom)
         self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
@@ -2884,6 +2899,23 @@ class BiosEmulator:
         view = self.rom_view[:0x20000] + shown
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update(range(8, 16))
+
+    def _flash_half(self, value: int) -> None:
+        """Port 94h: bit 3 clear shows the lower half of the flash chip at F0000-FFFFF. POST
+        looks for the chip's ID there and copies its setup out of it, both from RAM."""
+        changed, self.port94 = (self.port94 ^ value) & 8, value
+        if not changed:
+            return
+        shown, self.flash_half = self.flash_half, self.rom_view[0x30000:]
+        self.rom_view = self.rom_view[:0x30000] + shown
+        for block in range(12, 16):
+            if not self._reads_ram(block):
+                at = block * 0x4000
+                self.uc.mem_write(SHADOW_BASE + at, self.rom_view[at : at + 0x4000])
+        # (flushed outside this hook: it runs from RAM that is written again the next time,
+        # and Unicorn crashed on that write after a flush in here)
+        self.flush_pending = True
+        self.uc.emu_stop()
 
     def _hp_write(self, value: int) -> None:
         """A register of HP's chip: they read back. 12h bit 6 (Vectra XM 5/xxx) or bit 7 (Vectra
@@ -4519,6 +4551,11 @@ class BiosEmulator:
             self.uc.reg_write(UC_X86_REG_AX, 0x8000 | r(UC_X86_REG_AL))  # timeout: not ready
             self._set_cf(True)
             return
+        if intno == 0x18 and self.bootstrap and self.boot_without_disk:
+            # nothing to boot from: the ROM's own message, and what it offers then (NEC's
+            # Phoenix starts the setup asked for with F1 only after this)
+            if self._deliver(uc, intno):
+                return
         if intno in (0x13, 0x18) and self.bootstrap:  # loading the operating system
             self.stopped_reason = "booting (INT 19h)"
             raise Stop()
@@ -5671,8 +5708,14 @@ class BiosEmulator:
             return value
         if port == 0x60:  # read again: the output buffer still holds the last byte
             return self.kbc_last
+        if port == 0x94 and self.flash_half:
+            return self.port94
         if port == 0x92:
-            return 2 if self.a20_fast else 0
+            value = self.port92_bit0 | (2 if self.a20_fast else 0)
+            if self.port92_clocked:
+                self.port92_reads += 1
+                value |= (self.port92_reads >> 4 & 1) << 7
+            return value
         if self.smbus_base is not None and 0 <= port - self.smbus_base < 16:
             if port == self.smbus_base and self.smbus_busy:  # the transaction is seen running
                 self.smbus_busy -= 1  # once (Supermicro S2DG2 waits for busy, then for idle)
@@ -6121,10 +6164,19 @@ class BiosEmulator:
 
     def _end_delay_loop(self, uc: Uc) -> None:
         """A loop of nothing but a delay port write (out to it, jmp $+2s, loop back: Gigabyte
-        GA-6VXD7's AMI waits 4096 of them, again and again) ends after this pass: CX = 1."""
+        GA-6VXD7's AMI waits 4096 of them, again and again) ends after this pass: CX = 1.
+        The same for "rep outsb" there (NEC Ready 325's delay of 10 to 94 bytes: 4 million
+        writes in a POST), with SI where it would end."""
         if uc.reg_read(UC_X86_REG_CR0) & 1:
             return
         code = bytes(uc.mem_read(self._code_address(), 12))
+        if code[:2] == b"\xf3\x6e":
+            left = uc.reg_read(UC_X86_REG_CX) - 1
+            if left > 0:
+                step = -left if uc.reg_read(UC_X86_REG_EFLAGS) & 0x400 else left
+                uc.reg_write(UC_X86_REG_SI, uc.reg_read(UC_X86_REG_SI) + step & 0xFFFF)
+                uc.reg_write(UC_X86_REG_CX, 1)
+            return
         loop = self.delay_loops.get(code)
         if loop is None:
             at = 2 if code[0] == 0xE6 else 1  # (out imm8, al or out dx, al)
@@ -6173,6 +6225,8 @@ class BiosEmulator:
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return
+        if self.flash_half and port == 0x94:
+            self._flash_half(value & 0xFF)
         if port in (0x3F0, 0x3F1) and size == 1 and self._ali_sio_write(port, value & 0xFF):
             return
         if port in (0xC92, 0xCA1) and size == 1 and not self.pci_devices:
@@ -6503,6 +6557,9 @@ class BiosEmulator:
         elif port == 0x92:
             self.a20_fast = bool(value & 2)
             self._set_a20(self.a20_kbc or self.a20_fast)
+            fast_reset, self.port92_bit0 = value & 1 & ~self.port92_bit0, value & 1
+            if fast_reset:  # (bit 0 going up: NEC Ready 325, which halts then)
+                self._reset_line()
         elif self.smbus_base is not None and 0 <= port - self.smbus_base < 16:
             self._smbus_write(port - self.smbus_base, value & 0xFF)
         elif 0x481 <= port <= 0x48F or (
@@ -6614,15 +6671,21 @@ class BiosEmulator:
             for i in range(min(size, 0x40 - off)):
                 self.ich_gpio[off + i] = value >> 8 * i & 0xFF
 
-    def _kbc_command(self, cmd: int) -> None:
-        """8042 keyboard controller commands (port 64h) as POST uses them."""
-        if cmd == 0xFE and self.kbc_reset_in_place:  # only the CPU is reset (MR BIOS gets
+    def _reset_line(self) -> bool:
+        """The CPU's reset line is pulsed (by the 8042 or port 92h); True if that is done here."""
+        if self.kbc_reset_in_place:  # only the CPU is reset (MR BIOS gets
             self.cpu_reset_pending = True  # back from protected mode that way, with a CMOS
             self.uc.emu_stop()  # shutdown code): it starts again at F000:FFF0, memory and
-            return  # chipset stay as they are
-        if cmd == 0xFE and self.cmos[0x0F] == 0:  # reset line pulsed for a restart (with a
+            return True  # chipset stay as they are
+        if self.cmos[0x0F] == 0:  # reset line pulsed for a restart (with a
             self.stopped_reason = "reset"  # CMOS shutdown code it returns from protected mode)
             raise Stop()
+        return False
+
+    def _kbc_command(self, cmd: int) -> None:
+        """8042 keyboard controller commands (port 64h) as POST uses them."""
+        if cmd == 0xFE and self._reset_line():
+            return
         if cmd in (0xAD, 0xAE):  # disable / enable the keyboard
             self.kbc_command_byte = self.kbc_command_byte & ~0x10 | (0x10 if cmd == 0xAD else 0)
         replies = {
@@ -6654,8 +6717,12 @@ class BiosEmulator:
             self.kbc_queue, self.kbc_aux = list(replies[cmd]), False
             self.reply_grace = 16
         # the self-test's 55h comes a moment later (DTK's Phoenix 1.10 reads port 60h once
-        # right after the command, a dummy read, and then waits for the reply)
-        self.kbc_busy = 2 if cmd == 0xAA or (self.kbc_reply_later and cmd in replies) else 0
+        # right after the command, a dummy read, and then waits for the reply), and so does the
+        # input port (NEC's Phoenix of 1993: the same with C0h)
+        later = cmd in (0xAA, 0xC0) or (self.kbc_reply_later and cmd in replies)
+        self.kbc_busy = 2 if later else 0
+        if cmd == 0xC0:  # (seen by a read that does not wait for it: AMI's POST of 1992 asked
+            self.kbc_last = self.kbc_input_port  # to unlock the keyboard, ch-498b)
         self.kbc_command = (
             cmd if cmd in (0xCB, 0xD1, 0xD2, 0xD3, 0xD4) or (0x60 <= cmd <= 0x7F) else 0
         )

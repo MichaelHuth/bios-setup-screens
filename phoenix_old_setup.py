@@ -66,6 +66,13 @@ FKEY_PAGE = re.compile(
     r"(?i)setup|options|window|assignment|selection|definition|interface|table|configuration"
     r"|menu|shadow|rom"
 )
+# NEC's Phoenix (PowerMate 486): "Auto Setup" runs once the bootstrap has found no disk; a
+# summary page whose menu line opens a window for each word (Alt and its first letter)
+AUTO_SETUP = "Auto Setup Summary"
+AUTO_SETUP_PROMPT = "F1 to run Auto Setup"
+AUTO_SETUP_MENU = re.compile(r"(?m)^ *Exit  +(Comms .*?) *$")
+LETTERS = dict(zip("QWERTYUIOP", range(0x10, 0x1A))) | dict(zip("ASDFGHJKL", range(0x1E, 0x27)))
+LETTERS |= dict(zip("ZXCVBNM", range(0x2C, 0x33)))
 FKEY_SKIP = re.compile(r"(?i)help|save|exit|reboot|abort|return|colou?r|park|quit|default")
 
 
@@ -92,12 +99,19 @@ def setup_on_diskette(rom: bytes) -> bool:
     )
 
 
+def auto_setup_missing(rom: bytes) -> bool:
+    """NEC's Phoenix with only the 64 KB of POST: "Auto Setup" is in the flash chip's other
+    half, which POST shows in place of itself to copy it out (NEC Ready 325)."""
+    return AUTO_SETUP_PROMPT.encode() in rom and AUTO_SETUP.encode() not in rom
+
+
 def is_old_phoenix(rom: bytes) -> bool:
     return (
         b"Phoenix Technologies" in rom
         and not any(s in rom for s in NOT_OLD)
         and b"SETUP" in rom.upper()
         and not setup_on_diskette(rom)
+        and not auto_setup_missing(rom)
         and not phoenix_setup.is_phoenix_setup(rom)
     )
 
@@ -129,6 +143,7 @@ def in_setup(text: str) -> bool:
         or bool(TITLE_LINE.search(text))
         or bool(BOX_TITLE.search(text))
         or bool(XT_SETUP.search(text))
+        or AUTO_SETUP in text
     )
 
 
@@ -179,6 +194,7 @@ class PhoenixOld:
                 emu.kbc_reset_in_place = True  # back from protected mode through a CPU reset
                 emu.dma_pages_ext = True  # (the 4.03 M1 POST tests 40xh/4Cxh as page ports)
                 emu.max_seconds = 40
+                emu.boot_without_disk = AUTO_SETUP.encode() in image  # (starts it after that)
                 screen = emu.run(0xF000, 0xFFF0)
                 if (
                     emu.stopped_reason.startswith("booting")
@@ -195,10 +211,21 @@ class PhoenixOld:
                     screen = emu.run(0xF000, 0xFFF0)
                 for _ in range(6):
                     text = screen.text()
+                    if emu.boot_without_disk and AUTO_SETUP_PROMPT in text and not in_setup(text):
+                        emu.press_keys(F1, paced=True)  # (F2 there: factory settings)
+                        screen = emu.resume()
+                        continue
+                    if emu.boot_without_disk and "to retry boot" in text:
+                        booted = True  # (and no setup offered)
+                        break
                     if ANY_KEY.search(text) and emu.stopped_reason in WAITING:
                         # (ALR Evolution, Texas Microsystems N286: the errors SETUP corrected,
                         # in its frame, which counted as the setup)
                         emu.press_keys(SPACE, paced=True)  # SETUP's corrections (J-Bond)
+                        screen = emu.resume()
+                        continue
+                    if AUTO_SETUP in text and "Press ENTER to Continue" in text:
+                        emu.press_keys(ENTER, paced=True)  # (its note on the bad CMOS checksum)
                         screen = emu.resume()
                         continue
                     if in_setup(text) or emu.stopped_reason not in WAITING:
@@ -288,8 +315,22 @@ class PhoenixOld:
         emu.press_keys(key * pages, paced=True)
         return emu.resume(), emu.stopped_reason
 
+    def _auto_setup_windows(self) -> list[tuple[str, Screen, str]]:
+        """NEC's Auto Setup: the summary, then the window of each word in its menu line."""
+        out, seen = [("Summary", self.main, "waiting for a key")], {self.main.text()}
+        menu = AUTO_SETUP_MENU.search(self.main.text())
+        for name in menu.group(1).split() if menu else ():
+            code = LETTERS[name[0].upper()]
+            screen = self._keys([[0x38, code, code | 0x80, 0xB8]])
+            if screen.text() not in seen and self.emu.stopped_reason in WAITING:
+                seen.add(screen.text())
+                out.append((name, screen, self.emu.stopped_reason))
+        return out
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(page title, screen, stop reason)], from page 1 with PgDn to the last."""
+        if AUTO_SETUP in self.main.text():
+            return self._auto_setup_windows()
         if dell := DELL_SCREEN.search(self.main.text()):  # Alt-N through Dell's screens
             out, count = [], int(dell.group(2))
             for n in range(min(count, MAX_PAGES)):

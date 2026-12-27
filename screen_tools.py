@@ -2084,6 +2084,12 @@ def _unsupported_family(raw: bytes) -> str:
             "an early Phoenix BIOS (286/386 era) with no setup program in the ROM: POST asks "
             "to run SETUP, which was a program on a diskette"
         )
+    if phoenix_old_setup.auto_setup_missing(raw):
+        return (
+            "a NEC BIOS (Phoenix, about 1992) without its setup program: POST calls it "
+            f'"Auto Setup" and copies it from the other half of the flash chip, and this '
+            f"file of {len(raw) // 1024} KB holds only the half with POST"
+        )
     if b"Dell System" in raw and len(raw) in (0x70000, 0x1F0000):  # (Dimension 4550,
         # Precision 350/T5500, OptiPlex 780: DELLXBIOS, PLUS)
         return (
