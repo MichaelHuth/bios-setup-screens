@@ -3601,6 +3601,9 @@ class BiosEmulator:
         self.hw_keys = [b for b in self.hw_keys if b >= 0x80 or b in (0xE0, 0xE1)] + list(scancodes)
         self.hw_keys_when = when_text.encode()
         self.hw_paced, self.key_wanted, self.hw_prev = paced, False, 0
+        # (the looks before the run stopped do not count: AMIBIOS 7 may have a redraw of the
+        # clock queued, which would land on the next page if the key came at the first look)
+        self.idle_looks = 0
         self.bios_keyboard = True
         self._start_typing()
 

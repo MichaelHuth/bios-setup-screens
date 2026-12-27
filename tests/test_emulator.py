@@ -55,6 +55,29 @@ def test_a_key_through_the_8042_and_an_int_09h_handler() -> None:
     assert memory(emu, OUT) == b"\x1e"
 
 
+def test_a_paced_key_after_a_stop_waits_for_new_looks_at_the_keyboard() -> None:
+    main = bytearray(DS0)
+    vector_at = len(main)
+    main += set_vector(9, 0) + b"\xe4\x21\x24\xfd\xe6\x21\xfb"  # (IRQ 1 on, as above)
+    loop = len(main)
+    main += b"\xff\x06" + struct.pack("<H", OUT) + b"\xb4\x01\xcd\x16"  # inc word [OUT] ; int 16h
+    main += b"\x80\x3e" + struct.pack("<HB", OUT + 2, 0)  # cmp byte [OUT+2],0
+    main += b"\x74" + bytes(((loop - (len(main) + 2)) & 0xFF,)) + HALT  # jz loop
+    struct.pack_into("<H", main, vector_at + 4, CODE_AT + len(main))
+    handler = b"\x50\xe4\x60" + store_al(OUT + 2) + b"\xb0\x20\xe6\x20\x58\xcf"
+    emu = bios_emu.BiosEmulator(rom(bytes(main) + handler))
+    emu.uc.mem_write(OUT, bytes(4))
+    emu.bios_keyboard = True  # (as after an earlier key)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "polling the keyboard"
+    before = struct.unpack("<H", memory(emu, OUT, 2))[0]
+    emu.press_keys([0x1E, 0x9E], paced=True)
+    emu.resume()
+    assert emu.stopped_reason == "halted"
+    looks = struct.unpack("<H", memory(emu, OUT, 2))[0] - before
+    assert bios_emu.IDLE_LOOKS - 1 <= looks < 3 * bios_emu.IDLE_LOOKS
+
+
 def test_cmos_read_and_write() -> None:
     cmos = bytearray(128)
     cmos[0x30] = 0x42
