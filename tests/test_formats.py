@@ -21,6 +21,7 @@ import award_setup
 import bios_emu
 import bios_summary
 import hfjump_setup
+import intel_setup
 import intelexp_setup
 import phoenix
 import phx2
@@ -912,3 +913,22 @@ def test_amibios_7_types_f2_where_del_changes_nothing(monkeypatch: pytest.Monkey
     with pytest.raises(ValueError):
         setup._start(bytes(0x10000), ami7_setup.F2_PROMPT, False)
     assert typed == [(ami7_setup.DEL, "DEL"), (ami7_setup.F2, "Press F2")]
+
+
+def test_intels_setup_takes_a_yes_no_dialog_for_no_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    def page(lines: list[str]) -> Screen:
+        screen = Screen()
+        for i, line in enumerate(lines):
+            data = line.encode("cp437")
+            screen.chars[3 + i][1 : 1 + len(data)] = data
+        return screen
+
+    entries = ["", " \u25ba Exit Saving Changes".replace("\u25ba", "\x10")] + ["  some text"] * 14
+    dialog = entries[:5] + ["Save changes?"] * 10 + ["      [Yes]       [No]"]
+    opened = ["  Another page, line " + str(i) for i in range(18)]
+    setup = intel_setup.IntelSetup.__new__(intel_setup.IntelSetup)
+    for shown, pages in ((dialog, []), (opened, ["Exit > Exit Saving Changes"])):
+        monkeypatch.setattr(setup, "capture", lambda *_, shown=shown: (page(shown), ""))
+        out: list = []
+        setup._open_submenus(5, [], "Exit", page(entries), out, 2)
+        assert [title for title, _, _ in out] == pages

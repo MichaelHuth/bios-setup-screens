@@ -164,7 +164,9 @@ class IntelSetup(phoenix_setup.PhoenixSetup):
             path = keys + DOWN * downs + ENTER
             sub, reason = self.capture(rights, path)
             after = sub.text().split("\n")[3:21]
-            if sum(a != b for a, b in zip(before, after)) < len(before) // 2:
+            if sum(a != b for a, b in zip(before, after)) < len(before) // 2 or any(
+                "[Yes]" in line and "[No]" in line for line in after
+            ):
                 continue  # a pop-up dialog over the page, not a page of its own
             out.append((f"{title} > {label}", sub, reason))
             self._open_submenus(rights, path, f"{title} > {label}", sub, out, levels - 1)
