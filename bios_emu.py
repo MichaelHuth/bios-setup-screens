@@ -723,6 +723,9 @@ SERVERWORKS_TABLE = b"CNB BootBlock Table"
 # ServerWorks Grand Champion SL (Gigabyte 8EGXRP): the host's ID, then others of the chipset, in
 # POST's list of devices
 GRAND_CHAMPION = b"\x66\x11\x17\x00\x66\x11"
+# SiS 5600: AMI's boot block sets a DRAM bank up as SDRAM ("or al,0CBh / mov di,<return> / jmp":
+# the kind in bits 7-6 of 60h-62h, which the later SiS chipsets do not have)
+SIS5600_SDRAM = re.compile(rb"\x0c\xcb\xbf..\xe9", re.DOTALL)
 # Intel's 450NX (AMI's own server boards ser770, ser782): their boot block opens the F segment
 # in register 61h ("mov ax,6130h / wbinvd"), the first of the MIOC's memory attribute registers
 NX450_CODE = b"\xb8\x30\x61\x0f\x09"
@@ -758,6 +761,21 @@ def _sis_mutiol_devices(rom: bytes, host: int) -> dict[tuple[int, int], bytearra
         (2, 5): _config(0x1039, 0x7012, 0x040100),
         (2, 6): _config(0x1039, 0x7013, 0x070300),
         (2, 7): _config(0x1039, 0x0016, 0x0C0500),
+    }
+
+
+def _sis_5600_devices() -> dict[tuple[int, int], bytearray]:
+    """SiS 5600 (Slot 1, PCChips M747) with the SiS 5595 south bridge: the host and the IDE
+    function at 0, the ISA bridge and its power management unit at 1, the AGP bridge at 2. The
+    registers used here are those of the SiS 620 (datasheet of 1999), its successor, but for
+    the DRAM types (_sis5600_bank_read)."""
+    return {
+        (0, 0): _config(0x1039, 0x5600, 0x060000, header=0x80),
+        (0, 1): _config(0x1039, 0x5513, 0x01018A, 0xD0),
+        (1, 0): _config(0x1039, 0x0008, 0x060100, header=0x80),
+        (1, 1): _config(0x1039, 0x0009, 0xFF0000),
+        (1, 2): _config(0x1039, 0x7001, 0x0C0310, 0x11),
+        (2, 0): _config(0x1039, 0x0001, 0x060400, header=0x01),
     }
 
 
@@ -913,6 +931,9 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
             return _sis_mutiol_devices(rom, host)
     if any(_named(rom, v, i) for i in ALI_SOUTH for v in ALI_VENDORS):
         return _ali_m1563_devices(rom)
+    # (0009h: the 5595's power management unit)
+    if _named(rom, 0x1039, 0x0009) and SIS5600_SDRAM.search(rom):
+        return _sis_5600_devices()
     return devices
 
 
@@ -1942,6 +1963,10 @@ class BiosEmulator:
         self.via_wrote = False  # (the same for reads of A9h)
         if self.sis496:  # AMI sizes each DRAM bank at address 0 with the others' ends at 0
             self.uc.hook_add(UC_HOOK_MEM_READ, self._sis496_bank_read, None, 0, 0xF)
+        if bytes(self.pci_devices.get((0, 0), b"")[0:4]) == b"\x39\x10\x00\x56":
+            # (A12, and A14 on a 16 MB DIMM of 11 rows and 2 internal banks)
+            for at in (0, 0x1000, 0x4000) if ram_mb == 16 else (0, 0x1000):
+                self.uc.hook_add(UC_HOOK_MEM_READ, self._sis5600_bank_read, None, at, at + 0xF)
         self.rom_view = bytes(self.uc.mem_read(SHADOW_BASE, 0x40000))
         self.shadow = bytearray(0x40000)
         self.shadow_used = [False] * 16  # anything written to a block's shadow RAM yet
@@ -3160,6 +3185,18 @@ class BiosEmulator:
                     pam[1 + b // 2] |= bits(v) << 4 * (b & 1)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
+        if host is not None and host[0:4] == b"\x39\x10\x00\x56":
+            if reg <= 0x60 < reg + size:
+                self.row_aliased = 256 << 20 if host[0x60] & 0x0F == 0x0B else 0
+            if reg <= 0x73 and 0x70 < reg + size and self.pam_valid:
+                # SiS 5600: a bit per 16 KB from C0000, bit 12 for F0000-FFFFF, in 70h-71h
+                # (reads from RAM) and in 72h-73h (writes to RAM)
+                reads, writes = struct.unpack("<HH", host[0x70:0x74])
+                pam = [((reads >> 12 & 1) | (writes >> 12 & 1) << 1) << 4] + [0] * 6
+                for b in range(12):
+                    pam[1 + b // 2] |= ((reads >> b & 1) | (writes >> b & 1) << 1) << 4 * (b & 1)
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+            return
         if host is not None and host[0:4] == b"\x39\x10\x97\x55":
             if reg <= 0x76 and 0x70 < reg + size and self.pam_valid:  # SiS 5597 (as 5571)
                 # 70h-75h: C0000-EFFFF, one register per 32 KB; per 16 KB half a read bit
@@ -3685,6 +3722,20 @@ class BiosEmulator:
         is 0, the bank being sized at address 0 is one of the empty ones."""
         if self.pci_devices[(5, 0)][0x48] == 0:
             uc.mem_write(addr, b"\xff" * size)
+
+    def _sis5600_bank_read(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """SiS 5600 DRAM banks (60h-62h their types, bits 7-6 the kind of DRAM, 11 SDRAM; 63h
+        bits 0-2 which are there): the RAM is the SDRAM DIMM in bank 0. AMI sizes one bank after
+        the other at address 0, set up as type 0Bh (13 rows, 10 columns, 4 internal banks), and
+        tells the DIMM by the address lines that this one does not use: the RAM is seen again
+        there."""
+        host = self.pci_devices[(0, 0)]
+        if not host[0x63] & 0x01 or host[0x60] & 0xC0 != 0xC0:
+            uc.mem_write(addr, b"\xff" * size)
+        elif addr >= 0x1000 and host[0x60] & 0x0F == 0x0B:
+            uc.mem_write(addr, bytes(uc.mem_read(addr & 0xF, size)))
 
     def _clear_screen(self, attr: int) -> None:
         self.uc.mem_write(VRAM, bytes([0x20, attr]) * (COLS * ROWS))

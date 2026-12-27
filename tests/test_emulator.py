@@ -1485,3 +1485,38 @@ def test_siemens_server_chip_keeps_its_registers_and_ram() -> None:
     assert emu._in(emu.uc, 0xC8E, 1, None) == 0
     emu._out(emu.uc, 0xC8C, 2, 0x1006, None)
     assert emu._in(emu.uc, 0xC8E, 1, None) == 0x5A
+
+
+def _pci_byte(emu: bios_emu.BiosEmulator, reg: int, value: int, slot: int = 0) -> None:
+    emu.pci_addr = 0x80000000 | slot << 11 | reg & 0xFC
+    emu._pci_write(0xCFC + (reg & 3), 1, value)
+
+
+def test_a_sis_5600_board_shadows_per_16_kb_and_sizes_its_dimm_in_bank_0() -> None:
+    # (an AMI board naming the 5595's power management unit, with the 5600's SDRAM type table)
+    image = bytearray(rom(HALT))
+    image[0x8000:0x800C] = b"AMIBIOSC0629"
+    image[0x8010:0x8014] = struct.pack("<HH", 0x1039, 0x0009)
+    assert (0, 1) not in bios_emu.BiosEmulator(bytes(image)).pci_devices  # (a SiS 530 board's)
+    image[0x8020:0x8026] = b"\x0c\xcb\xbf\x00\x00\xe9"
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\x39\x10\x00\x56"
+    # C0000-C3FFF read from RAM, F0000-FFFFF read, E0000-EFFFF written
+    for reg, value in ((0x70, 0x01), (0x71, 0x10), (0x72, 0x00), (0x73, 0x0F)):
+        _pci_byte(emu, reg, value)
+    assert emu.pam == [0x10, 0x01, 0x00, 0x00, 0x00, 0x22, 0x22]
+
+    def read(at: int) -> bytes:
+        emu.uc.mem_write(0, b"\x55\xaa" + bytes(14))
+        emu.uc.mem_write(0x1000, bytes(16))
+        emu._sis5600_bank_read(emu.uc, 0, at, 2, 0, None)
+        return memory(emu, at, 2)
+
+    _pci_byte(emu, 0x60, 0xCB)
+    assert read(0) == b"\xff\xff"  # bank 0 off
+    _pci_byte(emu, 0x63, 0x01)
+    assert read(0x1000) == b"\x55\xaa"  # more rows than the DIMM has: seen again
+    _pci_byte(emu, 0x60, 0xC4)
+    assert read(0x1000) == b"\0\0"
+    _pci_byte(emu, 0x60, 0x04)
+    assert read(0) == b"\xff\xff"  # EDO: the DIMM is SDRAM
