@@ -10,6 +10,7 @@ import types
 import pytest
 import unicorn
 
+import ami_hiflex_setup
 import ami_setup
 import bios_emu
 import screen_tools
@@ -773,6 +774,17 @@ def test_a_spin_with_interrupts_off_ends_in_a_reset(spin: bytes) -> None:
     assert memory(emu, OUT) == b"\x02"
 
 
+def test_an_athlons_mtrr_opens_the_smram() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.uc.msr_write(0x259, 0x18181818_18181818)  # A0000-BFFFF: RdMem, WrMem
+    emu._k7_video(emu.uc, unicorn.UC_MEM_WRITE, 0xA8000, 1, 0x90, None)
+    assert emu.smram_open and emu.smram_pending
+    assert emu.smram_early == [(0xA8000, b"\0", b"\x90")]
+    emu.uc.msr_write(0x259, 0)  # (closed again before the change was applied)
+    emu._k7_smram()
+    assert not emu.smram_open and not emu.smram_pending
+
+
 def test_a_vt8233s_input_pins_read_high() -> None:
     emu = bios_emu.BiosEmulator(rom(HALT))
     bridge = bytearray(struct.pack("<HH", 0x1106, 0x3074).ljust(256, b"\0"))
@@ -791,6 +803,16 @@ def test_text_on_the_monochrome_page_in_mode_3_is_noticed() -> None:
     assert emu.on_mono_page()
     emu.uc.mem_write(bios_emu.VRAM, b"V\x07G\x07A\x07")
     assert not emu.on_mono_page()
+
+
+def test_the_selected_tab_has_the_pages_background() -> None:
+    screen = Screen(80, 25)
+    for i, c in enumerate(b" Main  Advanced  Exit "):
+        screen.chars[1][i], screen.attrs[1][i] = c, 0x71 if 7 <= i < 15 else 0x17
+    screen.attrs[3][0] = 0x71
+    assert ami_hiflex_setup.selected_tab(screen) == "Advanced"
+    screen.chars[1][1:5] = b"Item"
+    assert ami_hiflex_setup.selected_tab(screen) == ""
 
 
 def test_mode_7_is_read_from_the_monochrome_page() -> None:

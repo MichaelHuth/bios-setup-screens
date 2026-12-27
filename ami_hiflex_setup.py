@@ -34,6 +34,7 @@ import ami
 import ami_setup
 import award_emu_setup
 import bios_emu
+from textscreen import Screen
 
 SPIN_REGS = (
     UC_X86_REG_EAX,
@@ -56,11 +57,33 @@ TITLES = (
     rb"\HBIOS SETUP UTILITIES",
 )
 DEL, F1, ESC = [0x53, 0xD3], [0x3B, 0xBB], [0x01, 0x81]
+F5, ENTER = [0x3F, 0xBF], [0x1C, 0x9C]
+DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 I810_IDS = (b"\x86\x80\x20\x71", b"\x86\x80\x22\x71", b"\x86\x80\x24\x71")  # (810, 810-DC100, 810E)
 # hosts that take no 16 MB DIMM (2 banks of 16 Mbit chips): the 810s and the 845 (hs470010:
 # POST error EEh, the geometry B92h not in its table)
 # (and the RDRAM boards, 820 and 850: rdram.TOTAL_MB)
 RAM64_IDS = I810_IDS + (b"\x86\x80\x30\x1a", b"\x86\x80\x00\x25", b"\x86\x80\x30\x25")
+# "mov dx, 100Dh / in al, dx / and al, 68h": the 3388-1 tablet's button inputs, 0 when none is
+# pressed (all of them pressed, POST takes no key for the setup)
+TABLET_BUTTONS = bytes.fromhex("BA0D10ECEB00EB002468")
+
+
+ARROW = bytes([0x10]).decode("cp437")
+MAX_TABS, MAX_DOWNS = 8, 24
+
+
+def selected_tab(screen: Screen) -> str:
+    """The entry of the menu bar in row 1 with the page's own background, "" without a bar."""
+    if not bytes(screen.chars[1]).decode("cp437").lstrip().startswith("Main  "):
+        return ""
+    cells = zip(screen.chars[1], screen.attrs[1])
+    return bytes(c for c, a in cells if a == screen.attrs[3][0]).decode("cp437").strip()
+
+
+def _entry(line: str) -> str:
+    """The name of an entry: its row up to the value or the frame."""
+    return re.split(r"\s{2,}|\s*:|│", line.replace(ARROW, " ").strip("│ "))[0].strip()
 
 
 def _pause_key(text: str, unchanged: bool) -> list[int]:
@@ -164,7 +187,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         # does not take: Gigabyte 6CMC7's POST stops with error 09h)
         host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
         ram_mb = 64 if bytes(host[0:4]) in RAM64_IDS else 16
-        mono = False
+        tapped = mono = False
         for _ in range(7):  # some boards reset early in POST (Zida LX98: after setting the
             # CPU ratio in the CMOS): POST again with the CMOS they left. One that boots
             # without an error pause: again, with DEL tapped once POST offers it
@@ -182,8 +205,12 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 emu.max_instructions = 500_000_000
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
+            if TABLET_BUTTONS in rom + hints:
+                emu.io_reads = {0x100D: 0x00}
             if mono:
                 emu._video_rom(hook_int10=True)
+            if tapped:
+                emu.press_keys(DEL, when_text="DEL")
             screen = emu.run(0xF000, 0xFFF0)
             if emu.on_mono_page() and not mono:
                 mono = True  # (a9622d; its setup has no colours there to find the cursor by)
@@ -219,6 +246,8 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                     spoilt[i] ^= 0xFF
                 spoils += 1
                 cmos = bytes(spoilt)
+            elif emu.stopped_reason.startswith("booting") and not tapped:
+                tapped = True  # (3388-1: no error pause with any CMOS)
             else:
                 break
         before, slow = None, False
@@ -301,6 +330,44 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         for m in modules:
             if m["id"] == 1:
                 enable_ite_monitor(emu, m.get("data") or b"")
-        self.kind = "menu"
+        self.kind = "tabs" if selected_tab(screen) else "menu"
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.states = {}
+
+    def screens(self) -> list[tuple[str, Screen, str]]:
+        return self._tabs() if self.kind == "tabs" else super().screens()
+
+    def _tabs(self) -> list[tuple[str, Screen, str]]:
+        """The setup with a menu bar: each tab, and with Enter the pages of its entries marked
+        with a triangle that the cursor gets to."""
+        self.main, _reason = self.capture(0, F5 + ENTER)  # "Load Optimal Defaults?" [OK]
+        self.emu.rtc_frozen = True  # (a ticking System Time line looks like another screen)
+        self.start, self.states = self.emu.snapshot(), {}
+        out: list[tuple[str, Screen, str]] = []
+        for n in range(MAX_TABS):
+            screen, reason = self.capture(n)
+            title = selected_tab(screen)
+            if not title or title in [name for name, _screen, _reason in out]:
+                break
+            out.append((title, screen, reason))
+            if title == "Exit":
+                continue
+            rows: set[int] = set()
+            first: tuple[int, int] | None = None
+            for downs in range(MAX_DOWNS):
+                here, _reason = self.capture(n, DOWN * downs)
+                cells = [
+                    (r, c) for r in range(3, 22) for c in range(55) if here.attrs[r][c] == 0x7F
+                ]
+                if not cells or cells[0] == first:
+                    break
+                first = first or cells[0]
+                row = cells[0][0]
+                entry = bytes(here.chars[row][:55]).decode("cp437")
+                if ARROW not in entry or row in rows or "Password" in entry:
+                    continue
+                rows.add(row)
+                page, reason = self.capture(n, DOWN * downs + ENTER)
+                if page.chars[:2] != here.chars[:2]:  # (its title, only its tab in the bar)
+                    out.append((f"{title} > {_entry(entry)}", page, reason))
+        return out

@@ -1588,6 +1588,8 @@ class BiosEmulator:
         # SMRAM (see SMRAM_REGS): open, a change still to apply, and what the side not in
         # view holds (the video memory while SMRAM is open, else the SMRAM)
         self.smram_open, self.smram_pending, self.smram_hidden = False, False, bytes(0x20000)
+        # (address, bytes before, bytes written) before the change is applied: see _k7_video
+        self.smram_early: list[tuple[int, bytes, bytes]] = []
         # a "jmp $" with interrupts off where the hardware resets the PC (ASRock boot blocks
         # program the clock generator over the SMBus and wait for the reset that follows)
         self.spin_resets = 0
@@ -1965,6 +1967,8 @@ class BiosEmulator:
         self.flash_unlocked, self.flash_program = False, False
         self.uc.mem_protect(0xFFF00000, 0x100000, UC_PROT_READ | UC_PROT_EXEC)
         self.uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._flash_write, None, 0xFFF00000, 0xFFFFFFFF)
+        if self.k7_mtrr:
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self._k7_video, None, 0xA0000, 0xBFFFF)
         if self.k7_mtrr:  # the reset vector: where the boot block goes on in the shadow copy
             self.uc.hook_add(
                 UC_HOOK_BLOCK, lambda uc, a, sz, u: self._k7_poll(), None, 0xFFFF0, 0xFFFF0
@@ -2683,6 +2687,26 @@ class BiosEmulator:
             pam[1 + b // 2] |= bits(types[4 * b : 4 * b + 4]) << 4 * (b & 1)
         if pam != list(self.pam):
             self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+
+    def _k7_smram(self) -> None:
+        """The K7's MTRR for A0000-BFFFF (259h): with RdMem and WrMem set there it is DRAM, which
+        is how an Athlon's POST copies its SMM handler (3388-1's went onto the text screen)."""
+        try:
+            is_open = self.uc.msr_read(0x259) & 0x18181818_18181818 == 0x18181818_18181818
+        except UcError:
+            return
+        if is_open != self.smram_open:
+            self.smram_open = is_open
+            self.smram_pending = not self.smram_pending
+            self.uc.emu_stop()
+
+    def _k7_video(self, uc: Uc, _access: int, addr: int, size: int, value: int, _u: object) -> None:
+        """A write to A0000-BFFFF on an Athlon board: the first one after the MTRR was changed
+        shows that; it (and what follows until the run stops) is put on the right side then."""
+        self._k7_smram()
+        if self.smram_pending:
+            data = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
+            self.smram_early.append((addr, bytes(uc.mem_read(addr, size)), data))
 
     def _flash_write(
         self, uc: Uc, _access: int, addr: int, size: int, value: int, _user: object
@@ -5573,6 +5597,7 @@ class BiosEmulator:
             self._irq1_again()  # (e.g. back from a memory test in protected mode)
             if self.k7_mtrr:
                 self._k7_poll()
+                self._k7_smram()
         elif 0x81 <= port <= 0x8F:  # DMA page registers (POST tests that they read back)
             self.dma_pages[port - 0x80] = value & 0xFF
             if size == 2 and port < 0x8F:
@@ -6315,9 +6340,14 @@ class BiosEmulator:
                     continue
                 if self.smram_pending:
                     self.smram_pending = False
+                    for at, before, _data in reversed(self.smram_early):
+                        self.uc.mem_write(at, before)
                     view = bytes(self.uc.mem_read(0xA0000, 0x20000))
                     self.uc.mem_write(0xA0000, self.smram_hidden)
                     self.smram_hidden = view
+                    for at, _before, data in self.smram_early:
+                        self.uc.mem_write(at, data)
+                    self.smram_early = []
                     _flush_tb(self.uc)
                     if not self.stopped_reason:  # stopped only for this: go on from here
                         remaining -= 1000
