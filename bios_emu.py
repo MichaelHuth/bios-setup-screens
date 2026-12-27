@@ -111,6 +111,11 @@ TIMER_SLICE = 500_000  # instructions between two timer interrupts (with timer_i
 # without timer_irq: slices spent in one loop that only an interrupt can end (_tick_wait) before
 # it gets timer ticks, and the instructions between two of them then
 TICK_WAIT_SLICES, TICK_WAIT_SLICE = 3, 20_000
+# with a VL82C480, every so many reads of port 61h the refresh bit has not changed: here it
+# changes with each read and not with time, and Quadtel's loop for this chipset, which reads it
+# twice per round and waits for a low first read, would stay in step with it for ever. (Not for
+# all: a POST that times its CPU with the bit measures another clock then)
+REFRESH_SLIP = 1021
 # refresh toggles (port 61h bit 4, one per 15 us) in one 55 ms timer tick: a POST counting them
 # between two timer interrupts expects about 1820 cycles (Award 286: "REFRESH TIMING ERROR")
 REFRESH_PER_TICK = 3640
@@ -1784,6 +1789,10 @@ class BiosEmulator:
         # it never reached 9 and sized the memory for ever). Only 4: with 3, 5 and 13h read
         # back too the Commodore PC 50 counted 32 MB on its board instead of 1 MB
         self.ec_regs: dict[int, int] = {}
+        # VLSI VL82C480: its cache control register reads back as well
+        self.vl82c480 = b"82C480" in rom
+        if self.vl82c480:
+            self.ec_regs[0x19] = 0
         # VLSI SCAMP: the memory configuration (register 3 bits 0-3), as POST sizes the banks
         self.scamp, self.scamp_mode = SCAMP_BANKS in rom, 0
         # I/O bases taken from configuration registers, looked up on every port access: kept
@@ -5675,9 +5684,10 @@ class BiosEmulator:
             self.eisa_clock ^= 0x20
             return 0xDF | self.eisa_clock
         if port == 0x61:  # (first: delay loops read it millions of times)
-            self.port61 ^= 0x10  # refresh toggle, used by delay loops
-            self.refresh_toggles += 1
             self.refresh_reads += 1
+            if self.refresh_reads % REFRESH_SLIP or not self.vl82c480:
+                self.port61 ^= 0x10  # refresh toggle, used by delay loops
+            self.refresh_toggles += 1
             if (
                 self.refresh_toggles >= REFRESH_PER_TICK
                 and self.timer_irq
@@ -6448,6 +6458,11 @@ class BiosEmulator:
         if port == 0xED and size == 1 and self.ec_index == 3 and self.scamp:
             self.scamp_mode = value & 0x0F
             self._dram_row0(self.scamp_mode not in (0x0A, 0x0B))  # (only banks 2 and 3: empty)
+        if port == 0xED and size == 1 and self.ec_index == 0x19 and self.vl82c480:
+            # cache size 111b: the cache's data RAM in place of the DRAM, for POST to size it
+            # (Quadtel at F000:8435, which clears it then) - there is none on this board
+            self.ec_regs[0x19] = value & 0xFF
+            self._dram_row0(value & 7 != 7)
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
         if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):

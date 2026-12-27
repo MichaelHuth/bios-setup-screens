@@ -2501,6 +2501,39 @@ def test_the_read_back_command_gives_status_and_count_of_channel_0() -> None:
     assert seen == {(0, 0), (0, 1), (1, 0), (1, 1)}  # output and count both go round
 
 
+def test_a_loop_in_step_with_the_refresh_bit_ends_with_a_vl82c480() -> None:
+    # in al,61h / test al,10h / jz done / in al,61h / jmp: always the same half of the bit
+    loop = b"\xe4\x61\xa8\x10\x74\x04\xe4\x61\xeb\xf6"
+
+    def run(first: bytes, name: bytes) -> str:
+        image = bytearray(rom(first + loop + HALT))
+        image[0x9000 : 0x9000 + len(name)] = name
+        emu = bios_emu.BiosEmulator(bytes(image), max_instructions=100_000)
+        emu.run(0xF000, 0xFFF0)
+        return emu.stopped_reason
+
+    firsts = (b"", b"\xe4\x61")  # (one of them begins in the wrong half)
+    assert [run(first, b"82C480") for first in firsts] == ["halted"] * 2
+    assert [run(first, b"82C311") for first in firsts].count("halted") == 1
+
+
+def test_the_vl82c480s_direct_access_mode_hides_the_dram() -> None:
+    def direct(value: int, name: bytes) -> bytes:
+        # [600h] = 5555h ; register 19h = value ; BX = [600h] ; register 19h = 0 ; [OUT] = BX
+        code = DS0 + b"\xc7\x06\x00\x06\x55\x55\xb0\x19\xe6\xec\xb0" + bytes((value,))
+        code += b"\xe6\xed\x8b\x1e\x00\x06\xb0\x19\xe6\xec\xb0\x00\xe6\xed"
+        code += b"\x89\x1e" + struct.pack("<H", OUT) + HALT
+        image = bytearray(rom(code))
+        image[0x9000 : 0x9000 + len(name)] = name
+        emu = bios_emu.BiosEmulator(bytes(image))
+        emu.run(0xF000, 0xFFF0)
+        return memory(emu, OUT, 2)
+
+    assert direct(0x07, b"82C480") == b"\xff\xff"  # (there is no cache RAM to answer)
+    assert direct(0x03, b"82C480") == b"\x55\x55"
+    assert direct(0x07, b"82C311") == b"\x55\x55"
+
+
 class Pages:
     """A setup that shows the next of some screens after each key."""
 
