@@ -920,9 +920,15 @@ def _intel_split(parts: list[bytes]) -> bytes | None:
     low = b"".join(blocks[n] for n in range(top))
     # a top part smaller than 64 KB (JN440BX: an 8 KB boot block) ends a 64 KB block
     top_block = blocks[top].rjust(0x10000, b"\xff")
+    layouts = [low + b"\xff" * (gap * 0x10000) + top_block for gap in range(0, 64)]
+    if len(low) % 0x10000:
+        # the system BIOS ends within the boot block's 64 KB (a flash with small blocks at the
+        # top, 480 + 16 KB in 512 KB: 4S4R10A0): from the flash's first byte, as the offsets
+        # in the parts' headers say
+        end = 1 << (len(low) + len(blocks[top]) - 1).bit_length()
+        layouts.append(low + blocks[top].rjust(end - len(low), b"\xff"))
     best, found = None, -1
-    for gap in range(0, 64):
-        image = low + b"\xff" * (gap * 0x10000) + top_block
+    for image in layouts:
         size = 1 << (len(image) - 1).bit_length()
         image = b"\xff" * (size - len(image)) + image
         if not _flash_size(len(image)):
@@ -1952,7 +1958,7 @@ def _setup_screens(
             family = _unsupported_family(raw)
             if family and uefi_failure is not None:
                 family = f"{family}: {uefi_failure}"
-            if "no setup program" in family:
+            if "no setup program" in family or "only the end of the BIOS" in family:
                 raise ValueError(f"this is {family}.") from award_error
             raise ValueError(
                 (

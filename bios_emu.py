@@ -1997,6 +1997,7 @@ class BiosEmulator:
         self.pit_idle, self.pit_parked, self.no_hook = 0, False, None
         self.key_idle, self.key_gap = 0, 0
         self.reply_grace = 0  # blocks a command reply waits for its poll before IRQ 1
+        self.keyboard_grace = 0  # the same for the keyboard's own replies (a driver sets it)
         self.irq1_in_service = False
         # IRQ 0 delivered and not yet ended (nested: inside IRQ 1's handler); the register
         # OCW3 chose for reads of 20h (True: in service, False: requested, None: none yet)
@@ -7018,6 +7019,7 @@ class BiosEmulator:
             self.kbc_queue = {0xFF: [0xFA, 0xAA], 0xEE: [0xEE], 0xF2: [0xFA, 0xAB, 0x83]}.get(
                 value, [0xFA]
             )
+            self.reply_grace = max(self.reply_grace, self.keyboard_grace)
 
     # --- snapshots --------------------------------------------------------------------------
 

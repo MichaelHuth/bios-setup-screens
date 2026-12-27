@@ -10,6 +10,8 @@ Worked out on an Intel D845WR (845 + ICH2, WR84510A.86A, 2002):
   Intel's own 8x19 font (found in the ROM's data, see _font);
 - a board may default to another language (D845WR: Chinese): "Language" is set to English
   through its pop-up (the first entry of Main);
+- a board whose POST boots without a pause (RCBIOS14, 440BX) gets an invalid CMOS checksum
+  and a video ROM that points INT 10h into itself: POST then loads its defaults and stops;
 - the menu bar (Main, Advanced, Security, Power, Boot, Exit) and the pages the ► entries open
   are walked as in PhoenixBIOS 4.0's setup (phoenix_setup.PhoenixSetup); greyed entries
   cannot be selected, and pop-up dialogs (Exit, passwords) are not pages.
@@ -18,6 +20,7 @@ Worked out on an Intel D845WR (845 + ICH2, WR84510A.86A, 2002):
 from __future__ import annotations
 
 import re
+import struct
 
 import ami
 import ami_setup
@@ -45,10 +48,32 @@ WORDS = (
     "Language",
 )
 GREY = 0x08  # the color of entries that cannot be selected
+# the customer in the BIOS ID: Intel itself, or a PC maker the board was built for (4F4JZ0XB.15A)
+OWN_ID = re.compile(rb"\.(?:86A|15A)\.")
+# the PIIX4 inputs of Intel's 440BX boards (port 432h): of GPI20 and 21 the latter alone high is
+# the configuration jumper in its normal position (the former alone: configure; both: no jumper,
+# recovery); GPI19 (4S4R10A0) or GPI17 (4F4JZ0XB) low keeps POST from stopping at an error
+JUMPER_GPI = 0x2A0000
+# a microcode update's header: version 1, revision, date (BCD, year first here), processor
+# signature, checksum, loader revision 1
+MICROCODE = re.compile(
+    rb"\x01\0\0\0.{4}[\x95-\x99\0-\x09][\x19\x20][\0-\x31][\0-\x12](..\0\0).{4}\x01\0\0\0", re.S
+)
 
 
 def is_intel_own(rom: bytes) -> bool:
-    return b".86A." in rom and b"AMIBIOSC" in rom
+    return OWN_ID.search(rom) is not None and b"AMIBIOSC" in rom
+
+
+def processor(data: bytes) -> tuple[int, bool] | None:
+    """The newest processor the BIOS has a microcode update for, where that is one of the P6
+    family (BiosEmulator.use_processor); one before the Pentium III E (680h) if there is any:
+    440BX boards of 1999 halt at that one with "not compatible with this processor's voltage
+    requirements", also with an update for it in the ROM (RCBIOS14, 4S4R10A0)."""
+    signatures = {struct.unpack("<I", m.group(1))[0] for m in MICROCODE.finditer(data)}
+    if max(signatures, default=0) >> 8 != 6:
+        return None
+    return max({s for s in signatures if s < 0x680} or signatures), False
 
 
 def _font(emu: bios_emu.BiosEmulator, data: bytes) -> tuple[bytes, int] | None:
@@ -92,33 +117,54 @@ class IntelSetup(phoenix_setup.PhoenixSetup):
         if not is_intel_own(rom):
             raise ValueError("not Intel's own BIOS (BIOS ID ....86A....)")
         try:
-            hints = b"".join(m.get("data") or b"" for m in ami.extract(rom)[1])
+            modules = ami.extract(rom)[1]
         except Exception:
-            hints = b""
+            modules = []
+        if any(m.get("error", "").startswith("module pointer") for m in modules) and not (
+            {m.get("id") for m in modules} & {0x01, 0x04}
+        ):  # (WL810, SCB2: the last 128 KB of a larger flash chip)
+            raise ValueError(
+                "this image is only the end of the BIOS: its list of modules goes on below it, "
+                "and no module of the setup is in it"
+            )
+        hints = b"".join(m.get("data") or b"" for m in modules)
         upper = bytearray(128)
         upper[0x78], upper[0x7D] = 0x30, 0xD0  # F8h-FDh: no recovery (see above)
-        emu = bios_emu.BiosEmulator(
-            rom,
-            cmos=ami_setup.default_cmos(),
-            max_instructions=1_500_000_000,
-            hints=hints,
-            ram_mb=64,
-        )
-        if not emu.pci_devices:
-            raise ValueError(
-                f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
-                "so its POST cannot run"
+        for booted in (False, True):
+            emu = bios_emu.BiosEmulator(
+                rom,
+                cmos=ami_setup.default_cmos(),
+                max_instructions=1_500_000_000,
+                hints=hints,
+                ram_mb=64,
             )
-        emu.cmos_hi[:] = upper
-        emu.max_seconds = max(emu.max_seconds, 120)  # (D845WR: about 20 s to its setup)
-        screen = emu.run(0xF000, 0xFFF0)
+            if not emu.pci_devices:
+                raise ValueError(
+                    f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
+                    "so its POST cannot run"
+                )
+            emu.use_processor(processor(hints))
+            emu.piix4_gpi |= JUMPER_GPI
+            # (4F4JZ0XB sets the LEDs with IRQ 1 on and polls for the reply without a timeout)
+            emu.keyboard_grace = 16
+            emu.cmos_hi[:] = upper
+            emu.max_seconds = max(emu.max_seconds, 120)  # (D845WR: about 20 s to its setup)
+            if booted:
+                # (with INT 10h left in F000 POST takes the display for a CGA, and with that
+                # error it goes on without the pause and without the setup)
+                emu.hooking_video_rom()
+                emu.cmos[0x2E] ^= 0xFF
+            screen = emu.run(0xF000, 0xFFF0)
+            if not emu.stopped_reason.startswith("booting"):
+                break
         for key in (F1, F2):
-            if emu.stopped_reason not in ("waiting for a key", "polling the keyboard"):
+            if _in_setup(screen) or emu.stopped_reason not in (
+                "waiting for a key",
+                "polling the keyboard",
+            ):
                 break
             emu.press_keys(key)
             screen = emu.resume()
-            if _in_setup(screen):
-                break
         if not _in_setup(screen):
             raise ValueError(f"Intel's setup did not start (stopped: {emu.stopped_reason})")
         for keys in ([], [ENTER, DOWN, ENTER], [ENTER, UP, ENTER]):
@@ -146,12 +192,14 @@ class IntelSetup(phoenix_setup.PhoenixSetup):
             line = bytes(screen.chars[row][1:53]).decode("cp437")
             if screen.attrs[row][3] & 0x0F == GREY:
                 continue
-            if screen.chars[row][2] == 0x10 or "[" in line:
-                selectable.append((row, line))
+            # (the mark is one column further right where the setup is drawn in text mode)
+            marked = 0x10 in screen.chars[row][2:4]
+            if marked or "[" in line:
+                selectable.append((marked, line))
         return [
-            (n, line[2:].strip().split("  ")[0].rstrip(":"))
-            for n, (row, line) in enumerate(selectable)
-            if screen.chars[row][2] == 0x10
+            (n, line[2:].lstrip(" \x10").split("  ")[0].rstrip(":"))
+            for n, (marked, line) in enumerate(selectable)
+            if marked
         ]
 
     def _open_submenus(

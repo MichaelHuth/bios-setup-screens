@@ -2605,3 +2605,12 @@ def test_awards_486_extended_page_opens_with_f3() -> None:
     setup.kind, setup.emu, setup.main = "single", emu, emu.screen()  # type: ignore[assignment]
     assert [title for title, _, _ in setup.screens()] == ["CMOS SETUP", "EXTENDED SETUP"]
     assert emu.typed == [0x3D, 0xBD]
+
+
+def test_a_driver_can_let_a_poll_have_the_keyboards_reply_before_irq_1() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu._out(emu.uc, 0x60, 1, 0xED, None)  # (set the LEDs: acknowledged)
+    assert emu.kbc_queue == [0xFA] and emu.reply_grace == 0
+    emu.keyboard_grace = 16
+    emu._out(emu.uc, 0x60, 1, 0x00, None)
+    assert emu.kbc_queue == [0xFA] and emu.reply_grace == 16

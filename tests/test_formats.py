@@ -16,6 +16,7 @@ import acer_setup
 import ami
 import ami7_setup
 import ami_hiflex_setup
+import ami8_static_setup
 import award6_setup
 import award_cf_bug
 import award_emu_setup
@@ -1108,3 +1109,74 @@ def test_a_hiflex_setup_whose_letters_the_update_leaves_out(
     assert not ami_hiflex_setup.language_block_missing(b"\x55" * 0x20000 + update[0x20000:])
     runtime["data"] = b"\x90"  # (a setup in text mode copies none)
     assert not ami_hiflex_setup.language_block_missing(update)
+
+
+def microcode(signature: int) -> bytes:
+    return struct.pack("<IIIIII", 1, 3, 0x02171999, signature, 0x1234ABCD, 1) + bytes(24)
+
+
+def test_intels_post_gets_a_processor_the_board_can_feed() -> None:
+    katmai, coppermine = 0x673, 0x683
+    updates = microcode(0x651) + microcode(katmai)
+    assert intel_setup.processor(updates) == (katmai, False)
+    assert intel_setup.processor(updates + microcode(coppermine)) == (katmai, False)
+    assert intel_setup.processor(microcode(coppermine)) == (coppermine, False)
+    assert intel_setup.processor(microcode(0xF12)) is None  # (a Pentium 4)
+    assert intel_setup.processor(b"") is None
+
+
+def test_the_end_of_an_intel_bios_is_named_as_such(monkeypatch: pytest.MonkeyPatch) -> None:
+    image = b"8W1L100A.86A.0001 AMIBIOSC".ljust(0x20000, b"\0")
+    runtime = {"id": 2, "data": b""}
+    below = {"error": "module pointer 0xDE1A8 is outside the image"}
+    monkeypatch.setattr(ami, "extract", lambda _: ({}, [runtime, below]))
+    with pytest.raises(ValueError, match="only the end of the BIOS"):
+        intel_setup.IntelSetup(image)
+    # a damaged header says nothing about what is missing
+    broken = {"error": "sizes in the header point outside the image"}
+    monkeypatch.setattr(ami, "extract", lambda _: ({}, [runtime, broken]))
+    with pytest.raises(ValueError, match="chipset is not emulated"):
+        intel_setup.IntelSetup(image)
+
+
+def test_intels_submenu_mark_is_found_in_text_mode_too() -> None:
+    screen = Screen()
+    for row, line in (
+        (4, b"  \x10 IDE Configuration"),
+        (5, b"   \x10 Boot Settings  "),
+        (6, b"   text"),
+    ):
+        screen.chars[row][0 : len(line)] = line
+    found = intel_setup.IntelSetup.submenus(screen)
+    assert found == [(0, "IDE Configuration"), (1, "Boot Settings")]
+
+
+def test_a_split_update_whose_system_bios_ends_below_a_small_boot_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def part(kind: int, number: int, data: bytes) -> bytes:
+        header = bytearray(160)
+        header[0x20], header[0x52] = kind, number
+        header[0x54:0x58] = struct.pack("<I", len(data))
+        header[0x5A:0x5F] = b"FLASH"
+        return bytes(header) + data
+
+    boot = bytearray(b"\x90" * 0x4000)
+    boot[-16:-11] = b"\xea\x5b\xe0\x00\xf0"
+    parts = [part(1, n, bytes((n,)) * 0x10000) for n in range(7)]
+    parts += [part(1, 7, b"\x07" * 0x8000), part(0, 0, bytes(boot))]
+
+    def modules(image: bytes) -> tuple[dict, list]:  # (the list is where the headers put it)
+        return {}, [{}] if image[0x77FFF] == 7 and image[0x78000] == 0xFF else [{"error": ""}]
+
+    monkeypatch.setattr(screen_tools.ami, "extract", modules)
+    image = screen_tools._intel_split(parts)
+    assert image is not None and len(image) == 0x80000
+    assert image[0x70000:0x78000] == b"\x07" * 0x8000 and image[-0x4000:] == bytes(boot)
+
+
+def test_an_intel_board_built_for_a_pc_maker_is_intels_own() -> None:
+    assert intel_setup.is_intel_own(b"4S4R100A.86A.0017.P10 AMIBIOSC")
+    assert intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09 AMIBIOSC")
+    assert not intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09")  # (a PhoenixBIOS)
+    assert not intel_setup.is_intel_own(b"FILE.15Ax AMIBIOSC")

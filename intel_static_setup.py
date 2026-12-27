@@ -21,6 +21,7 @@ import struct
 
 import ami
 import ami8_static_setup as a8
+import intel_setup
 from textscreen import Screen
 
 SETUP_SERVER, MULTILANGUAGE = 0x01, 0x21
@@ -53,7 +54,7 @@ def _parts(rom: bytes) -> tuple[bytes, bytes] | None:
 
 
 def is_intel_static(rom: bytes) -> bool:
-    return b".86A." in rom and _parts(rom) is not None
+    return intel_setup.OWN_ID.search(rom) is not None and _parts(rom) is not None
 
 
 def _walk(buf: bytes, off: int, seen: set, depth: int = 0) -> None:
