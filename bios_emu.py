@@ -684,6 +684,14 @@ ALI_HOSTS = (0x1681, 0x1687, 0x1689, 0x1695, 0x1697, 0x1671, 0x1672, 0x1651, 0x1
 # AMIBIOS 6, 0AAES054: GPI1 low is the recovery jumper - its boot block looks for a
 # diskette and beeps -, GPI9 low "NVRAM/CMOS/PASSWORD Cleared By Jumper")
 PIIX4_GPI = 0x0202
+FLASH_COMMANDS = (0xAA, 0x55, 0x80, 0x90, 0xA0, 0xF0)  # (JEDEC: see _flash_write)
+# an ICH's status registers in the PM I/O space: PM1, GPE0, SMI and TCO
+PM_STATUS = (0, 1, 0x28, 0x29, 0x2A, 0x2B, 0x34, 0x35, 0x64, 0x65, 0x66, 0x67)
+# the south bridges with their GPI inputs at 48h-4Bh of the PM I/O space
+VT823X = [
+    b"\x06\x11" + bytes(id_)
+    for id_ in (b"\x74\x30", b"\x09\x31", b"\x47\x31", b"\x77\x31", b"\x27\x32")
+]
 # the M7101's input pins in 7Fh on Aladdin V boards: bit 7 high, the CMOS clear jumper open
 # (Gateway's AMIBIOS 6, 0AAQM022 and MSI A5189: "NVRAM/CMOS/PASSWORD Cleared By Jumper")
 ALADDIN_GPI = 0x80
@@ -1939,6 +1947,10 @@ class BiosEmulator:
         self.key_wait_blocking = False
         self.protected = [False] * 16
         self.uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._shadow_write, None, SHADOW_BASE, 0xFFFFF)
+        # (the ROM below 4 GB: see _flash_write)
+        self.flash_unlocked, self.flash_program = False, False
+        self.uc.mem_protect(0xFFF00000, 0x100000, UC_PROT_READ | UC_PROT_EXEC)
+        self.uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._flash_write, None, 0xFFF00000, 0xFFFFFFFF)
         if self.k7_mtrr:  # the reset vector: where the boot block goes on in the shadow copy
             self.uc.hook_add(
                 UC_HOOK_BLOCK, lambda uc, a, sz, u: self._k7_poll(), None, 0xFFFF0, 0xFFFF0
@@ -2650,6 +2662,25 @@ class BiosEmulator:
             pam[1 + b // 2] |= bits(types[4 * b : 4 * b + 4]) << 4 * (b & 1)
         if pam != list(self.pam):
             self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+
+    def _flash_write(
+        self, uc: Uc, _access: int, addr: int, size: int, value: int, _user: object
+    ) -> bool:
+        """A write to the flash chip below 4 GB. The command cycles of a JEDEC chip (AAh to
+        x555h, 55h to x2AAh, a command to x555h) change nothing in it: as data they spoiled
+        the ROM that POST copies to RAM (821LR: F0h in a setup module, which then unpacked
+        over its own stack). A byte to program, and anything else, is stored."""
+        data = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
+        if self.flash_program:
+            self.flash_program = False
+        elif size == 1 and addr & 0xFFF in (0x555, 0x2AA, 0xAAA) and data[0] in FLASH_COMMANDS:
+            self.flash_unlocked = True
+            self.flash_program = data[0] == 0xA0
+            return True
+        elif size == 1 and self.flash_unlocked and data[0] in (0x30, 0xF0):
+            return True  # (erase this sector; back to reading)
+        uc.mem_write(addr, data)
+        return True
 
     def _shadow_write(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -4743,9 +4774,19 @@ class BiosEmulator:
             if 0x30 <= pm < 0x34 and self.io_bases["pm"][1] == 0x40 and self._piix4_pm():
                 gpi = PIIX4_GPI.to_bytes(4, "little")[pm - 0x30 :]  # (read-only inputs)
                 return int.from_bytes(gpi[:size].ljust(size, bytes(1)), "little")
-            return int.from_bytes(
-                bytes(self.pm_regs[pm : pm + size]).ljust(size, bytes(1)), "little"
-            )
+            regs = bytearray(self.pm_regs[pm : pm + size]).ljust(size, bytes(1))
+            host = self.pci_devices.get((0, 0), b"")
+            if host[2:4] == b"\x30\x25" and pm <= 0x2D < pm + size:
+                # 850 boards: GPE1_STS bit 8, GPIO 8 is low (Gigabyte GA-8TM's boot block takes
+                # a high pin, which GPI_INV does not invert, for the recovery jumper; the
+                # GA-6CXB7, an 820 board, takes a low one)
+                regs[0x2D - pm] |= 0x01
+            south = self.pci_devices.get((17, 0), b"")
+            if 0x48 <= pm < 0x4C and bytes(south[0:4]) in VT823X:
+                # the VT8233's and its successors' GPI pins, unconnected ones pulled high (low,
+                # one is 3388-1's jumper for "Manufacturing Mode", with no way into the setup)
+                regs[:] = b"\xff" * size
+            return int.from_bytes(regs, "little")
         if port in (0x3C5, 0x3CF):
             regs, which = (self.vga_seq, 0) if port == 0x3C5 else (self.vga_gc, 1)
             return regs[self.vga_index[which]]
@@ -5366,8 +5407,11 @@ class BiosEmulator:
                 return
             for i, b in enumerate(data):
                 if pm + i < len(self.pm_regs):
-                    # status registers (PM1, GPE0, SMI, TCO): writing ones clears bits
-                    if pm + i in (0, 1, 0x28, 0x29, 0x2A, 0x2B, 0x34, 0x35, 0x64, 0x65, 0x66, 0x67):
+                    if pm + i in (0x34, 0x35) and self._piix4_pm():
+                        # a PIIX4's output pins (GPOREG), kept over a reset: MSI MS-6119 sets
+                        # the CPU ratio there, resets and reads it back
+                        self.pm_regs[pm + i] = b
+                    elif pm + i in PM_STATUS:
                         self.pm_regs[pm + i] &= ~b & 0xFF
                     elif pm + i in (0x2C, 0x2D) and self._ich2_gpe1():
                         # ICH/ICH0/ICH2: GPE1_STS, the GPIO inputs' status (FSC D1372's boot
@@ -5890,12 +5934,13 @@ class BiosEmulator:
             _flush_tb(self.uc)
 
     def _waits_for_reset(self) -> bool:
-        """The program spins on "jmp $" (EB FE) with interrupts off, before POST's first
-        restarts (only a hardware reset ends that)."""
+        """The program spins on "jmp $" (EB FE) or "loop $" (E2 FE) with interrupts off, before
+        POST's first restarts: only a hardware reset ends that (MSI MS-6119's boot block, with
+        an empty CMOS, notes the CPU ratio there and resets the PC through a chipset pin)."""
         if self.spin_resets >= 2 or self.uc.reg_read(UC_X86_REG_EFLAGS) & 0x200:
             return False
         try:
-            return bytes(self.uc.mem_read(self._code_address(), 2)) == b"\xeb\xfe"
+            return bytes(self.uc.mem_read(self._code_address(), 2)) in (b"\xeb\xfe", b"\xe2\xfe")
         except UcError:
             return False
 

@@ -712,6 +712,59 @@ def test_a_piix4s_jumper_inputs_read_open() -> None:
     assert emu._in(emu.uc, 0xFF30, 2, None) == bios_emu.PIIX4_GPI  # (inputs: read-only)
 
 
+def test_a_piix4s_output_pins_read_back() -> None:
+    hints = struct.pack("<HHHH", 0x8086, 0x7100, 0x8086, 0x7110)  # 430TX, PIIX4
+    emu = bios_emu.BiosEmulator(rom(HALT), hints=hints)
+    emu.pci_addr = 0x80003B40
+    emu._pci_write(0xCFC, 2, 0xFF01)
+    emu.pci_addr = 0x80003B80
+    emu._pci_write(0xCFC, 1, 0x01)
+    emu._out(emu.uc, 0xFF35, 1, 0x10, None)  # GPOREG (an ICH has a status register there)
+    emu._cpu_reset()
+    assert emu._in(emu.uc, 0xFF35, 1, None) == 0x10  # MSI MS-6119's CPU ratio
+
+
+def test_flash_commands_leave_the_rom_as_it_is() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+
+    def write(at: int, value: int) -> None:
+        emu._flash_write(emu.uc, unicorn.UC_MEM_WRITE_PROT, at, 1, value, None)
+
+    image = memory(emu, 0xFFFF0000, 0x10000)
+    for command in (0x90, 0xF0):  # identify, back to reading
+        write(0xFFFF5555, 0xAA)
+        write(0xFFFF2AAA, 0x55)
+        write(0xFFFF5555, command)
+    assert memory(emu, 0xFFFF0000, 0x10000) == image
+    write(0xFFFF5555, 0xAA)
+    write(0xFFFF2AAA, 0x55)
+    write(0xFFFF5555, 0xA0)  # program a byte
+    write(0xFFFF1234, 0xAA)
+    assert memory(emu, 0xFFFF1234) == b"\xaa"
+
+
+@pytest.mark.parametrize("spin", [b"\xeb\xfe", b"\xe2\xfe"])  # jmp $ ; loop $
+def test_a_spin_with_interrupts_off_ends_in_a_reset(spin: bytes) -> None:
+    code = DS0 + b"\xfe\x06" + struct.pack("<H", OUT)  # inc byte [OUT]
+    code += b"\x80\x3e" + struct.pack("<HB", OUT, 2) + b"\x74\x05"  # cmp byte [OUT],2 ; je +5
+    code += b"\xfa" + spin + b"\xeb\xfc" + HALT  # cli ; spin ; jmp back to it
+    emu = bios_emu.BiosEmulator(rom(code), max_instructions=200_000)
+    emu.uc.mem_write(OUT, b"\0")
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert memory(emu, OUT) == b"\x02"
+
+
+def test_a_vt8233s_input_pins_read_high() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    bridge = bytearray(struct.pack("<HH", 0x1106, 0x3074).ljust(256, b"\0"))
+    struct.pack_into("<H", bridge, 0x88, 0x4001)  # the PM I/O base
+    emu.pci_devices[(17, 0)] = bridge
+    emu.io_bases.clear()
+    assert emu._in(emu.uc, 0x4048, 4, None) == 0xFFFFFFFF
+    assert emu._in(emu.uc, 0x404C, 1, None) == 0
+
+
 def test_mode_7_is_read_from_the_monochrome_page() -> None:
     emu = bios_emu.BiosEmulator(rom(HALT))
     emu.uc.mem_write(bios_emu.MDA_VRAM, b"M\x07D\x07A\x07")
