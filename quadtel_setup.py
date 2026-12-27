@@ -71,6 +71,8 @@ class QuadtelSetup:
             if (m := BOOT_ENTRY.search(rom)) is not None:  # (a vector outside the ROM)
                 off = (m.start() - len(rom)) & 0xFFFF
                 rom = rom[:-15] + bytes([off & 0xFF, off >> 8, 0x00, 0xF0]) + rom[-11:]
+        if bios_emu.WD76C10_UNLOCK in rom:
+            rom = bios_emu.without_own_vga(rom)
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
@@ -82,6 +84,8 @@ class QuadtelSetup:
         )
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         emu.boot_without_disk = True  # no system disk: POST offers F2 for setup
+        if emu.wd76c10:  # (the WD7600's memory test and drive waits, in timer slices)
+            emu.max_seconds, emu.max_instructions = 240, 900_000_000
         if SKIP_PROMPT in rom:  # (typed when the prompt is shown: dat286, Quadtel 286)
             # (and F2 with it where POST offers setup while it runs: Tempustech SBC301)
             emu.press_keys(

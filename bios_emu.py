@@ -591,6 +591,13 @@ BOOT_ACCESS: dict[bytes, int | str] = {
 # Dell's Workstation 610 (440GX and PIIX4), all but the boot block packed: "mov eax,80003BD0h",
 # the SMBus function of a PIIX4 at 7:3
 BX_BOOT_ACCESS = bytes.fromhex("66b8d03b0080")
+# Western Digital's WD76C10 (386SX/286 boards with the WD7600 set): word registers at ports
+# xx72h with their values after a reset, open only while DAh is in the lock register, F073h
+WD76C10_UNLOCK = bytes.fromhex("ba73f0b0daee")  # "mov dx,F073h; mov al,DAh; out dx,al"
+WD76C10_REGS = {
+    **{0x1072: 0x1000, 0x1872: 0x00CA, 0x2072: 0, 0x2872: 0, 0x3072: 0, 0x3872: 0, 0x4072: 0},
+    **{0x4872: 0, 0x5072: 0, 0x5872: 0, 0x6072: 0, 0x6872: 0, 0x8872: 0, 0xC072: 0},
+}
 # the PIIX's XBCS (4Eh-4Fh) after a hard reset: Dell's boot block tells one by it
 PIIX_XBCS = {0x122E: 0x03, 0x7000: 0x03, 0x7110: 0x03}
 # the Intel chipsets of BOOT_ACCESS: (device, function, device ID, class, revision). Two have
@@ -989,6 +996,16 @@ def _count(rom: bytes, device: int) -> int:
     return rom.count(struct.pack("<HH", 0x8086, device)) + rom.count(
         struct.pack("<HH", device, 0x8086)
     )
+
+
+def without_own_vga(rom: bytes) -> bytes:
+    """A 128 KB image without the VGA BIOS of the board's own chip at E0000h, as with a video
+    card: it looks for its chip and, finding none, sets a monochrome mode, so that the setup's
+    frame goes to B0000h (WD90C on a WD7600 board, Cirrus Logic on Magnavox's 386SX)."""
+    size = rom[2] * 512
+    if len(rom) != 0x20000 or rom[:2] != b"\x55\xaa" or size > 0x10000:
+        return rom
+    return b"\xff" * size + rom[size:]
 
 
 def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
@@ -2186,6 +2203,8 @@ class BiosEmulator:
             if len(full_rom) == 0x40000:
                 self.uc.mem_write(0xFFF80000, full_rom)
         self.board_chips: dict[int, BoardChip] = {}  # by their ports
+        self.wd76c10 = dict(WD76C10_REGS) if WD76C10_UNLOCK in rom else {}
+        self.wd76c10_open = False
         # the device with the PAM registers and DRAM rows of a host that is not device 0
         # (BOOT_CHIPSETS): its configuration address
         self.far_host = next(
@@ -5248,6 +5267,8 @@ class BiosEmulator:
             return self.hp_regs[self.hp_index] | pins
         if self.hp_port == 0x96 and port == 0xE0 and size == 1:
             return 0xFC  # (bits 0-1 strap the bus clock, 0 or 2: a memory test jumps astray at 3)
+        if port in self.wd76c10 and size == 2:
+            return self.wd76c10[port] if self.wd76c10_open else 0xFFFF
         if port == 0xED and self.ec_index in self.ec_regs:
             return self.ec_regs[self.ec_index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
@@ -6025,6 +6046,11 @@ class BiosEmulator:
         elif self.acer_flash and port == 0xEB and self.sio_gp_index == 1:
             self.sio_gp1 = value & 0xFF
             self._flash_bank()
+        if self.wd76c10:
+            if port == 0xF073:
+                self.wd76c10_open = value & 0xFF == 0xDA
+            elif port in self.wd76c10 and size == 2 and self.wd76c10_open:
+                self.wd76c10[port] = value & 0xFFFF
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return

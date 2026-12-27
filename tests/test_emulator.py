@@ -1995,6 +1995,18 @@ def test_a_piixs_bios_decode_is_set_by_a_hard_reset() -> None:
     assert isa[0x4E] == 0x03
 
 
+def test_the_wd76c10s_registers_are_open_while_unlocked() -> None:
+    emu = bios_emu.BiosEmulator(marked(bios_emu.WD76C10_UNLOCK))
+    emu._out(emu.uc, 0x5872, 2, 0x1234, None)
+    assert emu._in(emu.uc, 0x5872, 2, None) == 0xFFFF
+    emu._out(emu.uc, 0xF073, 1, 0xDA, None)
+    assert emu._in(emu.uc, 0x5872, 2, None) == 0
+    emu._out(emu.uc, 0x5872, 2, 0x0FFF, None)  # (Quadtel 3.05 shifts its bank bits out)
+    assert emu._in(emu.uc, 0x5872, 2, None) == 0x0FFF
+    emu._out(emu.uc, 0xF073, 1, 0x00, None)
+    assert emu._in(emu.uc, 0x5872, 2, None) == 0xFFFF
+
+
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> list[bios_emu.BiosEmulator]:
     """The emulators a setup class starts, none of which runs: each shows nothing."""
@@ -2013,6 +2025,20 @@ def test_mylexs_post_cannot_write_to_its_rom(started: list) -> None:
     with pytest.raises(ValueError):
         mylex_setup.MylexSetup(marked(b"MYLEX", b"key to run SETUP", b"SHADOW"))
     assert all(started[0].protected[12:])
+
+
+def test_a_wd7600_boards_own_vga_bios_is_left_out(started: list) -> None:
+    unlock = bios_emu.WD76C10_UNLOCK
+    image = b"\x55\xaa\x40" + bytes(0xFFFD) + marked(b"Quadtel", b"Main Menu Setup/", unlock)
+    with pytest.raises(ValueError):
+        quadtel_setup.QuadtelSetup(image)
+    assert memory(started[0], 0xE0000, 2) == b"\xff\xff"
+
+
+def test_only_a_vga_bios_in_front_is_left_out() -> None:
+    image = b"\x55\xaa\x40" + bytes(0xFFFD) + rom(HALT)
+    assert bios_emu.without_own_vga(image) == b"\xff" * 0x8000 + image[0x8000:]
+    assert bios_emu.without_own_vga(rom(HALT)) == rom(HALT)
 
 
 def test_dells_setups_are_told_apart() -> None:
