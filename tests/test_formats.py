@@ -1175,6 +1175,21 @@ def test_a_split_update_whose_system_bios_ends_below_a_small_boot_block(
     assert image[0x70000:0x78000] == b"\x07" * 0x8000 and image[-0x4000:] == bytes(boot)
 
 
+def test_ami8_tabs_whose_pages_have_no_title() -> None:
+    pages = [b"\x41\x5e\x0d\x43\x00\x00", b"\x42\x01\x00\x01\x00\x00\x00\x00\x00"] + [
+        b"\x41" + bytes((n, 1)) + b"\x00" for n in range(3)
+    ]
+    first, pointers = 0x0D94, []
+    for page in pages:
+        pointers.append(first + sum(len(p) for p in pages[: len(pointers)]))
+    tabs = b"".join(
+        b"\x42" + struct.pack("<HBHH", 0x40 + n, 1, p, 1) for n, p in enumerate(pointers)
+    )
+    slab = b"\xcc" * 0x2000 + tabs + b"\x00" + b"".join(pages) + b"\xcc" * 64
+    found = ami8_static_setup._find_base(slab)
+    assert found == (0x2000 + len(tabs) + 1 - first, 0x2000, pointers, "tabs")
+
+
 def test_an_intel_board_built_for_a_pc_maker_is_intels_own() -> None:
     assert intel_setup.is_intel_own(b"4S4R100A.86A.0017.P10 AMIBIOSC")
     assert intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09 AMIBIOSC")
