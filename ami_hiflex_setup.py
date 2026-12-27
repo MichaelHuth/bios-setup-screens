@@ -262,6 +262,8 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                     "so its POST cannot run"
                 )
+            if bios_emu.SERVERWORKS_TABLE in rom + hints:  # (qre6c04; as in ami7_setup)
+                emu.serverworks, emu.smbus_base = True, 0x580
             if m768:
                 emu.row_aliased, emu.io_reads = emu.ram_top * 12, {0x5F00: 0x02}
                 emu.max_instructions = 500_000_000
