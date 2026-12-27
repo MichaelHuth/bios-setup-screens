@@ -15,6 +15,7 @@ import ami
 import award6_setup
 import award_cf_bug
 import award_emu_setup
+import award_menubar_setup
 import award_setup
 import bios_summary
 import hfjump_setup
@@ -193,6 +194,40 @@ def test_not_phoenix() -> None:
 
 
 # --- Award ---------------------------------------------------------------------------------
+
+
+def _menubar(ext: bytes, positions: list[int]) -> award_menubar_setup.AwardMenuBar:
+    """A menu-bar reader with one item table per position word, an empty table after the
+    first (the ROM's list goes on behind such a one)."""
+    seg, at, table = bytearray(0x10000), 0x1000, 0x100
+    for n, pos in enumerate(positions):
+        end = table + award_setup.ITEM_SIZE
+        struct.pack_into("<H", seg, table + 0x11, pos)
+        records = [(table, end)] + ([(end, end)] if not n else [])
+        for record in records:
+            struct.pack_into("<HHH", seg, at, *record, 0)
+            at += 6
+        table = end
+    struct.pack_into("<H", seg, at, 0xFFFF)
+    bios = object.__new__(award_menubar_setup.AwardMenuBar)
+    bios.seg, bios.list_ptr = bytes(seg), 0x1000
+    bios._set_layout(ext)
+    bios.items = bios._items()
+    return bios
+
+
+def test_menubar_item_lists_go_on_after_an_empty_table() -> None:
+    bios = _menubar(b"", [0x0002 | 3 << 5 | 7 << 11, 0x0007 | 1 << 5])
+    assert {page: [line for line, _ in v] for page, v in bios.items.items()} == {2: [3], 7: [1]}
+    assert bios._target(bios.items[2][0][1]) == 7
+
+
+def test_menubar_boards_with_more_than_32_pages() -> None:
+    # (ASUS A8N-E and later: 6 bits of page, 4 of line, the target page from bit 10 on)
+    ext = b"\x8b\x45\x11" + award_menubar_setup.WIDE_PAGES
+    bios = _menubar(ext, [0x0003 | 5 << 6 | 0x25 << 10, 0x0025 | 1 << 6])
+    assert {page: [line for line, _ in v] for page, v in bios.items.items()} == {3: [5], 0x25: [1]}
+    assert bios._target(bios.items[3][0][1]) == 0x25
 
 
 def test_award_option_lists_end_entries_at_nul_and_01h() -> None:

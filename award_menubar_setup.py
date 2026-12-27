@@ -19,6 +19,8 @@ the screenshots in the board's manual:
   from the top of the box (row 3, or 5 in a sub-menu); flag 0010h adds an empty row before an
   item, flags 0008h/8000h hide it; "►" before items that open a page ((pos >> 11) & 1Fh);
   label at column 5, value in brackets with the text at column 36 (item column 3 + 21h);
+  later boards (ASUS from about 2005: A8N-E, P5ND2, P5N73-AM, M2N-SLI) have more than 32 pages:
+  page = pos & 3Fh, line (pos >> 6) & 0Fh, target page pos >> 10 (WIDE_PAGES);
 - items linked in a "$SpeXY" table (word count, then (item, parent) pairs) share their parent's
   row and are drawn where the label script leaves the cursor, without brackets (date and time);
 - option lists are texts whose entries end in 00h or 01h; colors come from an 8-entry scheme.
@@ -44,6 +46,8 @@ from textscreen import Screen
 BAR_SETUP = re.compile(rb"\xbe(..)\x89\xb6(..)\xbe(..)\x89\xb6(..)", re.S)
 TITLES = (b"Phoenix - AwardBIOS CMOS Setup Utility", b"Phoenix - Award BIOS CMOS Setup Utility")
 LINKS = b"$SpeXY"
+# the extension module's decoding of the position word with 6 bits of page: shr ax,6 / and al,0Fh
+WIDE_PAGES = b"\xc1\xe8\x06\x24\x0f"
 # scheme entries: 0 text, 1 selected label, 2 selected value, 3 title/keys, 4 bar, 5 -,
 # 6 status (grey), 7 selected tab
 SCHEME = [0x71, 0x7F, 0x07, 0x30, 0x17, 0x70, 0x78, 0x71]
@@ -99,6 +103,7 @@ class AwardMenuBar:
         self.ext = ext + bytes(max(0, 0x10000 - len(ext)))
         self.lang = lang + bytes(max(0, 0x10000 - len(lang)))
         self.list_ptr, self.bar_ptr = _u16(m.group(1)), _u16(m.group(3))
+        self._set_layout(ext)
         self.frame_data = ext if self.title in ext else self.lang
         self.frame = self._frame_script(self.frame_data)
         self.items = self._items()
@@ -117,17 +122,25 @@ class AwardMenuBar:
             raise ValueError("menu-bar frame not found in the extension or language module")
         return start - 1 if ext[start - 1] <= 0x14 else start
 
+    def _set_layout(self, ext: bytes) -> None:
+        """How the position word is divided into page, line and target page."""
+        wide = WIDE_PAGES in ext
+        self.page_bits, self.line_mask, self.target_shift = (6, 0x0F, 10) if wide else (5, 0x3F, 11)
+
     def _items(self) -> dict[int, list[tuple[int, int]]]:
         """page -> [(line, entry)] in table order."""
         seg, p = self.seg, self.list_ptr
         pages: dict[int, list[tuple[int, int]]] = {}
         while p + 6 <= len(seg):
             start, end = struct.unpack_from("<HH", seg, p)
+            if start == end != 0xFFFF:  # an empty table (A8N-E): the list goes on
+                p += 6
+                continue
             if start == 0xFFFF or not start < end or (end - start) % a.ITEM_SIZE:
                 break
             for e in range(start, end, a.ITEM_SIZE):
-                pos = self._word(e + 0x11)
-                pages.setdefault(pos & 0x1F, []).append(((pos >> 5) & 0x3F, e))
+                line = (self._word(e + 0x11) >> self.page_bits) & self.line_mask
+                pages.setdefault(self._page_of(e), []).append((line, e))
             p += 6
         return pages
 
@@ -147,7 +160,7 @@ class AwardMenuBar:
         tabs, p = [], self.bar_ptr
         while p < self.list_ptr - 2:
             page, script = self.seg[p], self._word(p + 1)
-            if page <= 0x1F and self._visible(page):
+            if page < 1 << self.page_bits and self._visible(page):
                 tabs.append((page, script))
             p += 3
         return tabs
@@ -160,7 +173,7 @@ class AwardMenuBar:
         while todo:
             page = todo.pop(0)
             for _, e in self.items.get(page, []):
-                target = self._word(e + 0x11) >> 11
+                target = self._target(e)
                 if target and target not in out and target not in tab_of and self._visible(target):
                     out[target] = (e, tab_of[page])
                     tab_of[target] = tab_of[page]
@@ -169,6 +182,13 @@ class AwardMenuBar:
 
     def _word(self, off: int) -> int:
         return struct.unpack_from("<H", self.seg, off)[0]
+
+    def _page_of(self, e: int) -> int:
+        return self._word(e + 0x11) & ((1 << self.page_bits) - 1)
+
+    def _target(self, e: int) -> int:
+        """The page an entry opens (0: none)."""
+        return self._word(e + 0x11) >> self.target_shift
 
     def _hidden(self, e: int) -> bool:
         return bool(self._word(e) & 0x8008)
@@ -388,7 +408,7 @@ class AwardMenuBar:
                 continue
             status = flags & 0x0004
             dependent = flags & 0x0800  # greyed out while its parent is on Auto
-            target = self._word(e + 0x11) >> 11
+            target = self._target(e)
             opens = bool(target)  # some sub-menus are filled at run time (not shown)
             is_child = linked and self.links.get(e) != e
             label_attr = (
@@ -444,7 +464,7 @@ class AwardMenuBar:
     def _ancestors(self, page: int) -> Iterator[int]:
         while page in self.parents:
             e, _ = self.parents[page]
-            parent_page = self._word(e + 0x11) & 0x1F
+            parent_page = self._page_of(e)
             yield parent_page
             page = parent_page
 
@@ -454,8 +474,8 @@ class AwardMenuBar:
 
         def walk(page: int) -> None:
             out.append(page)
-            for _, e in sorted(self.items.get(page, [])):
-                target = self._word(e + 0x11) >> 11
+            for _, e in sorted(self.items.get(page, []), key=lambda item: item[0]):
+                target = self._target(e)
                 if target in self.parents and self.parents[target][0] == e and target not in out:
                     walk(target)
 
