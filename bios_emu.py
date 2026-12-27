@@ -3299,6 +3299,12 @@ class BiosEmulator:
                     pam[1 + b // 2] |= sis_bits(half) << 4 * (b & 1)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
+        if host is not None and host[0:4] == b"\x86\x80\x30\x11":
+            if reg <= 0x54 and 0x52 < reg + size:
+                # the 815's sockets (a nibble each, 0 empty): two in 52h, the third in 54h. The
+                # emulated memory is the first (W1641's boot block sizes each at address 0)
+                others = host[0x52] >> 4 | host[0x54] & 0x0F
+                self._dram_row0(not others or bool(host[0x52] & 0x0F))
         if host is not None and host[2:4] in (b"\x20\x71", b"\x22\x71", b"\x24\x71"):
             if reg <= 0x5F and 0x59 < reg + size:  # PAM written as on a 440BX: an 815 board
                 self.pam_at_59 = True  # whose ROM names only its ICH (Phoenix "2962 Vent"), where

@@ -64,7 +64,12 @@ I810_IDS = (b"\x86\x80\x20\x71", b"\x86\x80\x22\x71", b"\x86\x80\x24\x71")  # (8
 # hosts that take no 16 MB DIMM (2 banks of 16 Mbit chips): the 810s and the 845 (hs470010:
 # POST error EEh, the geometry B92h not in its table)
 # (and the RDRAM boards, 820 and 850: rdram.TOTAL_MB)
-RAM64_IDS = I810_IDS + (b"\x86\x80\x30\x1a", b"\x86\x80\x00\x25", b"\x86\x80\x30\x25")
+RAM64_IDS = I810_IDS + (
+    b"\x86\x80\x30\x11",
+    b"\x86\x80\x30\x1a",
+    b"\x86\x80\x00\x25",
+    b"\x86\x80\x30\x25",
+)
 # "mov dx, 100Dh / in al, dx / and al, 68h": the 3388-1 tablet's button inputs, 0 when none is
 # pressed (all of them pressed, POST takes no key for the setup)
 TABLET_BUTTONS = bytes.fromhex("BA0D10ECEB00EB002468")
@@ -246,7 +251,8 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         m768 = b"$PCCHIPSM768VMR" in rom + hints
         signature = ami.cpu_signature(modules)  # (a processor POST knows: see ami)
         # a 64 MB DIMM on the 810 (its 16 MB one has two banks of 16 Mbit chips, which the 810
-        # does not take: Gigabyte 6CMC7's POST stops with error 09h)
+        # does not take: Gigabyte 6CMC7's POST stops with error 09h; the 815 has no size for a
+        # row of 16 MB alone either, and W1641's boot block beeps)
         host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
         ram_mb = 64 if bytes(host[0:4]) in RAM64_IDS else 16
         tapped, mono = "", False

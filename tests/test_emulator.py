@@ -1638,3 +1638,20 @@ def test_an_ich4_board_sees_no_power_button_pressed_and_no_recovery_jumper() -> 
     emu = bios_emu.BiosEmulator(rom(code))
     emu.run(0xF000, 0xFFF0)
     assert memory(emu, OUT)[0] & 0x10
+
+
+def test_an_815_holds_its_sockets_in_52h_and_54h() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8008] = struct.pack("<HHHH", 0x8086, 0x1132, 0x8086, 0x2449)
+    emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64)
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\x86\x80\x30\x11"
+    _pci_byte(emu, 0x52, 0x0F)
+    assert emu.dram_saved is None
+    _pci_byte(emu, 0x52, 0xF0)  # only the second socket's rows: empty
+    assert emu.dram_saved is not None
+    _pci_byte(emu, 0x52, 0x00)
+    _pci_byte(emu, 0x54, 0x0F)  # only the third's
+    assert emu.dram_saved is not None
+    _pci_byte(emu, 0x54, 0x00)
+    assert emu.dram_saved is None
+    assert b"\x86\x80\x30\x11" in ami_hiflex_setup.RAM64_IDS
