@@ -1522,6 +1522,25 @@ def test_a_sis_5600_board_shadows_per_16_kb_and_sizes_its_dimm_in_bank_0() -> No
     assert read(0) == b"\xff\xff"  # EDO: the DIMM is SDRAM
 
 
+def test_an_aladdin_7_board_has_intels_pam_and_its_rows_in_16_mb() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x10B9, 0x1533)
+    image[0x8010:0x8015] = b"M1561"  # (its ACPI table)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\xb9\x10\x61\x15" and emu.aladdin
+    _pci_byte(emu, 0x60, 0x10)
+    assert emu.row_aliased == 256 << 20 and emu.dram_saved is None
+    _pci_byte(emu, 0x60, 0x00)  # (row 0 off while the others are sized)
+    assert emu.dram_saved is not None
+    _pci_byte(emu, 0x60, 0x01)
+    for reg, value in ((0x5F, 0x11), (0x59, 0x20)):  # E8000-EFFFF read, F0000-FFFFF written
+        _pci_byte(emu, reg, value)
+    assert emu.pam == [0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11]
+    emu.pci_addr = 0x80010014  # the graphics' registers on bus 1
+    assert emu._pci_config() is emu.artx_vga and emu.artx_vga is not None
+    assert int.from_bytes(emu.artx_vga[0x14:0x18], "little") >= 0xF8000000
+
+
 def _flash_board(south: bytes = b"") -> bios_emu.BiosEmulator:
     image = bytearray(b"\x5a" * 0x10000 + rom(HALT))
     image[0x100:0x108] = b"AMIBIOSC"

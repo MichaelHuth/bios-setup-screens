@@ -863,9 +863,10 @@ def _grand_champion_devices() -> dict[tuple[int, int], bytearray]:
 
 def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int | None:
     """The Aladdin host for a board for which only the VIA fallback set or nothing was found:
-    the M1531 (Aladdin IV) or M1621 (Aladdin Pro II) where the ROM names it alone, the M1541
-    (Aladdin V) where it names an M1533/M1543 south bridge and no other ALi host (or the M1541
-    itself); else None."""
+    the M1531 (Aladdin IV) or M1621 (Aladdin Pro II) where the ROM names it alone, the M1561
+    (Aladdin 7, with ArtX graphics) by the name in its ACPI table, the M1541 (Aladdin V) where
+    it names an M1533/M1543 south bridge and no other ALi host (or the M1541 itself); else
+    None."""
     if devices and not any(c[0:2] == b"\x06\x11" for c in devices.values()):
         return None
     named = [i for i in ALI_HOSTS + OTHER_ALI_HOSTS if any(_named(rom, v, i) for v in ALI_VENDORS)]
@@ -874,7 +875,7 @@ def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int 
     if named:
         return None  # (Aladdin TNT2 boards and others: 754series, 010913s)
     if any(_named(rom, v, i) for i in (0x1533, 0x1543, 0x1541) for v in ALI_VENDORS):
-        return 0x1541
+        return 0x1561 if b"M1561" in rom else 0x1541
     return None
 
 
@@ -2051,10 +2052,17 @@ class BiosEmulator:
             b"\xb9\x10\x41\x15",
             b"\xb9\x10\x31\x15",
             b"\xb9\x10\x21\x16",
+            b"\xb9\x10\x61\x15",
         )
         self.aladdin_pro = aladdin_host == b"\xb9\x10\x21\x16"  # (M1621: shadow in 84h-87h)
         self.aladdin_shadow = 0x4C if aladdin_host == b"\xb9\x10\x31\x15" else 0x56
         self.m7101_acpi = bytearray(64)  # (the M7101's ACPI ports: _m7101_acpi_offset)
+        # the M1561's graphics at bus 1, 0.0: POST writes to its registers through the base in
+        # 14h without looking whether it is there (its IDs are not documented: left 0)
+        self.artx_vga: bytearray | None = None
+        if aladdin_host == b"\xb9\x10\x61\x15":
+            self.artx_vga = _config(0, 0, 0x030000)
+            self.artx_vga[0x14:0x18] = (0xF9000000).to_bytes(4, "little")
         if self.aladdin:
             self.chip_smbus, self.m7101_key = "m7101", (3, 0)
             self.pam_valid, self.pam_base = True, 0x100
@@ -3035,7 +3043,10 @@ class BiosEmulator:
             self.intel_flash_shown = at
 
     def _pci_config(self) -> bytearray | None:
-        """Configuration space addressed through port CF8h (bus 0 only), None if no device."""
+        """Configuration space addressed through port CF8h (bus 0 only, but for the M1561's
+        graphics), None if no device."""
+        if self.artx_vga is not None and self.pci_addr & 0x80FFFF00 == 0x80010000:
+            return self.artx_vga
         if not self.pci_addr & 0x80000000 or self.pci_addr >> 16 & 0xFF:
             return None
         slot, function = self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7
@@ -3205,6 +3216,15 @@ class BiosEmulator:
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(ali)))
             return
         if self.aladdin and host is not None:
+            if self.artx_vga is not None:  # M1561 (read off its BIOS's DRAM sizing and shadow
+                # routines): DRAM row 0's end in 60h in units of 16 MB, Intel's PAM at 59h-5Fh
+                if reg <= 0x60 < reg + size:
+                    self._dram_row0(host[0x60] != 0)
+                    self.row_aliased = host[0x60] << 24
+                if reg <= 0x5F and 0x59 < reg + size:
+                    intel = bytearray(host[0x59:0x60])
+                    self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), intel))
+                return
             if self.aladdin_pro:
                 if reg <= 0x87 and 0x84 < reg + size:
                     pro = self._aladdin_pro_pam(host)
