@@ -58,7 +58,8 @@ DEL, F1, ESC = [0x53, 0xD3], [0x3B, 0xBB], [0x01, 0x81]
 I810_IDS = (b"\x86\x80\x20\x71", b"\x86\x80\x22\x71", b"\x86\x80\x24\x71")  # (810, 810-DC100, 810E)
 # hosts that take no 16 MB DIMM (2 banks of 16 Mbit chips): the 810s and the 845 (hs470010:
 # POST error EEh, the geometry B92h not in its table)
-RAM64_IDS = I810_IDS + (b"\x86\x80\x30\x1a",)
+# (and the RDRAM boards, 820 and 850: rdram.TOTAL_MB)
+RAM64_IDS = I810_IDS + (b"\x86\x80\x30\x1a", b"\x86\x80\x00\x25", b"\x86\x80\x30\x25")
 
 
 def _pause_key(text: str, unchanged: bool) -> list[int]:
@@ -165,7 +166,17 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
-            if signature is not None and (
+            if (
+                ram_mb == 64
+                and bytes(host[0:4]) in I810_IDS
+                and emu.stopped_reason == "instruction limit reached"
+                and not emu.pci_devices[(0, 0)][0x52]
+            ):
+                # PCChips's 810 boards (M766, M770, M771) size a row by where the RAM is seen
+                # again below 128 MB, or by a byte kept just there: with less, no row was
+                # found ("0KB OK", then a clear of memory without end)
+                ram_mb = 128
+            elif signature is not None and (
                 emu.stopped_reason.startswith(("emulation error", "halted")) or _spinning(emu)
             ):
                 # POST lost in the processor's own set-up (dkf2111: its MTRR sizing loops on

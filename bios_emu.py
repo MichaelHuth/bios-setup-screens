@@ -93,6 +93,7 @@ from unicorn.x86_const import (
     UC_X86_REG_EDI,
 )
 
+import rdram
 from textscreen import FONTS, Screen
 
 VRAM = 0xB8000
@@ -149,6 +150,8 @@ INTEL_PCI = {
     0x24D0: (31, 0, 0x060100),  # ICH5 LPC bridge
     0x2560: (0, 0, 0x060000),  # 845G/GE/PE host bridge
     0x1A30: (0, 0, 0x060000),  # 845 host bridge (82845 MCH, with the ICH2)
+    0x2500: (0, 0, 0x060000),  # 820 host bridge (82820 MCH: RDRAM, with the ICH)
+    0x2530: (0, 0, 0x060000),  # 850 host bridge (82850 MCH: RDRAM, with the ICH2)
     0x2440: (31, 0, 0x060100),  # ICH2 LPC bridge
     0x24C0: (31, 0, 0x060100),  # ICH4 LPC bridge
 }
@@ -167,7 +170,7 @@ PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
-VGA_CARD_HOSTS = {0x1A30, 0x2560, 0x2570, 0x2578}
+VGA_CARD_HOSTS = {0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
 VGA_CARD = (2, 0, 0x1234, 0x1111)
 DDR_HOSTS = {0x2560, 0x2570, 0x2578}
 # read-only strap bits: device ID -> {register: (mask, value)} (845G/GE/PE: DRC bits 1-0 tell
@@ -190,7 +193,7 @@ STRAPS = {
 # Intel host bridges' SMRAM control register (bit 6 D_OPEN: A0000-BFFFF is RAM for code outside
 # SMM, which is how POST copies the SMM handler there): host ID -> register
 SMRAM_REGS = {
-    **dict.fromkeys((0x1A30, 0x2560, 0x2570, 0x2578, 0x3340, 0x3580), 0x9D),
+    **dict.fromkeys((0x1A30, 0x2500, 0x2530, 0x2560, 0x2570, 0x2578, 0x3340, 0x3580), 0x9D),
     **dict.fromkeys((0x7180, 0x7190, 0x7192, 0x7120, 0x7122, 0x7124), 0x72),
 }
 # the 810's and 815's own SMRAM control at 70h (bits 3-2; s58mf2s1's POST writes C4h there to
@@ -202,6 +205,8 @@ SELF_CLEARING = {
     0x7006: {0x5A: 0x80},
     0x0691: {0x5A: 0x80},
     0x1A30: {0x96: 0x80},  # (94h bit 23 starts a command, GA-8TM polls it)
+    0x2500: {0x96: 0x80},
+    0x2530: {0x96: 0x80, 0x88: 0x20},  # (RICM, see rdram; RDPS POOLINIT)
     **dict.fromkeys((0x7120, 0x7122, 0x7124), {0x96: 0x80}),  # (the 810's too: _pci_write)
     0x0009: {0x7B: 0x08},  # (ServerWorks CNB20LE: polled after writing 01h/0Ah, der4231)
 }  # (AMD-751: 5Ah bit 7 starts
@@ -866,12 +871,31 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
             0x7122,
             0x7124,
             0x1A30,
+            0x2500,
+            0x2530,
             0x2560,
             0x2570,
             0x2578,
             0x1130,
         ):
             found.pop((0, 0), None)
+        if (
+            found[(31, 0)][0] == 0x2440
+            and (0, 0) not in found
+            and b"RIMM" in rom
+            and b"RDRAM" in rom
+            and not any(_named(rom, 0x8086, i) for i in (0x1A30, 0x1A31))
+        ):  # an 850 board that addresses its host bridge by number (MSI, Gigabyte)
+            found[(0, 0)] = (0x2530, 0x060000)
+        if found[(31, 0)][0] == 0x24C0 and b"RDRAM Bus Frequency" in rom:
+            # an 850E with the ICH4 (Gigabyte GA-8IHXP, whose table of IDs names the 845G)
+            found[(0, 0)] = (0x2530, 0x060000)
+        if found[(31, 0)][0] in (0x2410, 0x2420) and b"RDRAM at RIMM(s)" in rom:
+            # an 820 board (Gigabyte GA-6CXB7: RIMM sockets, and SDRAM ones behind an MTH)
+            found[(0, 0)] = (0x2500, 0x060000)
+            found[(1, 0)] = (0x250F, 0x060400)
+        if found.get((0, 0), (0,))[0] == 0x2530:
+            found.setdefault((1, 0), (0x2532, 0x060400))
         for key, value in ICH_FUNCTIONS.get(found[(31, 0)][0], {}).items():
             found.setdefault(key, value)
     via_named = any(_named(rom, 0x1106, i) for i in VIA_SOUTH) or any(
@@ -1061,11 +1085,11 @@ CPU_BRANDS = dict.fromkeys((0x2560, 0x2570, 0x2578), "Intel(R) Pentium(R) 4 CPU 
 # boards that take only a Pentium 4 and look its signature up (CPUID 1): a Northwood, family F
 # model 2 stepping 7, brand index 9 (Fujitsu-Siemens D1326's Phoenix, 845: Unicorn's own
 # signature 306C4h is not in its table, and it searches the table again for good)
-P4_SIGNATURE_HOSTS = (0x1A30,)
+P4_SIGNATURE_HOSTS = (0x1A30, 0x2530)
 # the Northwood's signature (family Fh, model 2, stepping 7): CPUID 1 and EDX after a
 # reset (Dell's PLUS 1.10 keeps DL from the reset in CMOS for its "Processor 0 ID")
 P4_SIGNATURE = 0xF27
-CPU_BRANDS[0x1A30] = "Intel(R) Pentium(R) 4 CPU 2.00GHz"
+CPU_BRANDS[0x1A30] = CPU_BRANDS[0x2530] = "Intel(R) Pentium(R) 4 CPU 2.00GHz"
 # other makers' Pentium 4 host bridges (VIA P4X266, P4M266, P4X400, PT880, PM880; SiS 645 to
 # 661): their POST names the processor by its brand string, Unicorn's "Intel Core Processor"
 CPU_BRANDS.update(
@@ -1107,6 +1131,11 @@ RDMSR_P4 = bytes.fromhex("66B92C0000000F32")
 RDMSR_P4_PATCH = bytes.fromhex("66B8") + (16 << 24).to_bytes(4, "little") + bytes.fromhex("6699")
 # "cmp byte es:[802Fh],1 / jne $-8": Intel's POST waits for its SMM handler (raised through the
 # local APIC, ICR delivery mode SMI) to set a flag; there is no SMM here, the wait is left out
+# AMI's test of extended memory, a 64 KB block at a time (BX = 4000h dwords), twice: "movzx
+# ecx,bx / mov edi,esi / rep stosd / movzx ecx,bx / mov edi,esi / repe scasd". With BH for BX
+# the first 256 bytes of a block are tested: a 64 MB count took a minute here
+RAM_TEST = bytes.fromhex("660FB7CB668BFEF36766AB660FB7CB668BFEF36766AF")
+RAM_TEST_PATCH = RAM_TEST.replace(b"\x0f\xb7\xcb", b"\x0f\xb6\xcf")
 SMI_CX_WAIT = bytes.fromhex("F7D1E304F7D1EBF8")  # (see the software SMI in _out)
 SMI_FLAG_WAIT = bytes.fromhex("26803E2F800175F8")
 # "push E000h / pop ds / call <sum> / or eax,eax": an AMI boot block's dword sum of its ROM,
@@ -1384,6 +1413,7 @@ class BiosEmulator:
             or P4_RATIO_CMP in hints + rom
             or P4_RATIO_FIXED in hints + rom
             or SMI_FLAG_WAIT in hints + rom
+            or RAM_TEST in hints + rom
         )
         self.rom_sum_check = ROM_SUM_CHECK.search(rom) is not None  # (see _pass_rom_sum)
         self.phoenix_rom = b"Phoenix" in rom  # (see _phoenix_cpu_search)
@@ -1437,11 +1467,16 @@ class BiosEmulator:
         self.via_smb, self.via_smb_state, self.via_smb_data = bytearray(16), 0, 0
         host = self.pci_devices.get((0, 0))
         host_id = int.from_bytes(bytes(host[2:4]), "little") if host is not None else 0
+        self.rdram = rdram.Rdram(host_id) if host_id in rdram.HOSTS else None
         self.spd = {
             0x50: (
-                _spd_ddr(ram_mb)
-                if host_id in DDR_HOSTS
-                else _spd(ram_mb, pc133=host_id in PC133_HOSTS)
+                self.rdram.spd()
+                if self.rdram is not None
+                else (
+                    _spd_ddr(ram_mb)
+                    if host_id in DDR_HOSTS
+                    else _spd(ram_mb, pc133=host_id in PC133_HOSTS)
+                )
             )
         }
         self.spd_asked = False
@@ -2696,7 +2731,7 @@ class BiosEmulator:
                 )
             key = (self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7)
             if (
-                device in (0x7120, 0x7122, 0x7124)
+                (device in (0x7120, 0x7122, 0x7124) or device == 0x2500 and self.rdram is None)
                 and reg <= 0x96 < reg + size
                 and value >> 8 * (0x96 - reg) & 0x80
             ):
@@ -2707,6 +2742,14 @@ class BiosEmulator:
                     cfg[0x90] |= 0x30
                 elif cfg[0x95] >> 4 == 0:
                     cfg[0x90] &= 0xDF
+            if (
+                self.rdram is not None
+                and key == (0, 0)
+                and reg <= 0x96 < reg + size
+                and value >> 8 * (0x96 - reg) & 0x80
+            ):
+                ricm, drd = struct.unpack("<II", cfg[0x94:0x98] + cfg[0x90:0x94])
+                cfg[0x90:0x94] = struct.pack("<I", self.rdram.command(ricm, drd))
             smram = SMRAM_REGS.get(device) if key == (0, 0) else None
             if device in I810_HOSTS and reg <= 0x70 < reg + size:
                 # the 810's own SMRAM control (70h bits 3-2, 01: A0000-BFFFF is DRAM for code
@@ -2866,6 +2909,11 @@ class BiosEmulator:
                     fields[2] * 0x11,
                 ]
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+            if reg <= 0x52 < reg + size and not self.pam_at_59:
+                # the DRAM rows (52h: a socket per nibble, 0 empty). The emulated memory is
+                # the first socket's: while only the second is on, as PCChips's boot block
+                # sizes it at address 0 too, nothing is there
+                self._dram_row0(not host[0x52] or bool(host[0x52] & 0x0F))
             if not (reg <= 0x5F and 0x59 < reg + size):
                 return
         shift = ROW_SIZED_HOSTS.get(int.from_bytes(bytes(host[2:4]), "little")) if host else None
@@ -4212,6 +4260,19 @@ class BiosEmulator:
             # 54h and 55h only)
             self.spd_asked = True
             self.spd = {address: self.spd.popitem()[1]}
+            if self.rdram is not None and self.rdram.channels == 1 and address >= 0x54:
+                # an 820 board with SDRAM sockets only, behind its memory translator hub
+                # (Gigabyte 6CMC7, 6CXC7: they ask from 54h on; RIMMs are at 50h and 51h)
+                self.rdram = None
+                self.spd[address] = _spd(self.ram_top >> 20)
+        elif (
+            self.rdram is not None
+            and len(self.spd) < self.rdram.channels
+            and 0x50 <= address <= 0x57
+        ):
+            # RIMMs work in pairs, one on each channel: the second in the next socket asked for
+            # (MSI's 850 boards 50h and 52h, others 50h and 51h)
+            self.spd.setdefault(address, self.rdram.spd())
         if address == 0x69 and address not in self.smbus_devices:
             self.smbus_devices[address] = bytearray(256)  # the clock generator, always there
         eeprom = self.spd.get(address, self.smbus_devices.get(address))
@@ -5125,6 +5186,7 @@ class BiosEmulator:
             (P4_RATIO_CMP, 12, b"\x38\xc0"),
             (P4_RATIO_FIXED, 13, b"\xeb"),
             (SMI_FLAG_WAIT, 6, b"\x90\x90"),
+            (RAM_TEST, 0, RAM_TEST_PATCH),
         ):
             at = memory.find(pattern)
             while 0 <= at < self.msr_patch_end:
