@@ -357,6 +357,124 @@ def test_an_aladdin_iv_board_has_its_shadow_registers_at_4ch() -> None:
     assert emu.pam == [0x10, 0x01, 0x00, 0x00, 0x00, 0x22, 0x22]
 
 
+def write_config(
+    emu: bios_emu.BiosEmulator, reg: int, value: int, device: int = 0, function: int = 0
+) -> None:
+    emu.pci_addr = 0x80000000 | device << 11 | function << 8 | reg & 0xFC
+    emu._pci_write(0xCFC + (reg & 3), 1, value)
+
+
+def ali_board(host: int, size: int = 0x20000) -> bios_emu.BiosEmulator:
+    """An ALi host at 0.0, an M1533 at 7.0 and an M7101 at 3.0, given by the driver."""
+    devices = {
+        (0, 0): bios_emu.pci_config(0x10B9, host, 0x060000),
+        (3, 0): bios_emu.pci_config(0x10B9, 0x7101, 0x068000),
+        (7, 0): bios_emu.pci_config(0x10B9, 0x1533, 0x060100),
+    }
+    # (each 64 KB of the flash filled with its number)
+    image = b"".join(bytes([i]) * 0x10000 for i in range(size // 0x10000 - 1)) + rom(HALT)[-65536:]
+    return bios_emu.BiosEmulator(image, devices=devices)
+
+
+def test_an_aladdin_iii_or_iv_row_ends_before_its_value_and_wraps() -> None:
+    for host in (0x1521, 0x1531):
+        emu = ali_board(host)
+        assert emu.aladdin and emu.aladdin_shadow == 0x4C
+        write_config(emu, 0x61, 0x50)  # row 0 on (EDO) but 0 MB large: off
+        assert emu.dram_saved is not None
+        write_config(emu, 0x60, 0x40)  # 64 MB, more than the RAM: seen again above it
+        assert emu.row_aliased == 64 << 20 and emu.dram_saved is None
+        # a write above the RAM shows at its other addresses, until the RAM is written
+        emu.uc.mem_map(2 * emu.ram_top, 0x1000)
+        emu._alias_write(emu.uc, 0, emu.ram_top + 0x10, 2, 0x55AA, None)
+        emu._open_bus_read(emu.uc, 0, 2 * emu.ram_top + 0x10, 2, 0, None)
+        assert memory(emu, 2 * emu.ram_top + 0x10, 2) == b"\xaa\x55"
+        emu._row_write(emu.uc, 0, 0x10, 1, 0, emu.hook_generation["row_hook"])
+        assert emu.alias_writes == {0x11: 0x55}
+        write_config(emu, 0x60, emu.ram_top >> 20)  # as large as the RAM
+        assert emu.row_aliased == 0 and not emu.alias_writes
+
+
+def test_ali_hosts_open_their_smram_to_post() -> None:
+    emu = ali_board(0x1531)
+    write_config(emu, 0x48, 0x07)  # on, open, at A0000-BFFFF
+    assert emu.smram_open and not emu.smram_at_d000
+    write_config(emu, 0x48, 0x03)  # its half at B0000 seen at D0000
+    assert emu.smram_at_d000 and emu.smram_d000_pending and not emu.smram_open
+    write_config(emu, 0x48, 0x01)  # SMM only
+    assert not emu.smram_at_d000 and not emu.smram_open
+    emu = ali_board(0x1621)
+    write_config(emu, 0x83, 0xD0)  # read, write, open to code outside SMM
+    assert emu.smram_open
+    write_config(emu, 0x83, 0xC0)
+    assert not emu.smram_open
+
+
+def test_smram_at_d0000_is_the_half_hidden_at_b0000() -> None:
+    # mov eax,80000048h ; mov dx,0CF8h ; out dx,eax ; mov dl,0FCh, then 3 and 1 to 48h with a
+    # byte written to D000:0000 while it is open, read back while it is closed and open again
+    out48 = b"\xb0%c\xee"
+    code = b"\x66\xb8\x48\x00\x00\x80\xba\xf8\x0c\x66\xef\xb2\xfc" + b"\xb9\x00\xd0\x8e\xc1"
+    code += out48 % 3 + b"\x26\xc6\x06\x00\x00\x5a" + out48 % 1
+    code += b"\x26\xa0\x00\x00\x31\xdb\x8e\xdb" + store_al(OUT) + out48 % 3
+    code += b"\x26\xa0\x00\x00" + store_al(OUT + 1) + HALT
+    devices = {(0, 0): bios_emu.pci_config(0x10B9, 0x1531, 0x060000)}
+    emu = bios_emu.BiosEmulator(rom(code), devices=devices)
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 2)[1:] == b"\x5a" != memory(emu, OUT, 1)
+
+
+def banks(emu: bios_emu.BiosEmulator) -> tuple[int, int]:
+    """The 64 KB of the flash seen at E0000 and F0000 (the last has code in it: 3)."""
+    e000, f000 = emu.rom_view[0x20000], emu.rom_view[0x30000]
+    top = emu.acc_rom[0x30000:]
+    return e000, 3 if emu.rom_view[0x30000:] == top else f000
+
+
+def test_a_256_kb_flash_shows_other_banks() -> None:
+    emu = ali_board(0x1531, 0x40000)
+    assert banks(emu) == (2, 3)
+    for value, bank in ((1, 1), (2, 0), (3, 0), (0, 2)):  # M1533 6Dh: BIOSA17/A16 for E0000
+        write_config(emu, 0x6D, value, device=7)
+        assert banks(emu) == (bank, 3)
+    write_config(emu, 0xC2, 0x08, device=3)  # the M7101's GPO 19
+    assert banks(emu) == (2, 3)  # (not wired to the flash on other boards)
+    emu.acer_flash = True
+    write_config(emu, 0xC2, 0x08, device=3)
+    assert banks(emu) == (0, 1)
+    write_config(emu, 0xC2, 0x00, device=3)
+    assert banks(emu) == (2, 3)
+    for value, shown in ((0x40, (0, 1)), (0x00, (2, 3))):  # GP16 of an SMSC Super I/O
+        emu._out(emu.uc, 0xEA, 1, 0x01, None)
+        emu._out(emu.uc, 0xEB, 1, value, None)
+        assert banks(emu) == shown
+
+
+def test_a_piix4s_gpo_0_turns_acers_flash_over() -> None:
+    devices = {
+        (0, 0): bios_emu.pci_config(0x8086, 0x7190, 0x060000),
+        (7, 0): bios_emu.pci_config(0x8086, 0x7110, 0x060100),
+        (7, 3): bios_emu.pci_config(0x8086, 0x7113, 0x068000),
+    }
+    image = b"".join(bytes([i]) * 0x10000 for i in range(3)) + rom(HALT)[-65536:]
+    emu = bios_emu.BiosEmulator(image, devices=devices)
+    emu.acer_flash = True
+    for reg, value in ((0x40, 0x01), (0x41, 0x04)):  # its power management I/O at 400h
+        write_config(emu, reg, value, device=7, function=3)
+    for value, shown in ((0xFE, (0, 1)), (0xFF, (2, 3))):
+        emu._out(emu.uc, 0x434, 1, value, None)
+        assert banks(emu) == shown
+
+
+def test_registers_written_are_noted_where_no_device_answers() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    assert not emu.pci_devices
+    write_config(emu, 0x6D, 1, device=7)
+    write_config(emu, 0x44, 1, device=7)
+    write_config(emu, 0x60, 1)
+    assert emu.pci_written == {(7, 0): {0x6D, 0x44}, (0, 0): {0x60}}
+
+
 def test_an_aladdin_pro_ii_board_has_its_shadow_ram_in_84h() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8008] = struct.pack("<HHHH", 0x10B9, 0x1621, 0x10B9, 0x1533)

@@ -26,6 +26,7 @@ from textscreen import Screen
 
 CTRL_ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]
 SPACE, ENTER, ESC = [0x39, 0xB9], [0x1C, 0x9C], [0x01, 0x81]
+F2 = [0x3C, 0xBC]
 DOWN, UP, PGDN, LEFT = [0x50, 0xD0], [0x48, 0xC8], [0x51, 0xD1], [0x4B, 0xCB]
 LOAD_DEFAULTS = "Load Setup Default Settings"
 # Acer's later "Setup Utility" (about 2000: Acer 815 boards, s58mf2s1): a framed list of entries
@@ -33,9 +34,11 @@ LOAD_DEFAULTS = "Load Setup Default Settings"
 # each entry one page scrolled with PgDn, its title in the frame of row 1
 UTILITY = "Setup Utility"
 LOAD_DEFAULT = "Load Default Settings"
+PRESS_F2 = "Press F2 key to enter Setup"  # (Fujitsu's boards by Acer: r01-f1f2)
 ABORT = "Abort Settings Change"
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 8
+PROBE_SECONDS = 20  # (POSTs that need no chipset reach the setup prompt in half of that)
 
 
 def is_acer(rom: bytes) -> bool:
@@ -88,19 +91,89 @@ def utility_entries(screen: Screen) -> list[str]:
     out = []
     for line in screen.text().split("\n")[1:-1]:
         text = re.sub(r"\s{2,}.*$", "", line.strip().lstrip("•").strip())
-        if re.match(r"[A-Za-z]", text) and "<ALT+H>" not in line:
+        if re.match(r"[A-Za-z]", text) and "<ALT+H>" not in line and text != UTILITY:
             out.append(text)
     return out
 
 
 def utility_title(screen: Screen) -> str:
-    """The title in the frame of row 1 ("── System Information ──"), or ""."""
+    """The title in the frame of row 1 ("── System Information ──"), or alone in the middle of
+    the first line with text (v80m2f1), or ""."""
     lines = screen.text().split("\n")
-    m = re.search(r"─ (\S.*?\S) ─", lines[1]) if len(lines) > 1 else None
-    return m.group(1) if m else ""
+    if len(lines) > 1 and (m := re.search(r"─ (\S.*?\S) ─", lines[1])):
+        return m.group(1)
+    first = next((line for line in lines if line.strip()), "")
+    alone = re.fullmatch(r" {20,}(\w+(?: \w+)*) *", first)
+    return alone.group(1) if alone and alone.group(1) != UTILITY else ""
 
 
 HOST_430FX = 0x122D  # (any host bridge of the kind will do: the 440BX's works as well)
+
+
+def ali_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The ALi chipset of a board whose ROM names no IDs, from the registers its POST wrote
+    without one (Acer addresses the chips by their numbers): None for other chipsets. The host
+    by its DRAM registers, the south bridge by its own (44h, 5Bh, 6Dh) at 2.0 or 7.0, the M7101
+    power management unit by its general purpose or event registers (77h, 7Dh) wherever the
+    board has it."""
+    host = written.get((0, 0), set())
+    south = next((d for d in (2, 7) if {0x44, 0x6D} <= written.get((d, 0), set())), None)
+    if south is None:
+        return None
+    if {*range(0x6C, 0x7C), 0x83, 0x84} <= host:
+        ids = 0x1621, 0x1533  # Aladdin Pro II
+    elif {*range(0x60, 0x70), 0x5C, 0x5D} <= host:
+        ids = 0x1531, 0x1533  # Aladdin IV
+    elif {*range(0x60, 0x70), 0x71, 0x72} <= host and {0x5B, 0x5E} <= written[south, 0]:
+        ids = 0x1521, 0x1523  # Aladdin III
+    else:
+        return None
+    devices = {
+        (0, 0): bios_emu.pci_config(0x10B9, ids[0], 0x060000),
+        (south, 0): bios_emu.pci_config(0x10B9, ids[1], 0x060100),
+    }
+    if ids[1] == 0x1523:
+        devices[south, 1] = bios_emu.pci_config(0x10B9, 0x5219, 0x010180)
+        return devices
+    devices[0x0B if south == 2 else 0x0F, 0] = bios_emu.pci_config(0x10B9, 0x5229, 0x01018A)
+    if ids[0] == 0x1621:
+        devices[1, 0] = bios_emu.pci_config(0x10B9, 0x5247, 0x060400, header=1)
+    for (device, function), registers in written.items():
+        if (device, function) not in devices and not function and registers & {0x77, 0x7D}:
+            pmu = devices[device, function] = bios_emu.pci_config(0x10B9, 0x7101, 0x068000)
+            # its general purpose inputs (C4h/C5h), high with nothing on them. GPI 2 is a jumper:
+            # low starts the boot block's recovery on r01-f1f2 (Aladdin IV), high locks the
+            # setup on v80m2f1 (Aladdin Pro II)
+            pmu[0xC4], pmu[0xC5] = 0xFB if ids[0] == 0x1621 else 0xFF, 0x0F
+    return devices
+
+
+def intel_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The same for Intel's 440LX and 440BX with their PIIX4 at 7.0-7.3: the host by its PAM and
+    DRAM row registers (59h-67h), the 440BX by its buffer strengths as well (D0h-D7h)."""
+    host = written.get((0, 0), set())
+    if not (set(range(0x59, 0x68)) <= host and (7, 0) in written and (7, 3) in written):
+        return None
+    host_id = 0x7190 if set(range(0xD0, 0xD8)) <= host else 0x7180
+    return {
+        (0, 0): bios_emu.pci_config(0x8086, host_id, 0x060000),
+        (1, 0): bios_emu.pci_config(0x8086, host_id + 1, 0x060400, header=1),
+        (7, 0): bios_emu.pci_config(0x8086, 0x7110, 0x060100, header=0x80),
+        (7, 1): bios_emu.pci_config(0x8086, 0x7111, 0x010180),
+        (7, 2): bios_emu.pci_config(0x8086, 0x7112, 0x0C0300),
+        (7, 3): bios_emu.pci_config(0x8086, 0x7113, 0x068000),
+    }
+
+
+def chipset_devices(
+    written: dict[tuple[int, int], set[int]],
+) -> dict[tuple[int, int], bytearray] | None:
+    """The devices of the chipset POST set up in a run without them, if it is one of these."""
+    return ali_devices(written) or intel_devices(written)
 
 
 class AcerSetup:
@@ -108,13 +181,15 @@ class AcerSetup:
         if not is_acer(rom):
             raise ValueError("not an Acer BIOS with its BIOS Utility")
         try:
-            emu, screen, entries = self._start(rom, b"")
+            emu, screen, entries = self._start(rom)
         except ValueError as e:
-            # (V65: Ctrl-Alt-Esc jumps to a setup POST could not unpack from its other bank)
-            if len(rom) == 0x40000 and "setup did not start" in str(e):
-                emu, screen, entries = self._start(rom, bytes(rom[:0x20000]))
+            written, devices = self.last.pci_written, None
+            if "did not offer" in str(e):
+                devices = chipset_devices(written)
+            if devices is not None:
+                emu, screen, entries = self._start(rom, devices=devices)
             elif "instruction limit" in str(e):  # (V12C: its IDs are not in the ROM)
-                emu, screen, entries = self._start(rom, b"", HOST_430FX)
+                emu, screen, entries = self._start(rom, HOST_430FX)
             else:
                 raise
         self.emu = emu
@@ -131,29 +206,45 @@ class AcerSetup:
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
         self.entries = [e for e in entries if e not in (LOAD_DEFAULTS, LOAD_DEFAULT, ABORT)]
 
-    @staticmethod
     def _start(
-        rom: bytes, flash_low: bytes, host_id: int = 0
+        self,
+        rom: bytes,
+        host_id: int = 0,
+        devices: dict[tuple[int, int], bytearray] | None = None,
     ) -> tuple[bios_emu.BiosEmulator, Screen, list[str]]:
         """POST up to the setup's main menu: (emulator, its screen, the menu's entries)."""
         # (V35ND1S1's memory test runs in protected mode: about 1 G instructions, 40 s)
         emu = bios_emu.BiosEmulator(
-            rom, cmos=ami_setup.default_cmos(), max_instructions=1_500_000_000, host_id=host_id
+            rom,
+            cmos=ami_setup.default_cmos(),
+            max_instructions=1_500_000_000,
+            host_id=host_id,
+            devices=devices,
         )
+        self.last = emu  # (what a failed POST did tells its chipset: ali_devices)
         emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
         emu.keep_rom = True  # (the ROM stays ROM when the bot gives up on its PAM)
-        emu.flash_low = flash_low
+        emu.acer_flash = len(rom) == 0x40000  # (its lower half holds the packed setup)
         emu.kbc_input_port = 0xBB  # the password jumper open
         emu.ich_gpio_inputs = 0  # (the 815 boards halt at POST code F2h with GPIO 27 high)
         emu.cf9_resets_in_place = 4  # (the first boot sets CMOS 8Fh and resets)
-        # ALi M1541 PM2C/GCKCTL at their reset value 00h: POST reads bit 1 of EBh into the
-        # flag that lets the setup module start (V35ND1S1)
+        # SMSC's general purpose register 1 at its reset value: POST reads bit 1 of EBh into
+        # the flag that lets the setup module start (V35ND1S1)
         emu.io_reads = {0xEA: 0x00, 0xEB: 0x00}
+        probing = devices is None and not emu.pci_devices
+        if probing:  # (a board whose chipset is not known: soon enough seen to be stuck)
+            emu.max_seconds = PROBE_SECONDS
         screen = emu.run(0xF000, 0xFFF0)
-        if emu.stopped_reason not in WAITING or "Ctrl_Alt_Esc" not in screen.text():
+        if probing and emu.stopped_reason == "time limit reached":
+            if chipset_devices(emu.pci_written) is None:
+                emu.max_seconds = bios_emu.MAX_SECONDS
+                screen = emu.resume()
+        by_f2 = PRESS_F2 in screen.text()
+        if emu.stopped_reason not in WAITING or not (by_f2 or "Ctrl_Alt_Esc" in screen.text()):
             raise ValueError(f"Acer POST did not offer setup (stopped: {emu.stopped_reason})")
         emu.max_instructions = 60_000_000
-        emu.press_keys(CTRL_ALT_ESC)  # caught by the keyboard interrupt, not read as a key
+        # (caught by the keyboard interrupt, not read as a key)
+        emu.press_keys(F2 if by_f2 else CTRL_ALT_ESC)
         screen = emu.resume()
         if "Ctrl_Alt_Esc" in screen.text():  # (V65: Alt lost while it set the keyboard's LEDs)
             emu.press_keys(CTRL_ALT_ESC, paced=True)

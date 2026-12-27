@@ -712,6 +712,20 @@ def test_acers_setup_utility_menu_and_page_titles() -> None:
     assert acer_setup.utility_title(page) == "System Information"
 
 
+def test_acers_setup_utility_with_its_titles_alone_in_the_first_line() -> None:
+    menu, page = Screen(), Screen()  # (v80m2f1: the title in row 2, no frames)
+    rows = (2, b"     Setup Utility"), (5, b"\x07 System Information"), (20, b"<Esc> Exit")
+    for row, text in rows:
+        for col, ch in enumerate(text):
+            menu.put(col + 28, row, ch, 0x1F)
+    for row, col, text in ((1, 31, b"System Information"), (4, 7, b"Processor ---  Pentium III")):
+        for i, ch in enumerate(text):
+            page.put(col + i, row, ch, 0x1F)
+    assert acer_setup.utility_entries(menu) == ["System Information"]
+    assert acer_setup.utility_title(menu) == ""
+    assert acer_setup.utility_title(page) == "System Information"
+
+
 def test_sqx_distance_tables_have_a_bit_count_per_code() -> None:
     # 48/50/52 codes with a base each and one past the end; the 8 MB table 54 without it
     for mb, codes in ((1, 48), (2, 50), (4, 52), (8, 54)):

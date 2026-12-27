@@ -752,7 +752,7 @@ SIS_SMBUS_WRITE = {0: 0, 3: 2, 4: 4, 5: 3, 8: 5, 9: 6}
 SIS_SMBUS_READ = {0: 0, 4: 4, 5: 3, 8: 5, 9: 6, 10: 7}
 
 
-def _config(vendor: int, device_id: int, cls: int, rev: int = 1, header: int = 0) -> bytearray:
+def pci_config(vendor: int, device_id: int, cls: int, rev: int = 1, header: int = 0) -> bytearray:
     cfg = bytearray(256)
     cfg[0:4] = struct.pack("<HH", vendor, device_id)
     cfg[8:12] = struct.pack("<I", cls << 8 | rev)
@@ -765,15 +765,15 @@ def _sis_mutiol_devices(rom: bytes, host: int) -> dict[tuple[int, int], bytearra
     IDE, USB, audio, modem and SMBus functions."""
     south = next((i for i in SIS_MUTIOL_SOUTH if _named(rom, 0x1039, i)), 0x0963)
     return {
-        (0, 0): _config(0x1039, host, 0x060000),
-        (1, 0): _config(0x1039, 0x0001, 0x060400, header=0x01),
-        (2, 0): _config(0x1039, south, 0x060100, SIS_MUTIOL_SOUTH[south], header=0x80),
-        (2, 1): _config(0x1039, 0x5513, 0x01018A),
-        (2, 2): _config(0x1039, 0x7001, 0x0C0300),
-        (2, 3): _config(0x1039, 0x7001, 0x0C0300),
-        (2, 5): _config(0x1039, 0x7012, 0x040100),
-        (2, 6): _config(0x1039, 0x7013, 0x070300),
-        (2, 7): _config(0x1039, 0x0016, 0x0C0500),
+        (0, 0): pci_config(0x1039, host, 0x060000),
+        (1, 0): pci_config(0x1039, 0x0001, 0x060400, header=0x01),
+        (2, 0): pci_config(0x1039, south, 0x060100, SIS_MUTIOL_SOUTH[south], header=0x80),
+        (2, 1): pci_config(0x1039, 0x5513, 0x01018A),
+        (2, 2): pci_config(0x1039, 0x7001, 0x0C0300),
+        (2, 3): pci_config(0x1039, 0x7001, 0x0C0300),
+        (2, 5): pci_config(0x1039, 0x7012, 0x040100),
+        (2, 6): pci_config(0x1039, 0x7013, 0x070300),
+        (2, 7): pci_config(0x1039, 0x0016, 0x0C0500),
     }
 
 
@@ -783,12 +783,12 @@ def _sis_5600_devices() -> dict[tuple[int, int], bytearray]:
     registers used here are those of the SiS 620 (datasheet of 1999), its successor, but for
     the DRAM types (_sis5600_bank_read)."""
     return {
-        (0, 0): _config(0x1039, 0x5600, 0x060000, header=0x80),
-        (0, 1): _config(0x1039, 0x5513, 0x01018A, 0xD0),
-        (1, 0): _config(0x1039, 0x0008, 0x060100, header=0x80),
-        (1, 1): _config(0x1039, 0x0009, 0xFF0000),
-        (1, 2): _config(0x1039, 0x7001, 0x0C0310, 0x11),
-        (2, 0): _config(0x1039, 0x0001, 0x060400, header=0x01),
+        (0, 0): pci_config(0x1039, 0x5600, 0x060000, header=0x80),
+        (0, 1): pci_config(0x1039, 0x5513, 0x01018A, 0xD0),
+        (1, 0): pci_config(0x1039, 0x0008, 0x060100, header=0x80),
+        (1, 1): pci_config(0x1039, 0x0009, 0xFF0000),
+        (1, 2): pci_config(0x1039, 0x7001, 0x0C0310, 0x11),
+        (2, 0): pci_config(0x1039, 0x0001, 0x060400, header=0x01),
     }
 
 
@@ -799,16 +799,16 @@ def _ali_m1563_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     south = next((i for i in ALI_SOUTH if any(_named(rom, v, i) for v in ALI_VENDORS)), 0x1563)
     v = 0x10B9 if _named(rom, 0x10B9, south) else 0x1025
     return {
-        (0, 0): _config(v, host, 0x060000),
-        (1, 0): _config(v, 0x5246, 0x060400, header=0x01),
-        (3, 0): _config(v, south, 0x060100, 0xC3, header=0x80),
-        (3, 1): _config(v, 0x5229, 0x01018A),
-        (3, 2): _config(v, 0x5237, 0x0C0300),
-        (3, 3): _config(v, 0x5237, 0x0C0300),
-        (3, 4): _config(v, 0x5451, 0x040100),
-        (3, 5): _config(v, 0x5453, 0x070300),
-        (3, 6): _config(v, 0x5261, 0x020000),
-        (3, 7): _config(v, 0x7101, 0x068000),
+        (0, 0): pci_config(v, host, 0x060000),
+        (1, 0): pci_config(v, 0x5246, 0x060400, header=0x01),
+        (3, 0): pci_config(v, south, 0x060100, 0xC3, header=0x80),
+        (3, 1): pci_config(v, 0x5229, 0x01018A),
+        (3, 2): pci_config(v, 0x5237, 0x0C0300),
+        (3, 3): pci_config(v, 0x5237, 0x0C0300),
+        (3, 4): pci_config(v, 0x5451, 0x040100),
+        (3, 5): pci_config(v, 0x5453, 0x070300),
+        (3, 6): pci_config(v, 0x5261, 0x020000),
+        (3, 7): pci_config(v, 0x7101, 0x068000),
     }
 
 
@@ -817,20 +817,20 @@ def _aladdin_devices(rom: bytes, host_id: int) -> dict[tuple[int, int], bytearra
     8 MB), the M5243 AGP bridge at 1.0 (Aladdin V only), the M7101 power management unit at
     3.0, the M1533 or M1543 south bridge at 7.0 and its M5229 IDE at 0Fh."""
     south = 0x1543 if any(_named(rom, v, 0x1543) for v in ALI_VENDORS) else 0x1533
-    host = _config(0x10B9, host_id, 0x060000, 4)
+    host = pci_config(0x10B9, host_id, 0x060000, 4)
     host[0x60], host[0x61] = 0x07, 0x40
-    pmu = _config(0x10B9, 0x7101, 0x068000)
+    pmu = pci_config(0x10B9, 0x7101, 0x068000)
     pmu[0x7F] = ALADDIN_GPI  # (see _pci_write)
     devices = {
         (0, 0): host,
         (3, 0): pmu,
-        (7, 0): _config(0x10B9, south, 0x060100, 0xC3),
-        (15, 0): _config(0x10B9, 0x5229, 0x01018A, 0xC1),
+        (7, 0): pci_config(0x10B9, south, 0x060100, 0xC3),
+        (15, 0): pci_config(0x10B9, 0x5229, 0x01018A, 0xC1),
     }
     if host_id == 0x1541:
-        devices[(1, 0)] = _config(0x10B9, 0x5243, 0x060400, header=0x01)
+        devices[(1, 0)] = pci_config(0x10B9, 0x5243, 0x060400, header=0x01)
     if host_id == 0x1621:  # (Aladdin Pro II: its AGP bridge is the M5247)
-        devices[(1, 0)] = _config(0x10B9, 0x5247, 0x060400, header=0x01)
+        devices[(1, 0)] = pci_config(0x10B9, 0x5247, 0x060400, header=0x01)
     return devices
 
 
@@ -843,13 +843,13 @@ def _serverworks_devices() -> dict[tuple[int, int], bytearray]:
     and SELF_CLEARING for 90h and 7Bh."""
     devices = {}
     for fn in range(4):
-        host = _config(0x1166, 0x0009, 0x060000, 6, header=0x80 if fn == 0 else 0)
+        host = pci_config(0x1166, 0x0009, 0x060000, 6, header=0x80 if fn == 0 else 0)
         host[0x44] = host[0x45] = fn
         host[0x90] = 0x01
         devices[(0, fn)] = host
-    devices[(2, 0)] = _config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
-    devices[(15, 0)] = _config(0x1166, 0x0200, 0x060100, 0x50, header=0x80)
-    devices[(15, 1)] = _config(0x1166, 0x0211, 0x01018A, 0)
+    devices[(2, 0)] = pci_config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
+    devices[(15, 0)] = pci_config(0x1166, 0x0200, 0x060100, 0x50, header=0x80)
+    devices[(15, 1)] = pci_config(0x1166, 0x0211, 0x01018A, 0)
     return devices
 
 
@@ -857,14 +857,14 @@ def _grand_champion_devices() -> dict[tuple[int, int], bytearray]:
     """ServerWorks Grand Champion SL: the host 1166:0017 with its DDR training engine in function
     1, the CSB6 south bridge at 0Fh and a PCI VGA card (the functions the boot block sets up; it
     writes the CSB6's IDs into the subsystem IDs)."""
-    devices = {(0, 0): _config(0x1166, 0x0017, 0x060000, 0x32, header=0x80)}
+    devices = {(0, 0): pci_config(0x1166, 0x0017, 0x060000, 0x32, header=0x80)}
     devices[(0, 0)][0x44] = devices[(0, 0)][0x45] = 0
-    devices[(0, 1)] = _config(0x1166, 0x0017, 0x060000, 0)
-    devices[(2, 0)] = _config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
-    devices[(15, 0)] = _config(0x1166, 0x0203, 0x060000, 0xA0, header=0x80)
-    devices[(15, 1)] = _config(0x1166, 0x0213, 0x01018A, 0xA0)
-    devices[(15, 2)] = _config(0x1166, 0x0221, 0x0C0310, 5)
-    devices[(15, 3)] = _config(0x1166, 0x0227, 0x060100, 0)
+    devices[(0, 1)] = pci_config(0x1166, 0x0017, 0x060000, 0)
+    devices[(2, 0)] = pci_config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
+    devices[(15, 0)] = pci_config(0x1166, 0x0203, 0x060000, 0xA0, header=0x80)
+    devices[(15, 1)] = pci_config(0x1166, 0x0213, 0x01018A, 0xA0)
+    devices[(15, 2)] = pci_config(0x1166, 0x0221, 0x0C0310, 5)
+    devices[(15, 3)] = pci_config(0x1166, 0x0227, 0x060100, 0)
     return devices
 
 
@@ -904,8 +904,8 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     if NX450_CODE in rom:  # the MIOC at 0:10h, the PCI bridge to bus 0 (PXB) at 0:12h
         devices.pop((0, 0), None)
         devices.pop((1, 0), None)
-        devices[(16, 0)] = _config(0x8086, 0x84CA, 0x060000)
-        devices[(18, 0)] = _config(0x8086, 0x84CB, 0x060000)
+        devices[(16, 0)] = pci_config(0x8086, 0x84CA, 0x060000)
+        devices[(18, 0)] = pci_config(0x8086, 0x84CB, 0x060000)
         return devices
     if SERVERWORKS_TABLE in rom and (
         not devices or any(c[0:2] == b"\x06\x11" for c in devices.values())
@@ -916,25 +916,25 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         # ID in the ROM. The chip with the flash's address lines keeps its registers and has no
         # known ID (FFFFh: not found by a scan); inputs are high (46h bit 1 low would ask for
         # the boot block's recovery)
-        devices[(0, 0)] = _config(0x8086, 0x1237, 0x060000, 2)
-        devices[(1, 0)] = _config(0x8086, 0x7000, 0x060100, header=0x80)
-        devices[(1, 1)] = _config(0x8086, 0x7010, 0x010180)
+        devices[(0, 0)] = pci_config(0x8086, 0x1237, 0x060000, 2)
+        devices[(1, 0)] = pci_config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(1, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         devices[(pins[1][0] >> 3, pins[1][0] & 7)] = bytearray(b"\xff" * 256)
         return devices
     if not devices and FLASH_BANK_PORT in rom:
         # a Siemens Nixdorf PCD-6 (D931): 450KX/GX by the registers POST writes, no ID in the
         # ROM: memory controller at 0:14h, bridge to PCI bus 0 at 0:19h, the ISA bridge at 0:0
-        devices[(0, 0)] = _config(0x8086, 0x0484, 0x060100)
-        devices[(0x14, 0)] = _config(0x8086, 0x84C5, 0x050000, 4)
-        devices[(0x19, 0)] = _config(0x8086, 0x84C4, 0x060000, 4)
+        devices[(0, 0)] = pci_config(0x8086, 0x0484, 0x060100)
+        devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
+        devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
         return devices
     if not devices and (chip := HP_CHIP.search(rom)) and chip[1] == b"\x96\x04":
         # HP Vectra XM 5/xxx: the ROM names no ID and addresses its bridges by number, the
         # PIIX3 at device 15 (without its IDE function, 15.1, whose resources it then edits,
         # POST wrote through a null pointer over its own memory list and never got out)
-        devices[(0, 0)] = _config(0x8086, 0x1250, 0x060000)
-        devices[(15, 0)] = _config(0x8086, 0x7000, 0x060100, header=0x80)
-        devices[(15, 1)] = _config(0x8086, 0x7010, 0x010180)
+        devices[(0, 0)] = pci_config(0x8086, 0x1250, 0x060000)
+        devices[(15, 0)] = pci_config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(15, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         return devices
     if (aladdin := _aladdin_host(rom, devices)) is not None:
         return _aladdin_devices(rom, aladdin)
@@ -1541,6 +1541,8 @@ class BiosEmulator:
     ali_alias_hook: int | None
     dram_hook: int | None
     dram_saved: bytes | None
+    row_hook: int | None
+    alias_writes: dict[int, int]
     shadow_before: list[bool] | None
     prefetched: tuple[int, bytes, bytes] | None
     hw_keys: list[int]
@@ -1557,6 +1559,7 @@ class BiosEmulator:
         hints: bytes = b"",
         ram_mb: int = 16,
         host_id: int = 0,
+        devices: dict[tuple[int, int], bytearray] | None = None,
     ):
         # timer_irq: raise IRQ 0 every TIMER_SLICE instructions (POST tests that wait for it).
         # Off by default: restarting the emulation loses hidden segment state (unreal mode),
@@ -1571,7 +1574,8 @@ class BiosEmulator:
         stamp = re.fullmatch(rb"\d\d/\d\d/(\d\d)", rom[-11:-3])
         self.late_bios = stamp is not None and not 50 <= int(stamp.group(1)) < 96
         # hints: unpacked modules of a compressed BIOS, searched for its chipset's PCI IDs
-        self.pci_devices = _pci_devices(rom + hints)
+        # (devices: a driver that knows the chipset of a ROM without PCI IDs gives them itself)
+        self.pci_devices = _pci_devices(rom + hints) if devices is None else devices
         if host_id and (0, 0) not in self.pci_devices:
             # (a BIOS whose packed code hides its chipset's IDs: without a host bridge its
             # memory boundaries read FFh, about 2 GB to clear: Dell WorkStation 400)
@@ -1721,6 +1725,11 @@ class BiosEmulator:
         # SMRAM (see SMRAM_REGS): open, a change still to apply, and what the side not in
         # view holds (the video memory while SMRAM is open, else the SMRAM)
         self.smram_open, self.smram_pending, self.smram_hidden = False, False, bytes(0x20000)
+        # registers of bus 0 written, by device and function, also where no device answers:
+        # which chipset a BIOS without IDs is for (acer_setup)
+        self.pci_written: dict[tuple[int, int], set[int]] = {}
+        # the same for D0000-DFFFF, where ALi's M1521/M1531 can show the half at B0000
+        self.smram_at_d000, self.smram_d000_pending = False, False
         # (address, bytes before, bytes written) before the change is applied: see _k7_video
         self.smram_early: list[tuple[int, bytes, bytes]] = []
         # a "jmp $" with interrupts off where the hardware resets the PC (ASRock boot blocks
@@ -1824,6 +1833,7 @@ class BiosEmulator:
             "irq_hook": 0,
             "irq0_hook": 0,
             "dram_hook": 0,
+            "row_hook": 0,
             "aux_hook": 0,
             "alias_hook": 0,
         }
@@ -1837,6 +1847,9 @@ class BiosEmulator:
         # what it held is put back when the row returns
         self.dram_hook, self.dram_saved = None, None
         self.row_aliased = 0  # end of DRAM row 0 while the RAM is seen again in it (0: off)
+        # bytes written to it there, by RAM address, until the RAM itself is written; only for
+        # ALi hosts, whose sizing writes the same cell through several of its addresses
+        self.row_hook, self.alias_writes = None, {}
         host = self.pci_devices.get((0, 0))
         self.row_shift = (
             ROW_SIZED_HOSTS.get(int.from_bytes(bytes(host[2:4]), "little")) if host else None
@@ -1930,9 +1943,10 @@ class BiosEmulator:
         self.um8498_phase, self.um8498_index, self.um8498_regs = 0, 0, bytearray(256)
         self.scat = False  # C&T F82C235 registers behind 22h/23h (set by chips_setup)
         self.serverworks = False  # host register 73h as shadow control (set by ami7_setup)
-        # the flash's other 128 KB (set by acer_setup), its bank register: _flash_bank
-        self.flash_low, self.flash_upper = b"", True
-        self.flash_sio_open, self.flash_sio_index = 0, 0
+        # 256 KB flash chips with A17 on a general purpose output (set by acer_setup), and the
+        # Super I/O's index and data register for that: see _flash_bank
+        self.acer_flash, self.sio_gp_index, self.sio_gp1 = False, 0, 0
+        self.piix4_gpo0_low = False
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
         chip = HP_CHIP.search(rom)
         self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
@@ -2048,7 +2062,7 @@ class BiosEmulator:
             and _named(named, 0x10B9, 0x7101)
             and _named(named, 0x10B9, 0x1533)
         ):
-            self.pci_devices[(17, 0)] = _config(0x10B9, 0x7101, 0x068000)
+            self.pci_devices[(17, 0)] = pci_config(0x10B9, 0x7101, 0x068000)
             self.chip_smbus = "m7101"
         self.sis_cleared_reads = -1  # reads since the SiS status was cleared (-1: not cleared)
         if self.chip_smbus:
@@ -2057,27 +2071,33 @@ class BiosEmulator:
             # SiS 645-era hosts: the top of memory in 8Eh-8Fh (MB x 16), which AMIBIOS 7 reads
             # back after its sizing (ASUS P4S55FX: 0 made its log2 loop at F000:1AD7 endless)
             self.pci_devices[(0, 0)][0x8E:0x90] = (ram_mb << 4).to_bytes(2, "little")
-        # ALi M1541 (Aladdin V) and M1531 (Aladdin IV, M1531B datasheet 1531DSB1): shadow
-        # RAM per 16 KB in 56h-59h (M1531: 4Ch-4Fh), DRAM rows in 60h-6Fh
+        # ALi M1541 (Aladdin V), M1531 (Aladdin IV, M1531B datasheet 1531DSB1) and M1521
+        # (Aladdin III, datasheet of 11/96): shadow RAM per 16 KB in 56h-59h (M1531, M1521:
+        # 4Ch-4Fh), DRAM rows in 60h-6Fh
         aladdin_host = bytes(self.pci_devices.get((0, 0), b"")[0:4])
         self.aladdin = aladdin_host in (
             b"\xb9\x10\x41\x15",
             b"\xb9\x10\x31\x15",
+            b"\xb9\x10\x21\x15",
             b"\xb9\x10\x21\x16",
             b"\xb9\x10\x61\x15",
         )
         self.aladdin_pro = aladdin_host == b"\xb9\x10\x21\x16"  # (M1621: shadow in 84h-87h)
-        self.aladdin_shadow = 0x4C if aladdin_host == b"\xb9\x10\x31\x15" else 0x56
+        self.aladdin_shadow = 0x4C if aladdin_host[2:] in (b"\x31\x15", b"\x21\x15") else 0x56
         self.m7101_acpi = bytearray(64)  # (the M7101's ACPI ports: _m7101_acpi_offset)
         # the M1561's graphics at bus 1, 0.0: POST writes to its registers through the base in
         # 14h without looking whether it is there (its IDs are not documented: left 0)
         self.artx_vga: bytearray | None = None
         if aladdin_host == b"\xb9\x10\x61\x15":
-            self.artx_vga = _config(0, 0, 0x030000)
+            self.artx_vga = pci_config(0, 0, 0x030000)
             self.artx_vga[0x14:0x18] = (0xF9000000).to_bytes(4, "little")
         if self.aladdin:
             self.chip_smbus, self.m7101_key = "m7101", (3, 0)
             self.pam_valid, self.pam_base = True, 0x100
+            if self.artx_vga is None:
+                self.uc.hook_add(
+                    UC_HOOK_MEM_WRITE, self._alias_write, None, self.ram_top, 0xFFEFFFFF
+                )
             # the VGA ROM points INT 10h into itself (Gateway's AMIBIOS 6 takes an INT 10h
             # still in F000 for no VGA BIOS, finds a monochrome card in the RAM at B0000 and
             # draws its setup there in mode 7)
@@ -2416,6 +2436,10 @@ class BiosEmulator:
                 0,
                 self.ram_top - 1,
             )
+        elif name == "row_hook" and self.row_aliased:
+            self.row_hook = self.uc.hook_add(
+                UC_HOOK_MEM_WRITE, self._row_write, self.hook_generation["row_hook"], 0, 0x3FFF
+            )
         else:
             return
         # code translated before (e.g. a wait loop) does not call a new hook: translate again
@@ -2689,30 +2713,30 @@ class BiosEmulator:
         pam = [bits(value >> 4) << 4, 0, 0, 0, 0, low, low]
         self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
 
-    def _flash_bank(self, port: int, value: int) -> None:
-        """Acer V65 (not V62, whose POST runs on from this ROM: acer_setup tries without first):
-        register 3 bit 7 of the Super I/O (3F0h/3F1h, opened by 55h 55h, closed by
-        AAh) drives a flash address line: clear shows the lower 128 KB at E0000-FFFFF, where
-        POST unpacks the setup from. Read off POST's own sequence, the chip is not named."""
-        if port == 0x3F0:
-            if value == 0x55:
-                self.flash_sio_open += 1
-            elif value == 0xAA:
-                self.flash_sio_open = 0
-            else:
-                self.flash_sio_index = value
+    def _flash_bank(self) -> None:
+        """Which parts of a 256 KB flash E0000-FFFFF shows, by its address lines A17/A16.
+        ALi M1533/M1543 6Dh bits 1-0 for E0000-EFFFF: 00 (reset) 1/0, 01 0/1, 1x 0/0 (r01-f1f2's
+        POST copies the code for F000:C000 from 01). acer_flash: a general purpose output turns
+        A17 over for both, POST unpacks the setup from F000:0000 that way: the M7101's GPO 19
+        (C2h bit 3, the pin that is also BIOSA17; 58r1f3), GP16 of SMSC's FDC37C93x Super I/O
+        (register 1 bit 6 behind EAh/EBh; acr33000, Acer V65), or the PIIX4's GPO 0, high
+        after a reset (fts-d1153)."""
+        e000, a17 = 0x20000, bool(self.sio_gp1 & 0x40) or self.piix4_gpo0_low
+        for cfg in self.pci_devices.values():
+            if cfg[0:4] in (b"\xb9\x10\x33\x15", b"\xb9\x10\x43\x15"):
+                e000 = (0x20000, 0x10000, 0, 0)[cfg[0x6D] & 3]
+            elif cfg[0:4] == b"\xb9\x10\x01\x71" and self.acer_flash:
+                a17 = a17 or bool(cfg[0xC2] & 8)
+        f000 = 0x30000
+        if a17:
+            e000, f000 = e000 ^ 0x20000, f000 ^ 0x20000
+        rom = self.acc_rom
+        shown = rom[e000 : e000 + 0x10000] + rom[f000 : f000 + 0x10000]
+        if self.rom_view[0x20000:] == shown:
             return
-        upper = bool(value & 0x80)
-        if self.flash_sio_open < 2 or self.flash_sio_index != 3 or upper == self.flash_upper:
-            return
-        self.flash_upper = upper
-        shown, self.flash_low = self.flash_low, self.rom_view[0x20000:]
-        self.rom_view = self.rom_view[:0x20000] + shown
-        for block in range(8, 16):
-            if not self._reads_ram(block):
-                at = block * 0x4000
-                self.uc.mem_write(SHADOW_BASE + at, self.rom_view[at : at + 0x4000])
-        _flush_tb(self.uc)
+        view = self.rom_view[:0x20000] + shown
+        self._shadow_change(lambda: setattr(self, "rom_view", view))
+        self.rom_dirty.update(range(8, 16))
 
     def _hp_write(self, value: int) -> None:
         """A register of HP's chip: they read back. 12h bit 6 (Vectra XM 5/xxx) or bit 7 (Vectra
@@ -2888,6 +2912,7 @@ class BiosEmulator:
             # in the ROM there after POST used that space as RAM, see phoenix_setup)
             socket = self.protect_socket if b >= 12 else self.protect_e000 and b >= 8
             writable = (fallback and not socket) or (self._pam_bits(b) & 3 == 3)
+            writable = writable or (self.smram_at_d000 and 4 <= b < 8)
             if self.protected[b] == (not writable):
                 continue
             self.uc.mem_protect(
@@ -3104,6 +3129,9 @@ class BiosEmulator:
 
     def _pci_write_config(self, port: int, size: int, value: int) -> None:
         reg = (self.pci_addr & 0xFC) + (port - 0xCFC)
+        if self.pci_addr >> 16 == 0x8000:
+            slot = self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7
+            self.pci_written.setdefault(slot, set()).update(range(reg, reg + size))
         cfg = self._pci_config()
         if cfg is not None:
             device = int.from_bytes(bytes(cfg[2:4]), "little")
@@ -3168,6 +3196,19 @@ class BiosEmulator:
                 # set for A0000-BFFFF (P4S61's POST opens it so for its handler at B8000)
                 smram = 0x6A
                 is_open = cfg[0x6A] >> 4 == 0xF
+            elif self.aladdin_pro and key == (0, 0) and reg <= 0x83 < reg + size:
+                # M1621: A0000-BFFFF read (bit 7) and write (6) from DRAM, open (5-4: 01) to
+                # code outside SMM (v80m2f1's SMM handler went onto the text screen)
+                smram, is_open = 0x83, cfg[0x83] & 0xF0 == 0xD0
+            elif self.aladdin_shadow == 0x4C and key == (0, 0) and reg <= 0x48 < reg + size:
+                # M1521/M1531: SMRAM on (bit 0) and open to code outside SMM (1), seen at
+                # A0000-BFFFF (3-2: 01) or its B0000 half at D0000 (00)
+                region = cfg[0x48] & 0x0F
+                smram, is_open = 0x48, region == 7
+                if (region == 3) != self.smram_at_d000:
+                    self.smram_at_d000 = not self.smram_at_d000
+                    self.smram_d000_pending = not self.smram_d000_pending
+                    self.uc.emu_stop()
             else:
                 is_open = smram is not None and bool(cfg[smram] & 0x40)
             if smram is not None and reg <= smram < reg + size and is_open != self.smram_open:
@@ -3202,6 +3243,14 @@ class BiosEmulator:
                 cfg[0x46] &= 0x3F
                 self.stopped_reason = "reset"
                 raise Stop()
+            if (
+                device in (0x1533, 0x1543)
+                and reg <= 0x6D < reg + size
+                and len(self.acc_rom) == 0x40000
+            ):
+                self._flash_bank()
+            if self.acer_flash and device == 0x7101 and reg <= 0xC2 < reg + size:
+                self._flash_bank()
             chip_bar = CHIP_SMBUS_BAR.get(key) if self.chip_smbus else None
             if chip_bar is not None and chip_bar <= reg + size - 1 and reg <= chip_bar + 1:
                 for i in range(size):
@@ -3272,14 +3321,21 @@ class BiosEmulator:
                 aladdin = self._aladdin_pam(host, base)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(aladdin)))
             if reg <= 0x61 and 0x60 < reg + size:
-                # row 0's last MB (61h bits 3-0 and 60h: A31-A20); off where 61h bits 7-6 are
+                # row 0's last MB (61h bits 3-0 and 60h: A31-A20; the M1531's and M1521's own
+                # value is the MB after it, 0 with the row off); off where 61h bits 7-6 are
                 # 00 on FPM/EDO DRAM (bits 5-4 00/01). The RAM is all in row 0, which AMI's
                 # boot block sizes at address 0 with the other rows off, and whose size it
                 # finds where the RAM is seen again (5aa-i-f7b)
-                on = bool(host[0x61] & 0xE0)
-                top = (((host[0x61] & 0x0F) << 8 | host[0x60]) + 1) << 20
+                last = host[2:4] == b"\x41\x15"
+                top = (((host[0x61] & 0x0F) << 8 | host[0x60]) + last) << 20
+                on = bool(host[0x61] & 0xE0) and top > 0
                 self._dram_row0(on)
                 self.row_aliased = top if on and top > self.ram_top else 0
+                self.alias_writes.clear()
+                if self.row_aliased and self.row_hook is None:
+                    self._want_hook("row_hook")
+                elif not self.row_aliased and self.row_hook is not None:
+                    self._park("row_hook")
             return
         if self.via_shadow:
             if reg <= 0x63 and 0x61 < reg + size and not self.pam_valid:
@@ -3819,6 +3875,12 @@ class BiosEmulator:
             # a 16 MB bank (the pattern from address 0 at +32 MB, not at +16 MB)
             uc.mem_write(addr, bytes(uc.mem_read(addr - 2 * self.ram_top, size)))
             return
+        if self.alias_writes and self.row_aliased and addr + size <= self.row_aliased:
+            ram = uc.mem_read(addr % self.ram_top, size)
+            for i in range(size):
+                ram[i] = self.alias_writes.get(addr % self.ram_top + i, ram[i])
+            uc.mem_write(addr, bytes(ram))
+            return
         if self.row_aliased and addr + size <= self.row_aliased:
             # within DRAM row 0 (430FX/HX/VX/TX) the RAM is seen again every ram_top bytes, as
             # DIMMs with fewer address lines than the row is set for are: AMI finds its size so
@@ -3851,6 +3913,24 @@ class BiosEmulator:
         if addr >= 0xF8000000:  # (also kept: the OptiPlex 780 boot block keeps status
             return  # words and a descriptor table at F8xxxxxxh)
         uc.mem_write(addr, b"\xff" * size)  # whatever was written there is gone
+
+    def _alias_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
+    ) -> None:
+        """A write above the RAM but within DRAM row 0, where the RAM is seen again: kept beside
+        it for reads up there (writing the RAM itself from this hook is not safe)."""
+        if self.row_aliased and addr + size <= self.row_aliased:
+            for i in range(size):
+                self.alias_writes[(addr + i) % self.ram_top] = value >> 8 * i & 0xFF
+
+    def _row_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, generation: int
+    ) -> None:
+        """A write to the RAM itself (its start, where the sizing tests): newer than what was
+        written through the addresses above."""
+        if self.alias_writes and generation == self.hook_generation["row_hook"]:
+            for i in range(size):
+                self.alias_writes.pop(addr + i, None)
 
     def _apic_smi(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -5807,11 +5887,14 @@ class BiosEmulator:
             else:
                 self._hp_write(value & 0xFF)
             return
+        if self.acer_flash and port == 0xEA:
+            self.sio_gp_index = value & 0xFF
+        elif self.acer_flash and port == 0xEB and self.sio_gp_index == 1:
+            self.sio_gp1 = value & 0xFF
+            self._flash_bank()
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return
-        if self.flash_low and port in (0x3F0, 0x3F1):
-            self._flash_bank(port, value & 0xFF)
         if port in (0x3F0, 0x3F1) and size == 1 and self._ali_sio_write(port, value & 0xFF):
             return
         if port in (0xC92, 0xCA1) and size == 1 and not self.pci_devices:
@@ -5931,6 +6014,9 @@ class BiosEmulator:
                         # a PIIX4's output pins (GPOREG), kept over a reset: MSI MS-6119 sets
                         # the CPU ratio there, resets and reads it back
                         self.pm_regs[pm + i] = b
+                        if pm + i == 0x34 and self.acer_flash:
+                            self.piix4_gpo0_low = not b & 1
+                            self._flash_bank()
                     elif pm + i in PM_STATUS:
                         self.pm_regs[pm + i] &= ~b & 0xFF
                     elif pm + i in (0x2C, 0x2D) and self._ich2_gpe1():
@@ -6349,6 +6435,7 @@ class BiosEmulator:
                 "irq_hook",
                 "irq0_hook",
                 "dram_hook",
+                "row_hook",
                 "aux_hook",
                 "ali_alias_hook",
                 "alias_hook",
@@ -6371,6 +6458,7 @@ class BiosEmulator:
         self._retire("irq_hook")
         self._retire("irq0_hook")
         self._retire("dram_hook")
+        self._retire("row_hook")
         self._retire("alias_hook")
         self._remove_retired_hooks()
         self._set_a20(state["a20"])
@@ -6850,6 +6938,17 @@ class BiosEmulator:
                     for at, _before, data in self.smram_early:
                         self.uc.mem_write(at, data)
                     self.smram_early = []
+                    _flush_tb(self.uc)
+                    if not self.stopped_reason:  # stopped only for this: go on from here
+                        remaining -= 1000
+                        pc = self._code_address()
+                        continue
+                if self.smram_d000_pending:
+                    self.smram_d000_pending = False
+                    view = bytes(self.uc.mem_read(0xD0000, 0x10000))
+                    self.uc.mem_write(0xD0000, self.smram_hidden[0x10000:])
+                    self.smram_hidden = self.smram_hidden[:0x10000] + view
+                    self._protect()
                     _flush_tb(self.uc)
                     if not self.stopped_reason:  # stopped only for this: go on from here
                         remaining -= 1000
