@@ -54,14 +54,16 @@ def is_intel_express(rom: bytes) -> bool:
 
 
 class Flash:
-    """The flash chip's command set over C0000h-FFFFFh: after a program or erase and 70h (read
-    status) the next read of that address answers 80h (ready). The command sequence, not the
-    byte value, says what a write is (a programmed byte may be 20h)."""
+    """The flash chip's command set over C0000h-FFFFFh and below 4 GB (Dell's OptiPlex 560/L
+    writes its Plug and Play data there): after a program or erase and 70h (read status) the
+    next read of that address answers 80h (ready). The command sequence, not the byte value,
+    says what a write is (a programmed byte may be 20h)."""
 
     def __init__(self, emu: bios_emu.BiosEmulator):
         self.cmd: dict[int, str] = {}
         self.hook = None
         emu.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, None, 0xC0000, 0xFFFFF)
+        emu.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, None, 0xFFF00000, 0xFFFFFFFF)
 
     def write(self, uc, _access, addr, size, value, _user) -> None:  # type: ignore[no-untyped-def]
         if size != 1:
@@ -141,9 +143,33 @@ class IntelExpressSetup:
     def __init__(self, rom: bytes):
         if not is_intel_express(rom):
             raise ValueError("not Intel's Express BIOS of 1995-97")
+        emu, pressed = self._post(rom, ami_setup.default_cmos())
+        if not pressed and emu.stopped_reason.startswith("booting"):
+            # (no error to stop at and no prompt, Classic R and OptiPlex 560/L: with a clock
+            # that is not set POST stops at the error, "Press <F1> for Setup")
+            cmos = bytearray(ami_setup.default_cmos())
+            hours, cmos[0x04] = cmos[0x04], 0xFF
+            emu, pressed = self._post(rom, bytes(cmos), hours)
+        main = current_screen(emu)
+        graphics = emu.video_mode in bios_emu.PLANAR_MODES  # (680MB, in its setup's key wait)
+        text = main.text()
+        if not pressed or not (
+            graphics or text.lstrip().startswith(MENUS[0]) or DELL_PAGES.search(text)
+        ):
+            raise ValueError(
+                f"the Intel Express setup did not start (stopped: {emu.stopped_reason})"
+            )
+        self.emu, self.main = emu, main
+
+    @staticmethod
+    def _post(
+        rom: bytes, cmos: bytes, hours: int | None = None
+    ) -> tuple[bios_emu.BiosEmulator, bool]:
+        """POST up to the setup's own key wait, F1 pressed at its prompt (and the clock's hours
+        set): (emulator, whether F1 was pressed)."""
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=bios_emu.TIMER_SLICE,
             timer_irq=True,
         )
@@ -169,19 +195,12 @@ class IntelExpressSetup:
                 emu.uc.reg_write(UC_X86_REG_EFLAGS, flags | 0x200)  # (so IRQ 1 is taken)
                 emu.press_keys(F1, paced=True)
                 pressed = True
+                if hours is not None:
+                    emu.cmos[0x04] = hours
             elif reason not in ("", "instruction limit reached", "waiting for a key"):
                 break
             screen = emu.resume()
-        main = current_screen(emu)
-        graphics = emu.video_mode in bios_emu.PLANAR_MODES  # (680MB, in its setup's key wait)
-        text = main.text()
-        if not pressed or not (
-            graphics or text.lstrip().startswith(MENUS[0]) or DELL_PAGES.search(text)
-        ):
-            raise ValueError(
-                f"the Intel Express setup did not start (stopped: {emu.stopped_reason})"
-            )
-        self.emu, self.main = emu, main
+        return emu, pressed
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(menu, screen, stop reason)] for the menus of the bar, Right after Right."""

@@ -1902,6 +1902,99 @@ NX430 = bytes.fromhex("ba08c0ec0ac07406bafa0c")  # (Dell OptiPlex 560/L)
 NX430_EL = bytes.fromhex("ba54c0b004eeb250ec24fbee0f09ba52c0ec0c8a24daee")  # (PowerEdge EL)
 
 
+@pytest.mark.parametrize(
+    "mark, devices",
+    [
+        (EX420, {(5, 0): 0x0486}),
+        (GX450, {(20, 0): 0x84C5, (25, 0): 0x84C4, (14, 0): 0x0484}),
+        (NX430, {(0, 0): 0x04A3, (2, 0): 0x0484}),
+        (NX430_EL, {(0, 0): 0x04A3, (2, 0): 0x0484}),
+    ],
+)
+def test_an_intel_chipset_told_by_its_boot_blocks_accesses(mark: bytes, devices: dict) -> None:
+    emu = bios_emu.BiosEmulator(marked(mark))
+    assert {k: struct.unpack("<HH", c[0:4]) for k, c in emu.pci_devices.items()} == {
+        k: (0x8086, device_id) for k, device_id in devices.items()
+    }
+
+
+def test_dells_440gx_board_is_told_by_the_piix4s_smbus_function() -> None:
+    emu = bios_emu.BiosEmulator(marked(bios_emu.BX_BOOT_ACCESS))
+    assert emu.pci_devices[(7, 3)][0:4] == struct.pack("<HH", 0x8086, 0x7113)
+    # (WorkStation 400, a 440FX board, reads the host's 54h-57h just so)
+    other = marked(bytes.fromhex("66b854000080baf80c66efbaff0cec24f8"))
+    assert (7, 3) not in bios_emu.BiosEmulator(other).pci_devices
+
+
+@pytest.mark.parametrize("mark, address", [(EX420, 0x80002858), (GX450, 0x8000A058)])
+def test_shadow_ram_of_a_host_that_is_not_device_0(mark: bytes, address: int) -> None:
+    emu = bios_emu.BiosEmulator(marked(mark))
+    emu.pci_addr = address
+    emu._pci_write(0xCFD, 1, 0x70)  # 59h: F0000-FFFFF read and written, and the cache
+    emu._apply_shadow()
+    assert emu.pam[0] == 0x30
+
+
+def test_the_430nx_has_cache_bits_beside_its_shadow_bits() -> None:
+    emu = bios_emu.BiosEmulator(marked(NX430))
+    emu.pci_addr = 0x80000058
+    emu._pci_write(0xCFD, 1, 0x70)
+    assert emu.pam_valid and emu.pam[0] & 0x33 == 0x30
+
+
+def test_a_hard_reset_takes_over_the_450gxs_configuration() -> None:
+    emu = bios_emu.BiosEmulator(marked(GX450))
+    emu.cf9_resets_in_place = 4
+    bridge, memory_controller = emu.pci_devices[(25, 0)], emu.pci_devices[(20, 0)]
+    bridge[0xB0:0xB2] = b"\x34\x12"
+    memory_controller[0x59:0x60] = b"\x33" * 7
+    emu._out(emu.uc, 0xCF9, 1, 0x02, None)
+    emu._out(emu.uc, 0xCF9, 1, 0x06, None)
+    assert emu.cpu_reset_pending
+    assert bridge[0xB4:0xB6] == b"\x34\x12"
+    assert memory_controller[0x59:0x60] == b"\x03" + bytes(6)
+
+
+def test_the_450gxs_error_status_is_cleared_by_ones() -> None:
+    emu = bios_emu.BiosEmulator(marked(GX450))
+    emu.pci_devices[(20, 0)][0xC2] = 0x03
+    emu.pci_addr = 0x8000A0C0
+    emu._pci_write(0xCFE, 1, 0xFF)
+    assert emu.pci_devices[(20, 0)][0xC2] == 0x00
+
+
+def test_the_sios_bios_timer_counts_down_to_zero() -> None:
+    emu = bios_emu.BiosEmulator(marked(NX430))
+    emu._out(emu.uc, 0x78, 2, 0x100, None)
+    assert emu._in(emu.uc, 0x78, 2, None) != 0xC0  # (off after a reset)
+    emu.pci_addr = 0x80001080
+    emu._pci_write(0xCFC, 1, 0x79)
+    emu._out(emu.uc, 0x78, 2, 0x100, None)
+    assert [emu._in(emu.uc, 0x78, 2, None) for _ in range(5)] == [0xC0, 0x80, 0x40, 0, 0]
+
+
+def test_a_start_up_ipi_without_another_processor_is_an_error() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.uc.mem_map(0xFEE00000, 0x1000)
+    emu._apic_smi(emu.uc, 0, 0xFEE00300, 4, 0x000004B1, None)  # (to itself: accepted)
+    assert memory(emu, 0xFEE00280) == b"\x00"
+    emu._apic_smi(emu.uc, 0, 0xFEE00300, 4, 0x000C4500, None)  # INIT to all others
+    assert memory(emu, 0xFEE00280) == b"\x04"
+
+
+def test_a_piixs_bios_decode_is_set_by_a_hard_reset() -> None:
+    hints = struct.pack("<HHHH", 0x8086, 0x7100, 0x8086, 0x7110)  # 430TX, PIIX4
+    emu = bios_emu.BiosEmulator(rom(HALT), hints=hints)
+    isa = emu.pci_devices[(7, 0)]
+    assert isa[0x4E] == 0x03  # XBCS
+    emu.cf9_resets_in_place = 4
+    isa[0x4E] = 0xC7
+    emu._out(emu.uc, 0xCF9, 1, 0x04, None)  # (a soft reset keeps it)
+    assert isa[0x4E] == 0xC7
+    emu._out(emu.uc, 0xCF9, 1, 0x06, None)
+    assert isa[0x4E] == 0x03
+
+
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> list[bios_emu.BiosEmulator]:
     """The emulators a setup class starts, none of which runs: each shows nothing."""
@@ -1920,3 +2013,64 @@ def test_mylexs_post_cannot_write_to_its_rom(started: list) -> None:
     with pytest.raises(ValueError):
         mylex_setup.MylexSetup(marked(b"MYLEX", b"key to run SETUP", b"SHADOW"))
     assert all(started[0].protected[12:])
+
+
+def test_dells_setups_are_told_apart() -> None:
+    dell, version = bios_emu.DELL_MARK, b"Phoenix ROM BIOS PLUS Version 1.10"
+    assert dell_setup.is_dell_phoenix(marked(dell, version))
+    assert dell_setup.is_dell_phoenix(marked(dell, bios_emu.BX_BOOT_ACCESS))  # (packed)
+    paged = marked(dell, version, b"Alt-P next")  # (PowerEdge EL 5133)
+    assert not dell_setup.is_dell_phoenix(paged) and dell_setup.is_dell_paged(paged)
+
+
+def test_dells_paged_setup_takes_f2_at_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def shown(text_shown: bytes) -> Screen:
+        out = Screen()
+        out.write(0, 0, text_shown, 0x07)
+        return out
+
+    typed: list[list[int]] = []
+    later = [shown(b"F2 to run the setup utility"), shown(b"Page 1 of 2")]
+
+    class Emulator(types.SimpleNamespace):
+        def __init__(self, *_args: object, **_options: object) -> None:
+            super().__init__(stopped_reason="waiting for a key")
+
+        def press_keys(self, keys: list[int], **_options: object) -> None:
+            typed.append(keys)
+
+        def run(self, *_args: int) -> Screen:
+            return shown(b"16384K Extended Memory")
+
+        def resume(self) -> Screen:
+            return later.pop(0)
+
+    monkeypatch.setattr(bios_emu, "BiosEmulator", Emulator)
+    assert dell_setup.DellPagedSetup(marked(b"Alt-P next")).pages == 2
+    assert typed == [dell_setup.CTRL_ALT_ENTER, dell_setup.F2]
+
+
+def test_an_express_bios_without_a_prompt_runs_again_with_its_clock_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs = []
+
+    def post(_rom: bytes, cmos: bytes, hours: int | None = None) -> tuple:
+        runs.append((cmos[0x04], hours))
+        reason = "waiting for a key" if hours is not None else "booting (INT 19h)"
+        return types.SimpleNamespace(stopped_reason=reason, video_mode=3), hours is not None
+
+    menu = Screen()
+    menu.write(0, 0, intelexp_setup.MENUS[0].encode(), 0x07)
+    monkeypatch.setattr(intelexp_setup.IntelExpressSetup, "_post", staticmethod(post))
+    monkeypatch.setattr(intelexp_setup, "current_screen", lambda emu: menu)
+    intelexp_setup.IntelExpressSetup(marked(intelexp_setup.SIGNATURE))
+    hours = ami_setup.default_cmos()[0x04]
+    assert runs == [(hours, None), (0xFF, hours)]
+
+
+def test_the_express_flash_answers_below_4_gb_too() -> None:
+    hooks: list[tuple[int, int]] = []
+    uc = types.SimpleNamespace(hook_add=lambda _k, _f, _user, *span: hooks.append(span))
+    intelexp_setup.Flash(types.SimpleNamespace(uc=uc))  # type: ignore[arg-type]
+    assert hooks == [(0xC0000, 0xFFFFF), (0xFFF00000, 0xFFFFFFFF)]

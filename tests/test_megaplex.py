@@ -77,3 +77,17 @@ def test_a_450nxs_attribute_registers_switch_the_shadow_ram() -> None:
         assert bytes(emu.uc.mem_read(0xF1234, 1)) == shows
         if value and shows == image:
             emu.uc.mem_write(0xF1234, b"\x5a")
+
+
+def test_the_ap450gx_has_its_expanders_on_the_same_controller() -> None:
+    ports = megaplex.ap450gx_bus()
+    bus = ports[0xCA0]
+    assert isinstance(bus, megaplex.Pcf8584) and ports[0xCA1] is bus
+    assert set(bus.devices) == {0x20, 0x21, 0x38, 0x39}
+
+
+def test_a_processor_cards_pins_change_while_pin_7_is_held_low() -> None:
+    card = megaplex.SlotCard(0xB0, 0x61)
+    assert card.read() == 0xB0
+    card.write(0x7F)
+    assert card.read() == 0x61

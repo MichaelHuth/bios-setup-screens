@@ -27,6 +27,7 @@ F2 = [0x3C, 0xBC]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 ENTER = [0x1C, 0x9C]
 IN_SETUP = "to select"
+ERROR_PROMPT = "F2 to run the setup utility"
 WAITING = ("waiting for a key", "polling the keyboard")
 SCROLLBAR = "▲▼█░"
 MAX_ENTRIES = 60
@@ -34,11 +35,14 @@ HOST_440FX = 0x1237
 CTRL_ALT_ENTER = [0x1D, 0x38, 0x1C, 0x9C, 0xB8, 0x9D]
 ALT_P = [0x38, 0x19, 0x99, 0xB8]
 PAGED_PROMPT = "for System Setup"
+ALT_P_HELP = b"Alt-P next"  # in the paged setup's help line, where it is not packed
 PAGES = re.compile(r"Page 1 of (\d+)")
 
 
 def is_dell_phoenix(rom: bytes) -> bool:
-    return b"Phoenix ROM BIOS PLUS Version 1.10" in rom and bios_emu.DELL_MARK in rom
+    """(WorkStation 610 has the version string packed, as the paged ones, but this setup)"""
+    whole = b"Phoenix ROM BIOS PLUS Version 1.10" in rom or bios_emu.BX_BOOT_ACCESS in rom
+    return whole and bios_emu.DELL_MARK in rom and ALT_P_HELP not in rom
 
 
 def list_rows(screen: Screen) -> list[str]:
@@ -55,7 +59,8 @@ def list_rows(screen: Screen) -> list[str]:
 
 def is_dell_paged(rom: bytes) -> bool:
     """The older PLUS images (WorkStation 400 of 1997): the version string lies in the BIOS's
-    packed text, with the packer's control bytes in it, so only its first words are whole."""
+    packed text, with the packer's control bytes in it, so only its first words are whole.
+    (PowerEdge EL of 1996: nothing packed)"""
     at = rom.find(b"Phoenix ROM BIOS")
     return bios_emu.DELL_MARK in rom and at >= 0 and b"PLUS" in rom[at + 16 : at + 24]
 
@@ -65,23 +70,29 @@ class DellPagedSetup:
     at POST's prompt starts it; the board's 440FX is named nowhere in the packed code."""
 
     def __init__(self, rom: bytes):
+        plain = ALT_P_HELP in rom
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
             max_instructions=900_000_000,
             timer_irq=True,
-            ram_mb=64,
-            host_id=HOST_440FX,
+            ram_mb=16 if plain else 64,
+            host_id=0 if plain else HOST_440FX,
         )
         emu.kbc_reset_in_place = True
         emu.max_seconds = 200
+        if plain:  # (no prompt: POST takes the keys from the memory test on)
+            emu.press_keys(CTRL_ALT_ENTER, when_text="Extended Memory")
         screen = emu.run(0xF000, 0xFFF0)
-        if PAGED_PROMPT not in screen.text():
+        if PAGED_PROMPT in screen.text():
+            emu.press_keys(CTRL_ALT_ENTER, paced=True)
+        elif not plain:
             raise ValueError(f"the Dell System Setup did not start (stopped: {emu.stopped_reason})")
-        emu.press_keys(CTRL_ALT_ENTER, paced=True)
         for _ in range(40):
             if PAGES.search(screen.text()) or emu.stopped_reason not in WAITING:
                 break
+            if ERROR_PROMPT in screen.text():
+                emu.press_keys(F2, paced=True)
             screen = emu.resume()
         if (pages := PAGES.search(screen.text())) is None:
             raise ValueError(f"the Dell System Setup did not start (stopped: {emu.stopped_reason})")
@@ -112,6 +123,10 @@ class DellSetup:
             ram_mb=64,
         )
         emu.kbc_reset_in_place = True  # (the shutdown test resets the CPU)
+        emu.cf9_resets_in_place = 4  # (WorkStation 610: a hard reset in the boot block)
+        # PM1 status bit 8, the power button: the WorkStation 610 switches itself off again
+        # when it is not the reason of the power-up
+        emu.pm_regs[1] |= 0x01
         emu.dell_nvram = True  # (the service and asset tags: empty)
         # a Pentium 4 board looks the processor up by its signature and its L2 cache by
         # CPUID 2: a Northwood (Unicorn's own: "Intel Unknown Processor", "unknown")
@@ -124,6 +139,8 @@ class DellSetup:
         for _ in range(40):
             if emu.stopped_reason not in WAITING or IN_SETUP in screen.text():
                 break
+            if ERROR_PROMPT in screen.text() and emu.stopped_reason == WAITING[0]:
+                emu.press_keys(F2)
             screen = emu.resume()
         if IN_SETUP not in screen.text():
             raise ValueError(f"the Dell System Setup did not start (stopped: {emu.stopped_reason})")

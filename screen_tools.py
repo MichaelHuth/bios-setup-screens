@@ -2710,8 +2710,8 @@ def _dell_paged_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result = _mr_screens(path, rom, pages, screens)
     result["bios"] = (
         "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1997, Dell's own text-mode System Setup "
-        "in pages), captured by running the whole image in an x86 emulator with a 440FX "
-        "host bridge (Ctrl-Alt-Enter at POST's prompt; Alt-P for the next page)"
+        "in pages), captured by running the whole image in an x86 emulator (Ctrl-Alt-Enter "
+        "at POST's prompt, or F2 at its error; Alt-P for the next page)"
     )
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, "

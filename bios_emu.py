@@ -219,6 +219,8 @@ SELF_CLEARING = {
     0x2500: {0x96: 0x80},
     0x2530: {0x96: 0x80, 0x88: 0x20},  # (RICM, see rdram; RDPS POOLINIT)
     **dict.fromkeys((0x7120, 0x7122, 0x7124), {0x96: 0x80}),  # (the 810's too: _pci_write)
+    0x84C5: dict.fromkeys((0xC2, 0xC3, 0xC6, 0xC7), 0xFF),  # (450GX: errors, cleared by a 1)
+    0x84C4: dict.fromkeys((0x71, 0xC4, 0xC5, 0xC6, 0xC7), 0xFF),
     0x0009: {0x7B: 0x08},  # (ServerWorks CNB20LE: polled after writing 01h/0Ah, der4231)
 }  # (AMD-751: 5Ah bit 7 starts
 # the SDRAM mode register set)
@@ -575,6 +577,33 @@ BOOT_ACCESS: dict[bytes, int | str] = {
     bytes.fromhex("66b850800080"): "umc",
     bytes.fromhex("66b8a0900080"): "umc",
     bytes.fromhex("660d00280080"): 0x0496,  # device 5: SiS 85C496
+    # (Intel's Express BIOS packs all but its boot block; mov eax,80002850h and mov
+    # ebx,8000A060h: device 5 register 50h, device 20 register 60h)
+    bytes.fromhex("66b850280080"): "420EX",
+    bytes.fromhex("66bb60a00080"): "450GX",
+    # (the host's revision read through mechanism #2, port C008h, and CFAh cleared: Dell
+    # OptiPlex 560/L)
+    bytes.fromhex("ba08c0ec0ac07406bafa0c"): "430NX",
+    # (its cache and memory registers 54h, 50h and 52h set through ports C0xxh: Dell
+    # PowerEdge EL 5133)
+    bytes.fromhex("ba54c0b004eeb250ec24fbee0f09ba52c0ec0c8a24daee"): "430NX",
+}
+# Dell's Workstation 610 (440GX and PIIX4), all but the boot block packed: "mov eax,80003BD0h",
+# the SMBus function of a PIIX4 at 7:3
+BX_BOOT_ACCESS = bytes.fromhex("66b8d03b0080")
+# the PIIX's XBCS (4Eh-4Fh) after a hard reset: Dell's boot block tells one by it
+PIIX_XBCS = {0x122E: 0x03, 0x7000: 0x03, 0x7110: 0x03}
+# the Intel chipsets of BOOT_ACCESS: (device, function, device ID, class, revision). Two have
+# the PAM registers (59h-5Fh) not in device 0: the 82420EX (one device for host and ISA bridge)
+# and the 450GX (its memory controller; the PCI bridge, 82454GX, and the SIO.A beside it)
+BOOT_CHIPSETS: dict[str, tuple[tuple[int, int, int, int, int], ...]] = {
+    "430NX": ((0, 0, 0x04A3, 0x060000, 0x11), (2, 0, 0x0484, 0x060100, 0x03)),
+    "420EX": ((5, 0, 0x0486, 0x060000, 0x01),),
+    "450GX": (
+        (20, 0, 0x84C5, 0x050000, 0x04),
+        (25, 0, 0x84C4, 0x060000, 0x04),
+        (14, 0, 0x0484, 0x060100, 0x88),
+    ),
 }
 
 
@@ -1072,6 +1101,9 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         # the partners below, a 440BX host (Supermicro S2DG2, a 440GX board whose AMI BIOS
         # addresses host and ISA bridge by number)
         found[(7, 0)] = (0x7110, 0x060100)
+    if BX_BOOT_ACCESS in rom and not any(_count(rom, i) for i in (0x7110, 0x7190, 0x71A0)):
+        # (another ID found is a stray one in packed code: 8086:122E)
+        found = {(7, 0): (0x7110, 0x060100), (7, 1): (0x7111, 0x010180)}
     if found.get((7, 0), (0,))[0] == 0x7110:  # PIIX4: its power management function, which
         found.setdefault((7, 3), (0x7113, 0x068000))  # BIOSes address by number, not by ID
     if set(found) <= {(0, 0), (7, 1)} and via_named and found.get((7, 1), (0x7111,))[0] == 0x7111:
@@ -1082,6 +1114,11 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         # has UMC's "or eax, 80008000h" in its boot block)
     for code, chipset in BOOT_ACCESS.items() if not found else ():
         if code in rom:
+            if chipset in BOOT_CHIPSETS:
+                return {
+                    (dev, fn): pci_config(0x8086, device_id, cls, rev)
+                    for dev, fn, device_id, cls, rev in BOOT_CHIPSETS[str(chipset)]
+                }
             return _umc_devices(rom) if isinstance(chipset, str) else _sis_devices(chipset)
     if found.get((2, 0), (0,))[0] in (0x0482, 0x0484) and found.get((0, 0), (0x04A3,))[0] != 0x04A3:
         del found[(2, 0)]  # (Neptune bridges named in another chipset's generic tables)
@@ -1097,6 +1134,7 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         cfg[8:12] = struct.pack("<I", cls << 8 | REVISIONS.get(device_id, 1))
         for reg, (_mask, fixed) in STRAPS.get(device_id, {}).items():
             cfg[reg] = fixed
+        cfg[0x4E] = PIIX_XBCS.get(device_id, cfg[0x4E])
         devices[(dev, fn)] = cfg
     for (dev, fn), cfg in devices.items():  # multi-function devices
         if fn == 0 and any(d == dev and f for d, f in devices):
@@ -1972,7 +2010,6 @@ class BiosEmulator:
         # Siemens Nixdorf's flash banks (FLASH_BANK_PORT, FLASH_BANK_PCI): the whole flash, the
         # bank seen, the registers of the chip at 26h/27h (its pins read high at first)
         self.bank_chip = FLASH_BANK_PORT in full_rom
-        self.i450 = bytes(self.pci_devices.get((0x14, 0), b"")[0:4]) == b"\x86\x80\xc5\x84"
         self.bank_flash = full_rom
         self.bank_shown = len(full_rom) // 0x20000 - 1
         self.bank_index, self.bank_regs = 0, bytearray(b"\xff" * 256)
@@ -2149,6 +2186,28 @@ class BiosEmulator:
             if len(full_rom) == 0x40000:
                 self.uc.mem_write(0xFFF80000, full_rom)
         self.board_chips: dict[int, BoardChip] = {}  # by their ports
+        # the device with the PAM registers and DRAM rows of a host that is not device 0
+        # (BOOT_CHIPSETS): its configuration address
+        self.far_host = next(
+            (
+                0x80000000 | dev << 11 | fn << 8
+                for (dev, fn), c in self.pci_devices.items()
+                if c[0:4] in (b"\x86\x80\x86\x04", b"\x86\x80\xc5\x84")
+            ),
+            0,
+        )
+        if self.far_host:
+            self.pci_used = True
+        if self.pci_devices.get((14, 0), b"")[0:4] == b"\x86\x80\x84\x04":  # (AP450GX, see there)
+            self.board_chips.update(megaplex.ap450gx_bus())
+        # the 82378/82379 SIO's BIOS timer: a 16-bit count at the I/O base in 80h-81h (78h
+        # after a reset, bit 0 enables it), 1 MHz down to 0, where it stays
+        self.sio_bridge = next(
+            (c for c in self.pci_devices.values() if c[0:4] == b"\x86\x80\x84\x04"), None
+        )
+        self.sio_timer = 0
+        if self.sio_bridge is not None:
+            self.sio_bridge[0x80] = 0x78
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
         if self.nx450:  # (its shadow registers: see _pci_write)
             self.pam_valid, self.pam_base = True, 0x100
@@ -3320,10 +3379,21 @@ class BiosEmulator:
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
             return
-        # PAM: only the host bridge (0:0.0; the 450KX/GX's memory controller at 0:14h)
-        if (self.pci_addr & 0x80FFFF00) != (0x8000A000 if self.i450 else 0x80000000):
+        if self.far_host and (self.pci_addr & 0x80FFFF00) == self.far_host and cfg is not None:
+            if reg <= 0x5F and 0x58 < reg + size:
+                # (bits 2-3 of a nibble: cacheable and, on the 82420EX, PCI: not of interest)
+                far = bytes(b & 0x33 for b in cfg[0x59:0x60])
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), far))
+            if reg <= 0x60 < reg + size and cfg[2:4] == b"\x86\x04":
+                # the 82420EX's row 0 in MB, sized at address 0 with the others off as well
+                self._dram_row0(cfg[0x60] != 0)
+                top = cfg[0x60] << 20
+                self.row_aliased = top if top > self.ram_top else 0
             return
-        host = self.pci_devices.get((0x14, 0) if self.i450 else (0, 0))
+        # PAM: only the host bridge (0:0.0)
+        if self.far_host or (self.pci_addr & 0x80FFFF00) != 0x80000000:
+            return
+        host = self.pci_devices.get((0, 0))
         if self.ali_shadow is not None and host is self.ali_shadow:
             if reg <= 0x4D and 0x4A < reg + size:
                 ali = self._ali_pam(self.ali_shadow)
@@ -3966,6 +4036,14 @@ class BiosEmulator:
         its handler has just been unpacked; it is patched (SMI_FLAG_WAIT) and run anew.
         Dell's wait (DELL_SMI_WAIT) is in the code running now: it is patched between two
         runs."""
+        if addr == 0xFEE00300 and value >> 8 & 7 in (5, 6):
+            # INIT or start-up to another processor (bits 18-19 = 3: to all others): none
+            # accepts it, which a P6 notes in its error status register (Dell Workstation
+            # 610 waits for that)
+            others = value >> 18 & 3
+            if others == 3 or others == 0 and uc.mem_read(0xFEE00313, 1)[0] & 0x0F:
+                uc.mem_write(0xFEE00280, b"\x04")
+            return
         if addr != 0xFEE00300 or value >> 8 & 7 != 2:
             return
         if DELL_SMI_WAIT.search(bytes(uc.mem_read(0, 0x100000))):
@@ -5145,9 +5223,18 @@ class BiosEmulator:
         self._smbus_write(dst, value)
         return True
 
+    def _sio_timer_port(self, port: int) -> bool:
+        """Whether the port is the SIO's BIOS timer (see sio_bridge), switched on."""
+        cfg = self.sio_bridge
+        return cfg is not None and bool(cfg[0x80] & 1) and port == cfg[0x81] << 8 | cfg[0x80] & 0xFC
+
     def _in(self, uc: Uc, port: int, size: int, _user: object) -> int:
         if port in self.io_reads:
             return self.io_reads[port]
+        if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):
+            # (64 us a read: Dell's OptiPlex 560/L waits seconds in steps of 128)
+            self.sio_timer = max(0, self.sio_timer - 0x40)
+            return self.sio_timer
         if port in self.board_chips:
             return self.board_chips[port].read(port)
         if self.bank_chip and port in (0x26, 0x27):
@@ -5919,6 +6006,9 @@ class BiosEmulator:
             return
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
+        if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):
+            self.sio_timer = value & 0xFFFF
+            return
         if port in self.board_chips:
             for i in range(size):  # (a word: index and data, or a 16-bit address)
                 if port + i in self.board_chips:
@@ -6082,6 +6172,16 @@ class BiosEmulator:
             if value & 4 and self.cf9_resets_in_place:
                 self.cf9_resets_in_place -= 1
                 self.reset_control = value & 0xFF
+                if value & 2 and (isa := self.pci_devices.get((7, 0))) is not None:
+                    isa[0x4E] = PIIX_XBCS.get(int.from_bytes(isa[2:4], "little"), isa[0x4E])
+                pb = self.pci_devices.get((25, 0))
+                if value & 2 and pb is not None and pb[0:4] == b"\x86\x80\xc4\x84":
+                    # 82454GX: a hard reset takes the configuration values set in B0h-B1h
+                    # over into the captured ones, B4h-B5h (AP450GX resets until they agree)
+                    pb[0xB4:0xB6] = pb[0xB0:0xB2]
+                    # and it ends the memory controller's shadowing: the boot block runs again
+                    self.pci_devices[20, 0][0x59:0x60] = b"\x03" + bytes(6)
+                    self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
                 self.cpu_reset_pending = True
                 if value & 2:  # a hard reset, of the 8042 too: a cold start for POST
                     self.kbc_command_byte &= ~0x04
@@ -6968,6 +7068,8 @@ class BiosEmulator:
                         hits.append(True)
                     break
                 if self.cpu_reset_pending:
+                    if self.shadow_before is not None:  # (the reset ended the shadowing)
+                        self._apply_shadow()
                     self._cpu_reset()
                     remaining -= 1000
                     pc = 0xFFFF0

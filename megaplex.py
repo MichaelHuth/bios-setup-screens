@@ -23,6 +23,18 @@ class Expander:
         return self.pins & self.latch
 
 
+class SlotCard(Expander):
+    """The one on an AP450GX processor card: its pins show something else while pin 7 is held
+    low."""
+
+    def __init__(self, pins: int, others: int):
+        super().__init__(pins)
+        self.others = others
+
+    def read(self) -> int:
+        return (self.pins if self.latch & 0x80 else self.others) & self.latch
+
+
 class Converter:
     """PCF8591: a control byte (bits 0-1 the channel, bit 2: the next one after each byte
     read), then the analog output's value; a byte read is the conversion before."""
@@ -163,6 +175,17 @@ def i2c_devices() -> dict[int, Chip]:
     chips[0x21], chips[0x22] = Expander(0x21), Expander(0xFC)
     chips |= {a: Converter(b"\x66\x66\x66\x66") for a in (0x48, 0x49)}  # the L2 caches' 2.0 V
     return chips | {a: Thermometer(38) for a in range(0x4A, 0x50)}
+
+
+def ap450gx_bus() -> dict[int, Chips]:
+    """The same controller of Intel's AP450GX server boards, at CA0h (S0) and CA1h (S1), with the
+    port expanders their POST writes before it sizes the memory (it stops where one is missing).
+    """
+    bus = Pcf8584({a: Expander() for a in (0x20, 0x21)})
+    # (read off POST's checks: pin 7 a card, pins 3-5 = 110 a frequency it supports, then pin 0
+    # the first processor, pins 5 and 6 its supplies; the second slot is empty)
+    bus.devices |= {0x38: SlotCard(0xB0, 0x61), 0x39: SlotCard(0x00, 0x00)}
+    return {0xCA0: bus, 0xCA1: bus}
 
 
 def monitoring() -> dict[int, Chips]:
