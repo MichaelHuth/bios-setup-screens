@@ -2007,6 +2007,16 @@ def test_the_wd76c10s_registers_are_open_while_unlocked() -> None:
     assert emu._in(emu.uc, 0x5872, 2, None) == 0xFFFF
 
 
+def test_a_read_of_port_efh_resets_the_cpu_on_a_scamp_board() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.kbc_reset_in_place = True
+    emu._in(emu.uc, 0xEF, 1, None)
+    assert not emu.cpu_reset_pending  # (no index written to ECh: another chipset)
+    emu._out(emu.uc, 0xEC, 1, 0x03, None)
+    emu._in(emu.uc, 0xEF, 1, None)
+    assert emu.cpu_reset_pending
+
+
 @pytest.fixture
 def started(monkeypatch: pytest.MonkeyPatch) -> list[bios_emu.BiosEmulator]:
     """The emulators a setup class starts, none of which runs: each shows nothing."""
@@ -2039,6 +2049,33 @@ def test_only_a_vga_bios_in_front_is_left_out() -> None:
     image = b"\x55\xaa\x40" + bytes(0xFFFD) + rom(HALT)
     assert bios_emu.without_own_vga(image) == b"\xff" * 0x8000 + image[0x8000:]
     assert bios_emu.without_own_vga(rom(HALT)) == rom(HALT)
+
+
+def test_philips_setup_is_asked_for_again_and_put_in_english(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image = marked(b"Philips ROM BIOS Version 2.71", b"Award Software", b"BIOS Version 3.0")
+    assert not award_emu_setup.is_early_award(image)
+    typed: list[list[int]] = []
+
+    def shown(self: bios_emu.BiosEmulator, *_args: int) -> Screen:
+        self.stopped_reason = "polling the keyboard"
+        texts = (b"RUN SETUP!", b"<F3> to enter SETUP", b"<F3> to enter SETUP", b"<F3> - Write")
+        turn = min(len(typed) + bool(turns), 3)
+        turns.append(turn)
+        screen = Screen()
+        screen.write(0, 0, texts[turn], 0x07)
+        return screen
+
+    turns: list[int] = []
+    monkeypatch.setattr(bios_emu.BiosEmulator, "run", shown)
+    monkeypatch.setattr(bios_emu.BiosEmulator, "resume", shown)
+    monkeypatch.setattr(
+        bios_emu.BiosEmulator, "press_keys", lambda self, keys, **_options: typed.append(keys)
+    )
+    prompt_setup.PromptSetup(image)
+    f3 = [0x3D, 0xBD]  # (its POST loses the first key)
+    assert typed == [f3, f3, prompt_setup.UP, prompt_setup.PLUS]
 
 
 def test_dells_setups_are_told_apart() -> None:

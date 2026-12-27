@@ -29,9 +29,20 @@ class Family(NamedTuple):
     # memory; 5 MB is more than the CMOS's 640 KB + 3 MB, so a POST that offers its setup only
     # after an error stops at "MEMORY SIZE ERROR", with the CMOS values kept
     ram_mb: int = 4
+    first: tuple[list[int], ...] = ()  # keys in the setup before its first page is taken
 
 
+PGDN, UP, PLUS = [0x51, 0xD1], [0x48, 0xC8], [0x4E, 0xCE]
 FAMILIES = (
+    Family(
+        "Philips' ROM BIOS of 1992 (386SX, VLSI SCAMP) with its SETUP",
+        b"Philips ROM BIOS Version",
+        "to enter SETUP",
+        [0x3D, 0xBD],
+        "<F3>",
+        PGDN,
+        first=(UP, PLUS),  # (its line of languages: from German to English)
+    ),
     Family(
         "TriGem's TG286 BIOS with its CMOS SETUP",
         b"TG286 CMOS SETUP",
@@ -61,6 +72,7 @@ class PromptSetup:
         found = family(rom)
         if found is None:
             raise ValueError("not a BIOS of the families with a simple setup")
+        rom = bios_emu.without_own_vga(rom)
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
@@ -74,12 +86,22 @@ class PromptSetup:
             emu.press_keys(found.key, when_text=found.prompt)
         screen = emu.run(0xF000, 0xFFF0)
         if not found.during:
+            for _ in range(12):  # (Philips: beeps for its errors first, asking for a key)
+                if emu.stopped_reason not in WAITING or found.prompt in screen.text():
+                    break
+                screen = emu.resume()
             if emu.stopped_reason not in WAITING or found.prompt not in screen.text():
                 raise ValueError(f"POST did not offer the setup (stopped: {emu.stopped_reason})")
-            emu.press_keys(found.key, paced=True)
-            screen = emu.resume()
+            for _ in range(2):  # (Philips' POST loses the first key)
+                emu.press_keys(found.key, paced=True)
+                screen = emu.resume()
+                if found.prompt not in screen.text():
+                    break
         if found.title not in screen.text():
             raise ValueError(f"the setup did not start (stopped: {emu.stopped_reason})")
+        for key in found.first:
+            emu.press_keys(key, paced=True)
+            screen = emu.resume()
         self.emu, self.screen, self.next_page = emu, screen, found.next_page
 
     def screens(self) -> list[tuple[str, Screen, str]]:

@@ -45,6 +45,8 @@ def is_early_award(rom: bytes) -> bool:
     # (Award's XT BIOS of 1987-88 has no setup: Hyosung Topstar 88T, Volleman MB-088)
     if b"8088/86 Modular BIOS" in rom and b"SETUP" not in rom.upper():
         return False
+    if b"Philips ROM BIOS Version" in rom:  # (only its VGA BIOS names Award: prompt_setup)
+        return False
     return (
         b"Award" in rom
         # (an OEM's V before the number: Hyundai Super-286E, "Version V3.13c"; capital V:

@@ -1686,6 +1686,7 @@ class BiosEmulator:
         self.eisa_clock = 0
         self.ite_monitor = 0  # an ITE environment controller's base (_ite_monitor_base)
         self.ec_index: int | None = None  # the index written to ECh (_e000_rom)
+        self.ec_seen = False  # (ever: a VLSI SCAMP or the like)
         # register 4 through ECh/EDh reads back (VLSI SCAMP style: Dell 325SX's POST, m27c1001,
         # steps its memory configuration, bits 0-3, by reading it back: D, 1, 5, 9; reading FFh
         # it never reached 9 and sized the memory for ever). Only 4: with 3, 5 and 13h read
@@ -5269,6 +5270,12 @@ class BiosEmulator:
             return 0xFC  # (bits 0-1 strap the bus clock, 0 or 2: a memory test jumps astray at 3)
         if port in self.wd76c10 and size == 2:
             return self.wd76c10[port] if self.wd76c10_open else 0xFFFF
+        if port == 0xEF and self.ec_seen and self.kbc_reset_in_place:
+            # the SCAMP's fast CPU reset, by a read (EEh: A20 on; Magnavox's Award BIOS comes
+            # back from protected mode so)
+            self.cpu_reset_pending = True
+            uc.emu_stop()
+            return 0xFF
         if port == 0xED and self.ec_index in self.ec_regs:
             return self.ec_regs[self.ec_index]
         if port == 0xEC00 and self.eisa_ca1 is not None:  # (see _eisa_shadow)
@@ -6019,7 +6026,7 @@ class BiosEmulator:
 
     def _out(self, uc: Uc, port: int, size: int, value: int, _user: object) -> None:
         if port == 0xEC and size == 1:
-            self.ec_index = value & 0xFF
+            self.ec_index, self.ec_seen = value & 0xFF, True
             return
         if port == 0xED and self.ec_index == 0x11:
             self.ec_index = None
