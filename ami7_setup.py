@@ -195,7 +195,8 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             fresh[0x10:0x80] = b"\xff" * 0x70
         cmos: bytes = bytes(fresh)
         cmos_hi: bytes | None = None
-        serverworks = SERVERWORKS in rom  # (its POST's own table of CNB20 registers)
+        # (their POST's own table of CNB20 registers, or the Grand Champion SL)
+        serverworks = SERVERWORKS in rom or bios_emu.GRAND_CHAMPION in rom + hints
         booted = mono = False
         for _ in range(5):  # some boards reset once early in POST (noted in the CMOS)
             emu = bios_emu.BiosEmulator(

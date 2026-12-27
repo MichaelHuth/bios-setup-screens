@@ -205,6 +205,7 @@ SMRAM_REGS = {
 I810_HOSTS = (0x7120, 0x7122, 0x7124, 0x1130)
 PC133_HOSTS = (0x1A30,)  # SDRAM boards whose DIMMs must be PC133 (845)
 SELF_CLEARING = {
+    0x0017: {0x74: 0x0C, 0x93: 0x40},  # (ServerWorks GC-SL: DDR training engine; DRAM initialised)
     0x2560: {0x57: 0x02},
     0x7006: {0x5A: 0x80},
     0x0691: {0x5A: 0x80},
@@ -476,6 +477,17 @@ def _spd_ddr(mb: int) -> bytes:
     return bytes(spd)
 
 
+def _spd_registered(mb: int) -> bytes:
+    """SPD EEPROM of a registered DDR266 DIMM with ECC (CL 2.5), as server boards take them."""
+    spd = bytearray(_spd_ddr(mb))
+    spd[6], spd[9], spd[10], spd[11] = 0x48, 0x75, 0x75, 0x02  # 72 bits, 7.5 ns, ECC
+    spd[14], spd[18], spd[21] = 0x08, 0x0C, 0x26  # (CL 2 and 2.5; registered, with a PLL)
+    spd[23:27] = bytes((0xA0, 0x75, 0x00, 0x00))
+    spd[27:31] = bytes((0x50, 0x3C, 0x50, 0x2D))
+    spd[63] = sum(spd[:63]) & 0xFF
+    return bytes(spd)
+
+
 def _spd(mb: int, pc133: bool = False) -> bytes:
     """SPD EEPROM of a single-sided PC100 SDRAM DIMM of the emulated RAM's size, for BIOSes
     that size memory from the DIMMs' SPD data over the SMBus; or a PC133 one (the 845 takes
@@ -703,6 +715,9 @@ VT823X = [
 ALADDIN_GPI = 0x80
 # ServerWorks AMIBIOS 7 boards: their POST's own table of CNB20 registers (_serverworks_devices)
 SERVERWORKS_TABLE = b"CNB BootBlock Table"
+# ServerWorks Grand Champion SL (Gigabyte 8EGXRP): the host's ID, then others of the chipset, in
+# POST's list of devices
+GRAND_CHAMPION = b"\x66\x11\x17\x00\x66\x11"
 # Intel's 450NX (AMI's own server boards ser770, ser782): their boot block opens the F segment
 # in register 61h ("mov ax,6130h / wbinvd"), the first of the MIOC's memory attribute registers
 NX450_CODE = b"\xb8\x30\x61\x0f\x09"
@@ -802,6 +817,21 @@ def _serverworks_devices() -> dict[tuple[int, int], bytearray]:
     return devices
 
 
+def _grand_champion_devices() -> dict[tuple[int, int], bytearray]:
+    """ServerWorks Grand Champion SL: the host 1166:0017 with its DDR training engine in function
+    1, the CSB6 south bridge at 0Fh and a PCI VGA card (the functions the boot block sets up; it
+    writes the CSB6's IDs into the subsystem IDs)."""
+    devices = {(0, 0): _config(0x1166, 0x0017, 0x060000, 0x32, header=0x80)}
+    devices[(0, 0)][0x44] = devices[(0, 0)][0x45] = 0
+    devices[(0, 1)] = _config(0x1166, 0x0017, 0x060000, 0)
+    devices[(2, 0)] = _config(0x1234, 0x1111, 0x030000)  # (QEMU's standard VGA)
+    devices[(15, 0)] = _config(0x1166, 0x0203, 0x060000, 0xA0, header=0x80)
+    devices[(15, 1)] = _config(0x1166, 0x0213, 0x01018A, 0xA0)
+    devices[(15, 2)] = _config(0x1166, 0x0221, 0x0C0310, 5)
+    devices[(15, 3)] = _config(0x1166, 0x0227, 0x060100, 0)
+    return devices
+
+
 def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int | None:
     """The Aladdin host for a board for which only the VIA fallback set or nothing was found:
     the M1531 (Aladdin IV) or M1621 (Aladdin Pro II) where the ROM names it alone, the M1541
@@ -819,10 +849,21 @@ def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int 
     return None
 
 
+def _dimm_spd(host_id: int, ram_mb: int) -> bytes:
+    """The SPD EEPROM of the DIMM that a board with this host takes."""
+    if host_id == 0x0017:
+        return _spd_registered(ram_mb)
+    if host_id in DDR_HOSTS:
+        return _spd_ddr(ram_mb)
+    return _spd(ram_mb, pc133=host_id in PC133_HOSTS)
+
+
 def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     """The chipset devices (see _named_devices); a VIA set where the ROM names a SiS MuTIOL
     host or an ALi/ULi M1563-family south bridge is that chipset's instead."""
     devices = _named_devices(rom)
+    if GRAND_CHAMPION in rom:
+        return _grand_champion_devices()
     if NX450_CODE in rom:  # the MIOC at 0:10h, the PCI bridge to bus 0 (PXB) at 0:12h
         devices.pop((0, 0), None)
         devices.pop((1, 0), None)
@@ -1516,15 +1557,7 @@ class BiosEmulator:
         host_id = int.from_bytes(bytes(host[2:4]), "little") if host is not None else 0
         self.rdram = rdram.Rdram(host_id) if host_id in rdram.HOSTS else None
         self.spd = {
-            0x50: (
-                self.rdram.spd()
-                if self.rdram is not None
-                else (
-                    _spd_ddr(ram_mb)
-                    if host_id in DDR_HOSTS
-                    else _spd(ram_mb, pc133=host_id in PC133_HOSTS)
-                )
-            )
+            0x50: self.rdram.spd() if self.rdram is not None else _dimm_spd(host_id, ram_mb)
         }
         self.spd_asked = False
         self.smbus_devices = {}  # other SMBus devices: address -> registers (_smbus_write)

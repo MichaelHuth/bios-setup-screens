@@ -88,6 +88,20 @@ def test_the_hooking_video_rom_stays_behind_the_shadow_ram() -> None:
     assert len(emu.rom_view) == 0x40000
 
 
+def test_a_grand_champion_board_has_its_host_dimm_and_command_bits() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT + bios_emu.GRAND_CHAMPION))
+    assert emu.pci_devices[(0, 0)][:4] == b"\x66\x11\x17\x00"
+    assert emu.pci_devices[(15, 3)][:4] == b"\x66\x11\x27\x02"
+    spd = emu.spd[0x50]
+    assert spd[2] == 7 and spd[21] & 2 and spd[63] == sum(spd[:63]) & 0xFF  # DDR, registered
+    emu._out(emu.uc, 0xCF8, 4, 0x80000090, None)
+    emu._out(emu.uc, 0xCFF, 1, 0xC0, None)  # bit 6: initialise the DRAM
+    assert emu._in(emu.uc, 0xCFF, 1, None) & 0x40 == 0
+    emu._out(emu.uc, 0xCF8, 4, 0x80000174, None)
+    emu._out(emu.uc, 0xCFC, 4, 0x04, None)  # the training engine's write
+    assert emu._in(emu.uc, 0xCFC, 1, None) & 0x04 == 0
+
+
 def test_cmos_read_and_write() -> None:
     cmos = bytearray(128)
     cmos[0x30] = 0x42
