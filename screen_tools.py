@@ -1129,15 +1129,20 @@ def _flash_cfg(archive: zipfile.ZipFile) -> bytes | None:
     return bytes(image) if _flash_size(len(image)) and image[-16] == 0xEA else None
 
 
+def _is_program(data: bytes) -> bool:
+    """A DOS or Windows program, not a flash image. (A whole image may begin with a program:
+    Phoenix TrustedCore Server, Supermicro X7DCA-3; its reset vector's jump is in place at the
+    end)"""
+    return data.startswith(b"MZ") and not (_flash_size(len(data)) and data[-16] in (0xE9, 0xEA))
+
+
 def _unzipped(raw: bytes, nested: int = 2) -> bytes:
     """BIOS updates are often handed out as an archive with the image and a flash tool (a ZIP,
     or a program that unpacks itself: ZIP or LHA, read here and never run): the largest member
     of a flash chip's size (a multiple of 64 KB up to 32 MB) is the image. A ZIP may hold the
     program that unpacks itself instead (AOpen AP4161), even one more level down (Intel AB9:
     ZIP, IB.EXE, SW.EXE)."""
-    # (a whole flash image may begin with a program: Phoenix TrustedCore Server, Supermicro
-    # X7DCA-3; its reset vector's jump is in place at the end)
-    program = raw.startswith(b"MZ") and not (_flash_size(len(raw)) and raw[-16] in (0xE9, 0xEA))
+    program = _is_program(raw)
     if raw[:512].lstrip().lower().startswith((b"<!doctype html", b"<html")):
         raise ValueError(
             "this file is a web page (HTML), not a BIOS image: the download "
@@ -1154,7 +1159,16 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             archive = _open_zip(raw)
             if (image := _flash_cfg(archive)) is not None:
                 return image
-            images = [i for i in archive.infolist() if _flash_size(i.file_size)]
+            # (no program of such a size: WINCRIS.EXE, 256 KB, on Phoenix's crisis disk beside
+            # the BIOS.WPH, Quanta NK14X)
+            images = [
+                i
+                for i in archive.infolist()
+                if _flash_size(i.file_size)
+                and not (
+                    i.filename.upper().endswith((".EXE", ".DLL")) and _is_program(archive.read(i))
+                )
+            ]
             caps = [i for i in archive.infolist() if i.filename.upper().endswith(".CAP")]
             if not images and caps:  # (before the programs beside it: ASUS H81M-K's
                 # BIOSRenamer.exe gave a 64 KB PE section as the image)
@@ -1166,7 +1180,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
                     data = archive.read(inner)
                     if data.startswith((b"MZ", b"PK\x03\x04")):
                         try:
-                            return _unzipped(data, nested=nested - 1)
+                            if not _is_program(image := _unzipped(data, nested=nested - 1)):
+                                return image  # (dchcfl32.dll, 64 KB: PowerEdge 2500)
                         except ValueError as e:
                             if "UEFI" in str(e):
                                 raise

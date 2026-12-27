@@ -5,14 +5,17 @@ Several cases are defects found in real images and fixed, kept here so they stay
 
 from __future__ import annotations
 
+import io
 import random
 import struct
+import zipfile
 
 import pytest
 
 import acer_setup
 import ami
 import ami7_setup
+import ami_hiflex_setup
 import award6_setup
 import award_cf_bug
 import award_emu_setup
@@ -1046,3 +1049,16 @@ def test_dells_560l_image_has_the_half_with_the_reset_vector_on_top(
     monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
     halves = (other, main) if vector_first else (main, other)
     assert screen_tools._dell_lzexe_image(b"") == bytes(halves[0] + halves[1])
+
+
+def test_a_program_of_a_flash_chips_size_is_not_the_image() -> None:
+    # Phoenix's crisis disk: BIOS.WPH with PHLASH16's data behind the image, and WINCRIS.EXE,
+    # which is 256 KB (Quanta NK14X)
+    image = b"MZ".ljust(0x80000 - 16, b"\x11") + b"\xe9\x40\xba".ljust(16, b"\0")
+    program = b"MZ".ljust(0x40000, b"\0")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("WINCRIS.EXE", program)
+        z.writestr("BIOS.WPH", image + b"BC\xd6\xf1".ljust(0x5072, b"\0"))
+    assert screen_tools._unzipped(buf.getvalue()) == image
+    assert screen_tools._is_program(program) and not screen_tools._is_program(image)
