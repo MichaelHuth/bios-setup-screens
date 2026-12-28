@@ -2897,6 +2897,18 @@ def test_a_via_south_bridges_general_purpose_inputs_are_pulled_up() -> None:
     assert emu._in(emu.uc, 0x848, 4, None) == 0xFFDFF7FF
 
 
+def test_an_athlons_top_mem_reads_as_the_end_of_memory() -> None:
+    # (its je goes to the next instruction)
+    code = DS0 + bios_emu.RDMSR_TOP_MEM + b"\x00\x00\x66\xa3" + struct.pack("<H", OUT) + HALT
+    emu = bios_emu.BiosEmulator(rom(code), ram_mb=32)
+    assert emu.msr_patches
+    emu.msr_patch_end = 0x100000
+    emu.post_codes_seen.update(range(3))
+    assert emu._patch_msr_reads()
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 4) == struct.pack("<I", 32 << 20)
+
+
 def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
     titled = bytearray(rom(HALT))
     titled[0x8000:0x8014] = b"SIMPLE SETUP UTILITY"

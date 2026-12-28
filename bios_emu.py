@@ -1528,6 +1528,11 @@ FLASH_BANK_PCI = re.compile(rb"\x66\xb8\x00([\x00-\xff])\x00\x80\xb0\x44\xba\xf8
 # 1.6 GHz Pentium 4 (Dell's PLUS 1.10 multiplies the two for its clock line: 0 MHz)
 RDMSR_P4 = bytes.fromhex("66B92C0000000F32")
 RDMSR_P4_PATCH = bytes.fromhex("66B8") + (16 << 24).to_bytes(4, "little") + bytes.fromhex("6699")
+# "mov ecx,C001001Ah / rdmsr / or eax,eax / je" (an Athlon's TOP_MEM, which the boot block writes
+# after sizing the DRAM; the emulated CPU does not keep it: k71117 beeps "no memory" for the 0 it
+# reads back): the first two become "mov eax,<end of memory> / cdq". Only where 0 is an error:
+# others make an MTRR mask of it, which 0 does not hurt
+RDMSR_TOP_MEM = bytes.fromhex("66B91A0001C00F32660BC00F84")
 # "cmp byte es:[802Fh],1 / jne $-8": Intel's POST waits for its SMM handler (raised through the
 # local APIC, ICR delivery mode SMI) to set a flag; there is no SMM here, the wait is left out
 # AMI's test of extended memory, a 64 KB block at a time (BX = 4000h dwords), twice: "movzx
@@ -1858,6 +1863,7 @@ class BiosEmulator:
         # emulated CPU leaves 0 (and the BIOS divides by it): patched where it lands in memory
         self.msr_patches = (
             (hints + rom).count(RDMSR_RATIO) > 0
+            or RDMSR_TOP_MEM in hints + rom
             or P4_RATIO_CMP in hints + rom
             or P4_RATIO_FIXED in hints + rom
             or SMI_FLAG_WAIT in hints + rom
@@ -6626,14 +6632,16 @@ class BiosEmulator:
                     self.uc.mem_write(at, RDMSR_P4_PATCH)
                     patched = True
                 at = memory.find(RDMSR_P4, at + 1)
-        for pattern, offset, replacement in (
-            (P4_RATIO_CMP, 12, b"\x38\xc0"),
-            (P4_RATIO_FIXED, 13, b"\xeb"),
-            (SMI_FLAG_WAIT, 6, b"\x90\x90"),
-            (RAM_TEST, 0, RAM_TEST_PATCH),
+        top_mem = b"\x66\xb8" + self.ram_top.to_bytes(4, "little") + b"\x66\x99"
+        for pattern, offset, replacement, end in (
+            (P4_RATIO_CMP, 12, b"\x38\xc0", self.msr_patch_end),
+            (P4_RATIO_FIXED, 13, b"\xeb", self.msr_patch_end),
+            (SMI_FLAG_WAIT, 6, b"\x90\x90", self.msr_patch_end),
+            (RAM_TEST, 0, RAM_TEST_PATCH, self.msr_patch_end),
+            (RDMSR_TOP_MEM, 0, top_mem, 0x100000),  # (in the boot block itself)
         ):
             at = memory.find(pattern)
-            while 0 <= at < self.msr_patch_end:
+            while 0 <= at < end:
                 self.uc.mem_write(at + offset, replacement)
                 patched = True
                 at = memory.find(pattern, at + 1)
