@@ -2426,7 +2426,7 @@ class BiosEmulator:
         if self.alr:
             self.board_chips.update(dict.fromkeys(range(0xC00, 0xC50), Latches()))
         self.wd76c10 = dict(WD76C10_REGS) if WD76C10_UNLOCK in rom else {}
-        self.wd76c10_open = False
+        self.wd76c10_open, self.wd76c10_toggle = False, 0  # (FC72h: bit 15 flips at each read)
         # the device with the PAM registers and DRAM rows of a host that is not device 0
         # (BOOT_CHIPSETS): its configuration address
         self.far_host = next(
@@ -5808,6 +5808,9 @@ class BiosEmulator:
             return self.hp_regs[self.hp_index] | pins
         if self.hp_port == 0x96 and port == 0xE0 and size == 1:
             return 0xFC  # (bits 0-1 strap the bus clock, 0 or 2: a memory test jumps astray at 3)
+        if port == 0xFC72 and self.wd76c10 and size == 2 and self.wd76c10_open:
+            self.wd76c10_toggle ^= 0x8000  # (a POST knows the chip by it: Phoenix 1.10 of 1991)
+            return 0x7FFF | self.wd76c10_toggle
         if port in self.wd76c10 and size == 2:
             return self.wd76c10[port] if self.wd76c10_open else 0xFFFF
         if port == 0xEF and self.ec_seen and self.kbc_reset_in_place:

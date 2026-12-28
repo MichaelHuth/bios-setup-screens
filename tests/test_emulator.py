@@ -2747,6 +2747,14 @@ def test_a_saturn_host_is_known_by_the_scan_for_it() -> None:
     assert emu.pci_devices[(2, 0)][2:4] == b"\x82\x04"
 
 
+def test_a_wd76c10s_register_fc72h_flips_bit_15() -> None:
+    emu = _board(bios_emu.WD76C10_UNLOCK)
+    assert emu._in(emu.uc, 0xFC72, 2, None) == 0xFFFF  # locked
+    emu._out(emu.uc, 0xF073, 1, 0xDA, None)
+    first, second = (emu._in(emu.uc, 0xFC72, 2, None) for _ in range(2))
+    assert first ^ second == 0x8000 and first & second & 1
+
+
 def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None:
     emu = _sis_phoenix_board(DS0 + b"\xba\x48\xf0\xb0\x01\xee" + store_al(OUT) + HALT)
     emu.smbase = 0xF00000
@@ -2760,3 +2768,16 @@ def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None
     state = int.from_bytes(memory(emu, 0xF08000 + bios_emu.SMM_IO_STATE, 4), "little")
     assert state == 0xF048 << 16 | 1 << 1 | 1
     assert memory(emu, 0xF08000 + bios_emu.SMM_REVISION, 4) == b"\x04\x00\x03\x00"
+
+
+def test_old_phoenix_prompts_and_page_hints() -> None:
+    assert phoenix_old_setup.CTRL_ALT_S_HINT.search("continue, ... and Ctrl-Alt-S to enter setup")
+    assert phoenix_old_setup.CTRL_ALT_S_HINT.search("Press [Ctrl] [Alt] [S]")
+    banner = "- Press Ctrl-Alt-S for system setup. -"  # (F2 at the error pause)
+    assert not phoenix_old_setup.CTRL_ALT_S_HINT.search(banner)
+    for word in ("PgUp", "PgDn"):
+        text = 'PgUp/PgDn for "Memory Options Control ".'
+        hint = re.search(word + phoenix_old_setup.HINT, text)
+        assert hint and hint["page"] == "Memory Options Control"
+    hint = re.search("PgUp" + phoenix_old_setup.HINT, "PgUp for special options")
+    assert hint and hint["what"] == "special"

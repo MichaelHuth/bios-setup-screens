@@ -42,8 +42,9 @@ XT_SETUP = re.compile(r"\bXT +Setup V[\d.]+")
 PGDN = [0xE0, 0x51, 0xE0, 0xD1]
 PGUP = [0x49, 0xC9]
 # 1.10: a main page and the pages its frame names ("PgUp for special options"; ALR's
-# "PgUp for EMS and RAM/ROM SWAP options" and "PgDn for SOFT SWITCH options")
-HINT = r" for (.{1,40}?) options"
+# "PgUp for EMS and RAM/ROM SWAP options" and "PgDn for SOFT SWITCH options"; WD76C10 boards'
+# 'PgUp/PgDn for "Memory Options Control "')
+HINT = r"(?:/PgDn)? for (?:\"(?P<page>[^\"]{1,40}?) *\"|(?P<what>.{1,40}?) options)"
 SPECIAL = "PgUp for special options"
 ONE_PAGE = "System Configuration Setup"  # 1.10 without special options: just this page
 PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
@@ -377,7 +378,8 @@ class PhoenixOld:
                     if numbered and number:
                         name = f"{framed or 'Setup'} ({number.group(0)})"
                     else:
-                        name = framed or f"{hint.group(1) if hint else word} options".title()
+                        what = hint and (hint["page"] or f"{hint['what']} options")
+                        name = framed or (what or f"{word} options").title()
                     out.append((name, screen, self.emu.stopped_reason))
             self._fkey_pages(text, [], "", seen, out)
             return out
