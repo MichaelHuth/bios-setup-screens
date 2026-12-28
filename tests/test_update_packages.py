@@ -195,3 +195,24 @@ def test_a_damaged_installshield_setup_gives_none() -> None:
     assert screen_tools._installshield_file(parts) is None
     assert screen_tools._installshield_file({"data1.hdr": parts["data1.hdr"][:0x230]}) is None
     assert screen_tools._installshield_file({}) is None
+
+
+# --- what is not a PC BIOS ----------------------------------------------------------------------
+
+
+def test_suns_flash_updates_are_named() -> None:
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        archive.writestr(
+            "flash-update", b"\x7fELF\x01\x02".ljust(18, b"\0") + b"\0\x02" + bytes(99)
+        )
+    with pytest.raises(ValueError, match="SPARC"):
+        screen_tools._unzipped(held.getvalue())
+
+
+def test_two_makers_own_bioses_are_named() -> None:
+    ibm = b"\0(C) COPYRIGHT IBM CORPORATION 1981, 1994 ALL"
+    assert "IBM's own" in screen_tools._unsupported_family(ibm)
+    assert "SurePath" in screen_tools._unsupported_family(ibm + b"SurePath")
+    general = b"\0 Embedded BIOS (tm) Version "
+    assert "General Software" in screen_tools._unsupported_family(general)

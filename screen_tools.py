@@ -674,6 +674,13 @@ def _installshield_image(cab: bytes) -> bytes | None:
     return None
 
 
+def _is_sparc_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """An ELF program for a SPARC (big-endian; machine 2, 18 or 43: Sun's patch 106121)."""
+    with archive.open(info) as program:
+        head = program.read(20)
+    return head[:4] == b"\x7fELF" and head[5:6] == b"\x02" and head[18:20] in ELF_SPARC
+
+
 def _installshield_part(path: str) -> str | None:
     """The name (lower case) of a part of an InstallShield 5/6 cabinet, or None."""
     name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
@@ -1348,6 +1355,12 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             ) * (not images):
                 if (image := archive.read(small))[-16] in (0xEA, 0xE9):
                     return image
+            if not images and any(_is_sparc_program(archive, i) for i in files):
+                raise ValueError(
+                    "this archive holds programs for SPARC computers (Sun's flash updates "
+                    "carry the OpenBoot firmware in such a program), not a PC BIOS: OpenBoot "
+                    "has no setup program of the kind rebuilt here"
+                )
             if not images:
                 raise ValueError(
                     "this ZIP archive holds no file of a flash chip's size (a "
@@ -2099,6 +2112,7 @@ def _setup_screens(
 
 
 # BIOS families recognised but not supported by bios_setup_screens (yet): (marker, description)
+ELF_SPARC = (b"\0\x02", b"\0\x12", b"\0\x2b")
 UNSUPPORTED_FAMILIES = [
     (
         b"U-Boot ",
@@ -2160,6 +2174,16 @@ UNSUPPORTED_FAMILIES = [
         b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
         "an IBM SurePath BIOS (IBM's own core of 1993-95, ValuePoint and PS/1; F1 or F2 "
         "at POST runs its setup)",
+    ),
+    (
+        b"(C) COPYRIGHT IBM CORPORATION 1981, 199",  # (Aptiva 2144, PS/1 2133A)
+        "IBM's own BIOS of its home PCs (PS/1 and Aptiva, about 1993-94): the texts of its setup "
+        "are packed in the ROM and its POST needs hardware the emulator does not have",
+    ),
+    (
+        b"Embedded BIOS (tm) Version",  # (Whistle InterJet)
+        "General Software's Embedded BIOS (appliances and embedded PCs, 1990s): this reader "
+        "knows no setup program of it",
     ),
     (
         b"PhoenixBIOS 4.0",
