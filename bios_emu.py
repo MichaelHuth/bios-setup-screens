@@ -2576,6 +2576,9 @@ class BiosEmulator:
             bridge[8:12] = bytes([0x00, 0x00, 0x06, 0x00])
             self.pci_devices[(0, 0)] = bridge
             self.ali_shadow, self.pam_base, self.pam_valid = bridge, 0x100, True
+            # its SMRAM control: 4Fh with the bits of the M1521's 48h, by POST's use too (7: it
+            # tests B0000-BFFFF as SMRAM and unpacks its handler there, 5: closed again)
+            self.aladdin_smram = 0x4F
         self.pam_off_pending = False
         # PAM given up for a chipset the bot does not know (_pam_off): with keep_rom set the
         # blocks whose shadow RAM was never opened stay ROM, as on the board (Acer

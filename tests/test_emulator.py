@@ -465,6 +465,18 @@ def test_a_sis_630_opens_its_smram_at_a0000_only() -> None:
     assert memory(emu, 0xA8000, 5) == b"video"
 
 
+def test_acers_p54c_boards_open_their_smram_with_4fh() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000 : 0x8000 + len(bios_emu.ALI_P54C)] = bios_emu.ALI_P54C
+    emu = bios_emu.BiosEmulator(bytes(image))
+    write_config(emu, 0x4F, 0x05)
+    assert not emu.smram_open
+    write_config(emu, 0x4F, 0x07)
+    assert emu.smram_open and not emu.smram_at_d000
+    write_config(emu, 0x4F, 0x05)
+    assert not emu.smram_open
+
+
 # mov ax,mode ; int 10h
 def set_mode(mode: int) -> bytes:
     return b"\xb8" + struct.pack("<H", mode) + b"\xcd\x10"
