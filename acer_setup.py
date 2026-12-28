@@ -404,9 +404,16 @@ def chipset_devices(
 
 
 class AcerSetup:
+    cmos = ami_setup.bad_cmos()  # (what POST starts with, see ami_setup.start_setup)
+
     def __init__(self, rom: bytes):
         if not is_acer(rom):
             raise ValueError("not an Acer BIOS with its BIOS Utility")
+        ami_setup.start_setup(lambda cmos: self._open(rom, cmos))
+
+    def _open(self, rom: bytes, cmos: bytes) -> None:
+        """The setup's main menu with the defaults loaded, on the chipset POST asks for."""
+        self.cmos = cmos
         try:
             emu, screen, entries = self._start(rom)
         except ValueError as e:
@@ -448,7 +455,7 @@ class AcerSetup:
         rdram = devices is not None and devices.get((0, 0), b"")[0:4] == b"\x86\x80\x00\x25"
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=self.cmos,
             max_instructions=1_500_000_000,
             ram_mb=64 if rdram else 16,
             host_id=host_id,

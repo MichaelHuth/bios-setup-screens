@@ -52,9 +52,12 @@ class TexasMicroSetup:
     def __init__(self, rom: bytes):
         if not is_texas_micro(rom) or len(rom) < 0x20000:
             raise ValueError("not a Texas Micro BIOS with its setup block")
+        ami_setup.start_setup(lambda cmos: self._start(rom, cmos))
+
+    def _start(self, rom: bytes, cmos: bytes) -> None:
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=6_000_000_000,
             timer_irq=True,
             ram_mb=4,

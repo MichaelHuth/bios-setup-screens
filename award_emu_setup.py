@@ -35,6 +35,9 @@ CTRL_ALT_INS = [0x1D, 0x38, 0x52, 0xD2, 0xB8, 0x9D]  # (Award 3.x: Siemens-Nixdo
 # (Ampro's Little Board/486, v3.10: for a moment before the boot, with no pause at an error;
 # others with this prompt show their errors after it and wait there)
 HOT_KEY_PROMPT = "PRESS CTRL-ALT-ESC FOR SETUP>"
+# Siemens-Nixdorf's setup: with a wrong CMOS checksum POST loads the defaults (ports, cache and
+# drives on). Not for all: jet-fm27c512's v4.20 then ends the emulator with an access violation
+SNI_SETUP = b"Cache Shadow RAM"
 PAGE = re.compile(r"Page (\d\d): ([A-Za-z][A-Za-z ]+?)(?:\s{2,}|$)", re.M)
 WAITING = ("waiting for a key", "polling the keyboard", "instruction limit reached")
 MAX_PAGES = 8
@@ -115,7 +118,7 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
             early, timer = attempts.pop(0)
             emu = bios_emu.BiosEmulator(
                 rom,
-                cmos=ami_setup.default_cmos(),
+                cmos=ami_setup.bad_cmos() if SNI_SETUP in rom else ami_setup.default_cmos(),
                 max_instructions=POST_LIMIT * (10 if timer else 1),
                 timer_irq=timer,
                 ram_mb=4 if timer else 16,

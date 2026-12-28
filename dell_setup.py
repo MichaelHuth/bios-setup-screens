@@ -88,10 +88,13 @@ class DellPagedSetup:
     PowerEdge 2300's 440BX is known by its boot block)."""
 
     def __init__(self, rom: bytes):
+        ami_setup.start_setup(lambda cmos: self._start(rom, cmos))
+
+    def _start(self, rom: bytes, cmos: bytes) -> None:
         plain, bx = ALT_P_HELP in rom, bios_emu.BX_BOOT_ACCESS in rom
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=900_000_000,
             timer_irq=True,
             ram_mb=16 if plain or bx else 64,  # (the 440BX one counts it twice, slowly)

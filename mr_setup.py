@@ -40,7 +40,9 @@ class MrBios:
     def __init__(self, rom: bytes):
         if not is_mr_bios(rom):
             raise ValueError("not an MR BIOS image")
-        cmos = ami_setup.default_cmos()
+        ami_setup.start_setup(lambda cmos: self._start(rom, cmos))
+
+    def _start(self, rom: bytes, cmos: bytes) -> None:
         for _ in range(3):  # a reboot during POST (OPTi 895 board): again with the CMOS left
             emu = bios_emu.BiosEmulator(
                 rom, cmos=cmos, max_instructions=300_000_000, timer_irq=True

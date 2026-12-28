@@ -11,6 +11,7 @@ import types
 import pytest
 import unicorn
 
+import acer_setup
 import ami_easy_setup
 import ami_hiflex_setup
 import ami_setup
@@ -18,6 +19,7 @@ import bios_emu
 import award_emu_setup
 import dell_setup
 import intelexp_setup
+import mr_setup
 import mylex_setup
 import ncr_setup
 import phoenix_old_setup
@@ -25,6 +27,7 @@ import phoenix_setup
 import prompt_setup
 import quadtel_setup
 import screen_tools
+import texasmicro_setup
 import winbios_setup
 from minirom import CODE_AT, DS0, HALT, OUT, putc, rom, set_vector, store_al, text
 from textscreen import Screen
@@ -3386,3 +3389,58 @@ def test_a_wait_for_ticks_counted_in_a_register_ends(counts: bytes) -> None:
 def test_acers_second_wait_for_its_smi_handler_is_known() -> None:
     emu = smm_board(wait=bios_emu.ACER_SMI_WAITS[1])  # (its flag at 0040:00B1, flashm9c)
     assert emu.smm and emu.smbase == 0x40000 and memory(emu, OUT) == b"\x57"
+
+
+@pytest.mark.parametrize(
+    "module, check, driver",
+    [
+        (acer_setup, "is_acer", "AcerSetup"),
+        (dell_setup, "", "DellPagedSetup"),
+        (mr_setup, "is_mr_bios", "MrBios"),
+        (mylex_setup, "is_mylex", "MylexSetup"),
+        (phoenix_old_setup, "is_old_phoenix", "PhoenixOld"),
+        (quadtel_setup, "is_quadtel", "QuadtelSetup"),
+        (texasmicro_setup, "is_texas_micro", "TexasMicroSetup"),
+    ],
+)
+def test_other_setups_try_a_wrong_cmos_checksum_and_then_a_valid_one(
+    monkeypatch: pytest.MonkeyPatch, module: types.ModuleType, check: str, driver: str
+) -> None:
+    tried = []
+    original = bios_emu.BiosEmulator.__init__
+
+    def noted(self: bios_emu.BiosEmulator, *args: object, **kwargs: object) -> None:
+        if not tried or tried[-1] != kwargs["cmos"]:
+            tried.append(kwargs["cmos"])
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "__init__", noted)
+    if check:
+        monkeypatch.setattr(module, check, lambda image: True)
+    with pytest.raises(ValueError):
+        getattr(module, driver)(bytes(0x10000) + rom(HALT)[-0x10000:])
+    assert tried[:2] == [ami_setup.bad_cmos(), ami_setup.default_cmos()]
+
+
+def test_only_siemens_nixdorfs_early_award_starts_with_a_wrong_checksum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(award_emu_setup, "is_early_award", lambda image: True)
+    first = []
+    original = bios_emu.BiosEmulator.__init__
+
+    def noted(self: bios_emu.BiosEmulator, *args: object, **kwargs: object) -> None:
+        first.append(kwargs["cmos"])
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "__init__", noted)
+    image = bytearray(rom(HALT))
+    for mark, cmos in (
+        (b"", ami_setup.default_cmos()),
+        (award_emu_setup.SNI_SETUP, ami_setup.bad_cmos()),
+    ):
+        image[0x100 : 0x100 + len(mark)] = mark
+        first.clear()
+        with pytest.raises(ValueError):
+            award_emu_setup.AwardEmu(bytes(image))
+        assert first[0] == cmos

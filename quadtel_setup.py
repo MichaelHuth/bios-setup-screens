@@ -73,9 +73,12 @@ class QuadtelSetup:
                 rom = rom[:-15] + bytes([off & 0xFF, off >> 8, 0x00, 0xF0]) + rom[-11:]
         if bios_emu.WD76C10_UNLOCK in rom:
             rom = bios_emu.without_own_vga(rom)
+        ami_setup.start_setup(lambda cmos: self._start(rom, cmos))
+
+    def _start(self, rom: bytes, cmos: bytes) -> None:
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=200_000_000,
             timer_irq=True,
             # 4 MB where the memory test can be skipped: Esc is taken only between blocks of

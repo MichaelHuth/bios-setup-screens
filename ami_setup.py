@@ -10,6 +10,7 @@ all versions seen): xor ax,ax / mov ds,ax / mov [0469],ss / mov [0467],sp.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from bios_emu import KEYS, BiosEmulator
 from textscreen import Screen
@@ -54,6 +55,15 @@ def bad_cmos() -> bytes:
     one it keeps what the setup's "optimal settings" leave alone too: no drives.)"""
     c = default_cmos()
     return c[:0x2F] + bytes((c[0x2F] ^ 0xFF,)) + c[0x30:]
+
+
+def start_setup(start: Callable[[bytes], None]) -> None:
+    """start(CMOS) with bad_cmos(), so that the setup shows the BIOS's own defaults, and with
+    default_cmos() where the setup does not start that way."""
+    try:
+        start(bad_cmos())
+    except ValueError:
+        start(default_cmos())
 
 
 def find_entry(rom: bytes) -> int:

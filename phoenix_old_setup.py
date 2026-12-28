@@ -192,22 +192,21 @@ class PhoenixOld:
             raise ValueError("not a Phoenix BIOS before 4.0")
         screen: Screen | None = None
         emu: bios_emu.BiosEmulator | None = None
-        spoilt = bytearray(ami_setup.default_cmos())
-        spoilt[0x2E] ^= 0xFF  # a bad CMOS checksum: POST stops at its error and offers setup
+        # a wrong CMOS checksum first: POST loads its own defaults (with a valid one the setup
+        # showed the bot's: no display, no keyboard), stops at its error and offers setup
         attempts = [
+            (False, ami_setup.bad_cmos()),
             (False, ami_setup.default_cmos()),
+            (True, ami_setup.bad_cmos()),
             (True, ami_setup.default_cmos()),
-            (False, bytes(spoilt)),
-            (True, bytes(spoilt)),
             # (bytes 10h-7Fh reading FFh, its configuration invalid: Intel 301 v1.10)
             (False, ami_setup.default_cmos()[:0x10] + b"\xff" * 0x70),
         ]
         for image in _images(rom):  # (the image as it is first)
             booted = False
             for k, (timer, cmos) in enumerate(attempts):  # some POSTs only go on with the timer
-                # interrupt running; one that boots without an error pause is tried again with a
-                # bad CMOS checksum (Chaintech ELT-286B 120GM)
-                if k >= 2 and not booted:
+                # interrupt running; the last one is for those that boot without an error pause
+                if k == 4 and not booted:
                     break
                 # (4 MB, as on boards of that time: POST's memory test of 16 MB took 40 s on the
                 # Chaintech ELT-286B and ran out of time under load)

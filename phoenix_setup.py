@@ -444,9 +444,7 @@ class PhoenixTextSetup(PhoenixSetup):
 
     @staticmethod
     def _emulator(rom: bytes, protect_e000: bool) -> bios_emu.BiosEmulator:
-        emu = bios_emu.BiosEmulator(
-            rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
-        )
+        emu = bios_emu.BiosEmulator(rom, cmos=ami_setup.bad_cmos(), max_instructions=300_000_000)
         emu.protect_e000 = protect_e000
         emu._protect()
         emu.max_seconds = TEXT_POST_SECONDS
