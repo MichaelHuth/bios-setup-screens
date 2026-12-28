@@ -3249,3 +3249,30 @@ def test_the_key_69h_tells_an_m1429() -> None:
 
     assert shadow(0x69) == [0, 0, 0, 0, 0, 0x22, 0x22]
     assert shadow(0xC5) != [0, 0, 0, 0, 0, 0x22, 0x22]
+
+
+def test_supermicros_keyboard_controller_selects_the_flash_half() -> None:
+    lower = rom(DS0 + b"\xb0\x5a" + store_al(OUT) + HALT)
+    code = b"\xb8\x00\x10\x8e\xc0\xbe\x40\xe0\x31\xff\xb9\x40\x00\x0e\x1f\xf3\xa4"  # copied to RAM
+    code += b"\xea\x00\x00\x00\x10"  # jmp far 1000:0
+    code = code.ljust(0x40, b"\x90") + b"\xb0\xb3\xe6\x64\xea\x00\xe0\x00\xf0"  # B3h ; F000:E000
+    image = bytearray(lower + rom(code))
+    assert bios_emu.KBC_HALF not in image
+    image[0x10100 : 0x10100 + len(bios_emu.KBC_HALF)] = bios_emu.KBC_HALF
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.max_instructions = 10_000
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 1) == b"\x5a"  # (the lower half's code ran)
+
+
+@pytest.mark.parametrize("command", [0xC4, 0xC5, 0xCC, 0xCD])
+def test_amis_output_pin_commands_are_answered(command: int) -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    ports(emu, (0x64, command))
+    assert emu._in(emu.uc, 0x64, 1, None) & 1 and emu._in(emu.uc, 0x60, 1, None) == 0
+
+
+def test_an_optis_write_only_e0000_keeps_the_rom_in_sight() -> None:
+    emu = bios_emu.BiosEmulator(with_code(0x20000))
+    ports(emu, (0x22, 0x06), (0x24, 0x0A))
+    assert emu.pci_used and emu.pam[5] == emu.pam[6] == 0x22

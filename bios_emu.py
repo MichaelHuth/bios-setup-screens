@@ -1501,6 +1501,9 @@ CHAMPION_SHADOW = re.compile(
 # "in al,92h / test al,80h / jz": waits for bit 7 of port 92h
 PORT92_WAIT = bytes.fromhex("e492a88074fa")
 
+# "mov bl,B3h / jmp +2 / mov bl,BBh": the keyboard controller's commands that set its output
+# line P13 low and high; on Supermicro's boards it selects the flash half (see _kbc_half)
+KBC_HALF = bytes.fromhex("b3b3eb02b3bb")
 # "in al,94h / and al,F7h": shows the lower half of the flash chip (see _flash_half)
 FLASH_HALF = bytes.fromhex("e49424f7")
 
@@ -2317,6 +2320,8 @@ class BiosEmulator:
         # port 94h bit 3 as address line 16 of a 128 KB flash chip (NEC PowerMate 486: its
         # setup is in the lower half): the half that is not shown (see _flash_half)
         self.port94, self.flash_half = 0xFF, b""
+        # a 128 KB flash whose half at F0000 the keyboard controller selects (see _kbc_half)
+        self.kbc_halves = rom if KBC_HALF in rom and len(rom) == 0x20000 else b""
         if len(rom) == 0x20000 and FLASH_HALF in rom:
             self.flash_half = rom[:0x10000]
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
@@ -3274,6 +3279,17 @@ class BiosEmulator:
         view = self.rom_view[:0x20000] + shown
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update(range(8, 16))
+
+    def _kbc_half(self, upper: bool) -> None:
+        """The keyboard controller's line P13 (AMI's commands B3h low, BBh high) as the flash's
+        top address line: the boot block, copied to RAM, sets it low, adds up the runtime BIOS
+        then at F0000-FFFFF and starts it; high again it runs its recovery from a floppy
+        (Supermicro, AMIBIOS 10/10/94)."""
+        half = self.kbc_halves[0x10000:] if upper else self.kbc_halves[:0x10000]
+        if self.rom_view[0x30000:] != half:
+            view = self.rom_view[:0x30000] + half
+            self._shadow_change(lambda: setattr(self, "rom_view", view))
+            self.rom_dirty.update(range(12, 16))
 
     def _flash_half(self, value: int) -> None:
         """Port 94h: bit 3 clear shows the lower half of the flash chip at F0000-FFFFF. POST
@@ -4431,6 +4447,10 @@ class BiosEmulator:
         pam = [(regs[0x06] >> 2 & 3) << 4] + [0] * 6
         for b in range(12):
             pam[1 + b // 2] |= blocks[b] << 4 * (b & 1)
+        if regs[0x06] & 3 == 2:
+            # E0000-EFFFF written to the RAM with the ROM in sight: Supermicro's boot block
+            # (S0712) copies the ROM's halves crosswise that way, F0000 to E0000 and back
+            self.pci_used = True
         self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), pam))
 
     def _vesuvius_shadow(self, regs: dict[int, int]) -> None:
@@ -7417,6 +7437,8 @@ class BiosEmulator:
         """8042 keyboard controller commands (port 64h) as POST uses them."""
         if cmd == 0xFE and self._reset_line():
             return
+        if cmd in (0xB3, 0xBB) and self.kbc_halves:
+            self._kbc_half(cmd == 0xBB)
         if cmd in (0xAD, 0xAE):  # disable / enable the keyboard
             self.kbc_command_byte = self.kbc_command_byte & ~0x10 | (0x10 if cmd == 0xAD else 0)
             if cmd == 0xAD and self.kbc_queue == [0xFA, 0xAA] and not self.kbc_aux:
@@ -7436,7 +7458,7 @@ class BiosEmulator:
             0xCA: [self.kbc_mode],
             # AMI: set / clear an output pin (a speed switch, on AIO45 one around the accesses
             # to the flash chip), answered with a byte that PNTHI-07's WinBIOS 95 and AIO45's
-            # POST wait for and ignore
+            # POST wait for and ignore (S721's too)
             0xC4: [0x00],
             0xC5: [0x00],
             0xCC: [0x00],
