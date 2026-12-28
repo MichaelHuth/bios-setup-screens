@@ -3292,3 +3292,13 @@ def test_a_sis_5501_has_its_shadow_ram_at_53h_to_56h() -> None:
 
     assert shadow(0x9F, 0xF0) == [0x20, 0, 0, 0, 0, 0x22, 0x22]  # written, the ROM read
     assert shadow(0xFF, 0x80) == [0x10, 0, 0, 0, 0, 0x01, 0]  # read, write-protected
+
+
+def test_hippos_latch_at_port_e0h_switches_the_shadow_ram() -> None:
+    emu = bios_emu.BiosEmulator(with_code(0x10000, bios_emu.E0_SHADOW))
+    assert emu._in(emu.uc, 0xE0, 1, None) == 0
+    ports(emu, (0xE0, 0x00))
+    assert emu.pci_used and list(emu.pam) == [0x20, 0, 0, 0, 0, 0x22, 0x22]
+    ports(emu, (0xE0, 0x01))
+    assert list(emu.pam) == [0x10, 0, 0, 0, 0, 0x11, 0x11]
+    assert emu._in(emu.uc, 0xE0, 1, None) == 1

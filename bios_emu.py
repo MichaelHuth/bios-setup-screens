@@ -1507,6 +1507,9 @@ CHAMPION_SHADOW = re.compile(
 # "in al,92h / test al,80h / jz": waits for bit 7 of port 92h
 PORT92_WAIT = bytes.fromhex("e492a88074fa")
 
+# "in al,E0h / (two jcxz) / and al,FEh / out E0h,al": a latch that switches the shadow RAM
+# (see _e0_shadow)
+E0_SHADOW = bytes.fromhex("e4e0e300e30024fee6e0")
 # "mov bl,B3h / jmp +2 / mov bl,BBh": the keyboard controller's commands that set its output
 # line P13 low and high; on Supermicro's boards it selects the flash half (see _kbc_half)
 KBC_HALF = bytes.fromhex("b3b3eb02b3bb")
@@ -2330,6 +2333,8 @@ class BiosEmulator:
         self.kbc_halves = rom if KBC_HALF in rom and len(rom) == 0x20000 else b""
         if len(rom) == 0x20000 and FLASH_HALF in rom:
             self.flash_half = rom[:0x10000]
+        # Hippo DCA2's latch at port E0h (E0_SHADOW), 0 after a reset; None: not there
+        self.e0_latch: int | None = 0 if E0_SHADOW in rom else None
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
         chip = HP_CHIP.search(rom)
         self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
@@ -3300,6 +3305,21 @@ class BiosEmulator:
         view = self.rom_view[:0x20000] + shown
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update(range(8, 16))
+
+    def _e0_shadow(self, value: int) -> None:
+        """Hippo DCA2 (OPTi 82C895, AMI 12/15/93), port E0h bit 0: clear reads E0000-FFFFF from
+        the ROM and writes the RAM, set reads the RAM. POST clears it, copies the ROM and
+        later the unpacked runtime BIOS there and sets it; the OPTi's own bit for F0000 (22h
+        bit 7) stays on the ROM."""
+        old, self.e0_latch = self.e0_latch, value
+
+        def shadow_on() -> None:
+            both = 1 if value & 1 else 2
+            self.pam[0], self.pam[5], self.pam[6] = both << 4, both * 0x11, both * 0x11
+            self.pci_used = True
+
+        if old is None or (old ^ value) & 1 or not self.pci_used:
+            self._shadow_change(shadow_on)
 
     def _kbc_half(self, upper: bool) -> None:
         """The keyboard controller's line P13 (AMI's commands B3h low, BBh high) as the flash's
@@ -6444,6 +6464,8 @@ class BiosEmulator:
             return self.kbc_last
         if port == 0x94 and self.flash_half:
             return self.port94
+        if port == 0xE0 and self.e0_latch is not None:
+            return self.e0_latch
         if port == 0x92:
             value = self.port92_bit0 | (2 if self.a20_fast else 0)
             if self.port92_clocked:
@@ -6991,6 +7013,9 @@ class BiosEmulator:
                 self.wd76c10_open = value & 0xFF == 0xDA
             elif port in self.wd76c10 and size == 2 and self.wd76c10_open:
                 self.wd76c10[port] = value & 0xFFFF
+        if self.e0_latch is not None and port == 0xE0:
+            self._e0_shadow(value & 0xFF)
+            return
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return
@@ -7338,7 +7363,8 @@ class BiosEmulator:
             if self.ali_index in (0x04, 0x05, 0x06):
                 self._opti_shadow()
             elif self.ali_index in (0x22, 0x23, 0x26):
-                self._opti895_shadow()
+                if self.e0_latch is None:
+                    self._opti895_shadow()
         elif port == 0xA8:
             self.via_index = value & 0xFF
         elif port == 0xA9:
