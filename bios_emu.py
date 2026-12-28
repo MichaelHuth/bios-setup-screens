@@ -2067,6 +2067,7 @@ class BiosEmulator:
         # SMRAM (see SMRAM_REGS): open, a change still to apply, and what the side not in
         # view holds (the video memory while SMRAM is open, else the SMRAM)
         self.smram_open, self.smram_pending, self.smram_hidden = False, False, bytes(0x20000)
+        self.smram_size = 0x20000  # from A0000 on
         # registers of bus 0 written, by device and function, also where no device answers:
         # which chipset a BIOS without IDs is for (acer_setup)
         self.pci_written: dict[tuple[int, int], set[int]] = {}
@@ -2409,6 +2410,8 @@ class BiosEmulator:
             and int.from_bytes(chip_south[2:4], "little") in ALI_SOUTH
         )
         self.sis630 = chip_host[0:4] == SIS_630
+        if self.sis630:
+            self.smram_size = 0x10000
         self.sis_phoenix = sis and SIS_PHOENIX in full_rom  # (the 96x's reset, ACPI base, GPIO)
         self.sis_pm = self.sis630 or self.sis_phoenix  # (the ACPI registers of the 630 datasheet)
         self.sis_apc = bytearray(128)  # (see _sis_rtc_bank)
@@ -3774,6 +3777,11 @@ class BiosEmulator:
                 # set for A0000-BFFFF (P4S61's POST opens it so for its handler at B8000)
                 smram = 0x6A
                 is_open = cfg[0x6A] >> 4 == 0xF
+            elif self.sis630 and key == (0, 0) and reg <= 0x6A < reg + size:
+                # SiS 630: its datasheet names 6Ah alone, the SiS 620's describes it: bit 4
+                # opens the SMRAM, bits 7-6 (11) have it at A0000-AFFFF (ec41e0's POST copies
+                # its handler to A8000 so)
+                smram, is_open = 0x6A, cfg[0x6A] & 0xD0 == 0xD0
             elif self.aladdin_pro and key == (0, 0) and reg <= 0x83 < reg + size:
                 # M1621: A0000-BFFFF read (bit 7) and write (6) from DRAM, open (5-4: 01) to
                 # code outside SMM (v80m2f1's SMM handler went onto the text screen)
@@ -4730,9 +4738,15 @@ class BiosEmulator:
 
     def _swap_smram(self) -> None:
         """The other side of A0000-BFFFF comes into view: the SMRAM or the video memory."""
-        view = bytes(self.uc.mem_read(0xA0000, 0x20000))
-        self.uc.mem_write(0xA0000, self.smram_hidden)
-        self.smram_hidden = view
+        size = self.smram_size
+        view = bytes(self.uc.mem_read(0xA0000, size))
+        self.uc.mem_write(0xA0000, self.smram_hidden[:size])
+        self.smram_hidden = view + self.smram_hidden[size:]
+
+    def _smram_in_view(self) -> bool:
+        """The SMRAM is seen at A0000 now (open, or in SMM), not the video memory: a handler
+        copied there in a graphics mode does not go into its planes (ec41e0)."""
+        return self.smm_outside is not None or self.smram_open != self.smram_pending
 
     def _sis496_bank_read(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -5259,6 +5273,8 @@ class BiosEmulator:
                 self._clear_screen(0x07)
                 for plane in self.vga_planes:  # graphics memory too
                     plane[:] = bytes(len(plane))
+                if not self._smram_in_view():  # and what a program reads back of it (ec41e0
+                    self.uc.mem_write(0xA0000, bytes(0x10000))  # keeps its text above A9600)
             # the mode's register values: all planes written, write mode 0, no set/reset
             self.vga_seq[2] = 0x0F
             self.vga_gc[0:9] = bytes([0, 0, 0, 0, 0, 0, 0x05, 0x0F, 0xFF])
@@ -5407,12 +5423,16 @@ class BiosEmulator:
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
     ) -> None:
         """A read loads the latches (what the program gets is not modelled)."""
+        if self._smram_in_view():
+            return
         off = (addr + size - 1) & 0xFFFF
         self.vga_latch = [p[off] for p in self.vga_planes]
 
     def _vga_write(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
     ) -> None:
+        if self._smram_in_view():
+            return
         if self.video_mode not in PLANAR_MODES:
             return
         gc, mask = self.vga_gc, self.vga_seq[2]

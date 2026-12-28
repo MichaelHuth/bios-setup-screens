@@ -450,6 +450,61 @@ def test_a_slice_that_ends_after_a_mov_with_f4_in_it_is_no_hlt() -> None:
     assert emu.stopped_reason == "halted" and memory(emu, OUT) == b"\x5a"
 
 
+def test_a_sis_630_opens_its_smram_at_a0000_only() -> None:
+    devices = {(0, 0): bios_emu.pci_config(0x1039, 0x0630, 0x060000)}
+    emu = bios_emu.BiosEmulator(rom(HALT), devices=devices)
+    emu.uc.mem_write(0xA8000, b"video")
+    emu.uc.mem_write(0xB8000, b"text")
+    write_config(emu, 0x6A, 0xC0)  # at A0000-AFFFF, closed
+    assert not emu.smram_open
+    write_config(emu, 0x6A, 0xD0)  # open to code outside SMM
+    assert emu.smram_open and emu.smram_pending
+    emu._swap_smram()
+    assert memory(emu, 0xA8000, 5) == bytes(5) and memory(emu, 0xB8000, 4) == b"text"
+    emu._swap_smram()
+    assert memory(emu, 0xA8000, 5) == b"video"
+
+
+# mov ax,mode ; int 10h
+def set_mode(mode: int) -> bytes:
+    return b"\xb8" + struct.pack("<H", mode) + b"\xcd\x10"
+
+
+def test_an_smm_handler_copied_in_a_graphics_mode_stays_out_of_the_picture() -> None:
+    # mode 12h, 6Ah of a SiS 630 to D0h, a byte to A800:0000, 6Ah to C0h, another to A800:0001
+    out6a = b"\x66\xb8\x68\x00\x00\x80\xba\xf8\x0c\x66\xef\xb2\xfe\xb0%c\xee"
+    code = set_mode(0x12) + out6a % 0xD0 + b"\xb9\x00\xa8\x8e\xc1\x26\xc6\x06\x00\x00\xf4"
+    code += out6a % 0xC0 + b"\x26\xc6\x06\x01\x00\xff" + HALT
+    devices = {(0, 0): bios_emu.pci_config(0x1039, 0x0630, 0x060000)}
+    emu = bios_emu.BiosEmulator(rom(code), devices=devices)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"
+    assert all(plane[0x8000:0x8002] == b"\x00\xff" for plane in emu.vga_planes)
+    assert emu.smram_hidden[0x8000] == 0xF4 and memory(emu, 0xA8000, 2) == b"\x00\xff"
+
+
+def test_an_smm_handler_behind_a_via_host_stays_out_of_the_picture() -> None:
+    # dx34r111: 63h bits 1-0 = 01 open the SMRAM for the copy to A8000, in mode 12h
+    devices = {(0, 0): bios_emu.pci_config(0x1106, 0x0691, 0x060000)}
+    emu = bios_emu.BiosEmulator(rom(set_mode(0x12) + HALT), devices=devices)
+    emu.run(0xF000, 0xFFF0)
+    for value, seen in ((0x01, 0x00), (0x00, 0xF4)):
+        write_config(emu, 0x63, value)
+        assert emu.smram_pending
+        emu.smram_pending = False  # (the swap itself is done between two runs)
+        emu._vga_write(emu.uc, 0, 0xA8000, 1, 0xF4, None)
+        assert all(plane[0x8000] == seen for plane in emu.vga_planes)
+
+
+def test_a_mode_set_clears_the_whole_graphics_memory() -> None:
+    # ec41e0's POST keeps its text behind the picture, at AA6A8 (bit 7 of the mode: not cleared)
+    for mode, left in ((0x12, 0), (0x92, 0x5A)):
+        emu = bios_emu.BiosEmulator(rom(set_mode(mode) + HALT))
+        emu.uc.mem_write(0xAA6A8, b"\x5a")
+        emu.run(0xF000, 0xFFF0)
+        assert memory(emu, 0xAA6A8)[0] == left
+
+
 def test_smram_at_d0000_is_the_half_hidden_at_b0000() -> None:
     # mov eax,80000048h ; mov dx,0CF8h ; out dx,eax ; mov dl,0FCh, then 3 and 1 to 48h with a
     # byte written to D000:0000 while it is open, read back while it is closed and open again
