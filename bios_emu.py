@@ -1339,6 +1339,19 @@ class IdleChip:
         pass
 
 
+class Latches:
+    """Registers that read back what was written to them."""
+
+    def __init__(self) -> None:
+        self.values: dict[int, int] = {}
+
+    def read(self, port: int) -> int:
+        return self.values.get(port, 0)
+
+    def write(self, port: int, value: int) -> None:
+        self.values[port] = value
+
+
 class Stop(Exception):
     pass
 
@@ -1459,6 +1472,9 @@ FLASH_HALF = bytes.fromhex("e49424f7")
 # the memory configuration for them and the memory's size in 64 KB
 SCAMP_BANKS = bytes.fromhex("0f090001300a8000f00b0001")
 
+# ALR's Evolution IV (EISA, its own chipset at 0C00h-0C4Fh): register 0C30h bit 0 opens A20,
+# "mov dx,0C30h / in al,dx / or al,1 / out dx,al"
+ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
 # PhoenixBIOS on a SiS 96x south bridge (Fujitsu Siemens D1875), from its boot block: writes the
 # ACPI base F000h to registers 74h and 75h of the LPC bridge at 0:2.0
 SIS_PHOENIX = bytes.fromhex("b90200bb00f08afbb374")
@@ -2401,6 +2417,9 @@ class BiosEmulator:
         self.board_chips: dict[int, BoardChip] = {}  # by their ports
         if self.sis_phoenix:  # the audio function's I/O at A000h: POST waits while its codec is
             self.board_chips.update(dict.fromkeys(range(0xA000, 0xA100), IdleChip()))  # busy
+        self.alr = ALR_A20 in full_rom
+        if self.alr:
+            self.board_chips.update(dict.fromkeys(range(0xC00, 0xC50), Latches()))
         self.wd76c10 = dict(WD76C10_REGS) if WD76C10_UNLOCK in rom else {}
         self.wd76c10_open = False
         # the device with the PAM registers and DRAM rows of a host that is not device 0
@@ -6596,6 +6615,9 @@ class BiosEmulator:
         if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):
             self.sio_timer = value & 0xFFFF
             return
+        if port == 0xC30 and self.alr:
+            self.a20_fast = bool(value & 1)
+            self._set_a20(self.a20_kbc or self.a20_fast)
         if port in self.board_chips:
             for i in range(size):  # (a word: index and data, or a 16-bit address)
                 if port + i in self.board_chips:

@@ -2728,6 +2728,17 @@ def _board(marker: bytes, ram_mb: int = 32) -> bios_emu.BiosEmulator:
     return bios_emu.BiosEmulator(bytes(image), ram_mb=ram_mb)
 
 
+def test_alrs_evolution_opens_a20_in_its_register_0c30h() -> None:
+    emu = _board(bios_emu.ALR_A20)
+    emu._out(emu.uc, 0x64, 1, 0xD1, None)
+    emu._out(emu.uc, 0x60, 1, 0xDD, None)  # closed by the 8042
+    assert not emu.a20
+    emu._out(emu.uc, 0xC30, 1, 0x01, None)
+    assert emu.a20
+    emu._out(emu.uc, 0xC30, 1, 0xFE, None)
+    assert not emu.a20 and emu._in(emu.uc, 0xC30, 1, None) == 0xFE
+
+
 def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None:
     emu = _sis_phoenix_board(DS0 + b"\xba\x48\xf0\xb0\x01\xee" + store_al(OUT) + HALT)
     emu.smbase = 0xF00000
