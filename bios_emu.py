@@ -1899,6 +1899,7 @@ class BiosEmulator:
         # the gate is open when the 8042 output port (bit 1) or port 92h (bit 1) opens it
         self.a20_kbc, self.a20_fast = True, False
         self.kbc_command, self.kbc_queue, self.kbc_command_byte = 0, [], 0x41
+        self.kbd_tested = False  # the keyboard's self-test result is still to come
         # the 8042's input port (command C0h): jumpers and switches; bit 2 is Acer's
         # password jumper (set: Ctrl-Alt-Esc asks for the password first)
         self.kbc_input_port = 0xBF
@@ -2697,7 +2698,7 @@ class BiosEmulator:
             self.irq0_hook = self.uc.hook_add(
                 UC_HOOK_CODE, self._irq0, self.hook_generation["irq0_hook"]
             )
-        elif name == "irq_hook" and (self.hw_keys or self.kbc_queue):
+        elif name == "irq_hook" and (self.hw_keys or self.kbc_queue or self.kbd_tested):
             self.irq_hook = self.uc.hook_add(
                 UC_HOOK_BLOCK, self._irq1, self.hook_generation["irq_hook"]
             )
@@ -4657,10 +4658,14 @@ class BiosEmulator:
             if self.key_gap > 0:  # the INT 09h handler finishes before the next byte comes
                 self.key_gap -= 1
                 return
-            if not self.hw_keys:
+            if not self.hw_keys and not self.kbd_tested:
                 self._retire("irq_hook")
                 return
             if self.kbc_command_byte & 0x10:  # keyboard disabled
+                return
+            if self.kbd_tested:  # (see _kbc_command, ADh)
+                self.kbc_queue, self.irq_pending, self.kbc_aux = [0xAA], True, False
+                self.kbd_tested = False
                 return
             byte = self.hw_keys[0]
             # pressing and releasing are separate moments (a prefix belongs to its code):
@@ -7012,6 +7017,12 @@ class BiosEmulator:
             return
         if cmd in (0xAD, 0xAE):  # disable / enable the keyboard
             self.kbc_command_byte = self.kbc_command_byte & ~0x10 | (0x10 if cmd == 0xAD else 0)
+            if cmd == 0xAD and self.kbc_queue == [0xFA, 0xAA] and not self.kbc_aux:
+                # just reset: its self-test takes half a second, the result comes once it is
+                # enabled again (Fujitsu Siemens D1875 takes no key before it has seen that)
+                self.kbc_queue, self.kbd_tested = [0xFA], True
+            elif cmd == 0xAE and self.kbd_tested:
+                self._want_hook("irq_hook")
         replies = {
             0x20: [self.kbc_command_byte],
             0xAA: [0x55],

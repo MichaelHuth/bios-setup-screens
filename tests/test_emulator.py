@@ -3,6 +3,7 @@ through the 8042 and an INT 09h handler, CMOS, the timer, resets and the run lim
 
 from __future__ import annotations
 
+import re
 import struct
 import time
 import types
@@ -2651,3 +2652,26 @@ def test_a_driver_can_let_a_poll_have_the_keyboards_reply_before_irq_1() -> None
     emu.keyboard_grace = 16
     emu._out(emu.uc, 0x60, 1, 0x00, None)
     assert emu.kbc_queue == [0xFA] and emu.reply_grace == 16
+
+
+def test_a_keyboard_switched_off_after_its_reset_answers_later() -> None:
+    # INT 09h stores what it reads at OUT; FFh to the keyboard, FAh read, then off (ADh), the
+    # controller's buffer read as empty, on again (AEh) and interrupts on
+    code = bytearray(DS0 + set_vector(9, 0) + b"\xb0\xff\xe6\x60\xe4\x60\x90" * 1)
+    code[-3:] = b"\xb0\xad\xe6\x64\xe4\x60" + store_al(OUT + 1)
+    code += b"\xe4\x64\x24\x01" + store_al(OUT + 2) + b"\xb0\xae\xe6\x64\xfb"
+    code += b"\xb9\x00\x20\x90\xe2\xfd" + HALT  # a wait
+    struct.pack_into("<H", code, len(DS0) + 4, CODE_AT + len(code))
+    code += b"\xe4\x60" + store_al(OUT) + b"\xb0\x20\xe6\x20\xcf"
+    emu = bios_emu.BiosEmulator(rom(bytes(code)))
+    emu.pic_mask = 0
+    emu.kbc_command_byte |= 1
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 3) == b"\xaa\xfa\x00"
+
+
+def _board(marker: bytes, ram_mb: int = 32) -> bios_emu.BiosEmulator:
+    """An emulator whose ROM holds the bytes a chip is known by."""
+    image = bytearray(rom(HALT))
+    image[0x8000 : 0x8000 + len(marker)] = marker
+    return bios_emu.BiosEmulator(bytes(image), ram_mb=ram_mb)
