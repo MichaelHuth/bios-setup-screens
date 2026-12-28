@@ -3302,3 +3302,30 @@ def test_hippos_latch_at_port_e0h_switches_the_shadow_ram() -> None:
     ports(emu, (0xE0, 0x01))
     assert list(emu.pam) == [0x10, 0, 0, 0, 0, 0x11, 0x11]
     assert emu._in(emu.uc, 0xE0, 1, None) == 1
+
+
+def test_a_686lcds_logic_chip_pages_the_flash_and_resets_a_halted_cpu() -> None:
+    # F1h bit 0 clear: the multiplier is set, then the CPU halts; the second time POST goes on
+    code = b"\xe4\xf1\xa8\x01\x75\x11\xb0\x31\xe6\xf0\xb0\x02\xe6\xfe"
+    code += bios_emu.LOGIC_CHIP_F0 + DS0 + b"\xb0\x03\xe6\xf9"  # (then flash page 3)
+    code += b"\xb8\x00\xe8\x8e\xc0\x26\xa0\x00\x00" + store_al(OUT) + HALT
+    image = bytearray(with_code(0x40000, tail=code))
+    image[0x200:0x204] = struct.pack("<HH", 0x8086, 0x1250)
+    image[0x18000], image[0x28000] = 0x33, 0x55
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.max_instructions = 10_000
+    emu.run(0xF000, 0xFFF0)
+    assert emu.multiplier_set == 2 and memory(emu, OUT, 1) == b"\x33"
+    emu.pci_addr = 0x8000005C
+    emu._pci_write(0xCFF, 1, 0x0F)  # (a reserved bit: still the 430HX's shadow register)
+    assert emu.pam_valid
+
+
+def test_smscs_clock_has_a_second_bank_of_cmos_ram() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    ports(emu, (0x70, 0x32), (0x71, 0x19))
+    ports(emu, (0x3F0, 0x55), (0x3F0, 0x07), (0x3F1, 0x06), (0x3F0, 0xF0), (0x3F1, 0x80))
+    ports(emu, (0x3F0, 0xAA), (0x70, 0x32), (0x71, 0xE7))
+    assert emu._in(emu.uc, 0x71, 1, None) == 0xE7
+    ports(emu, (0x3F0, 0x55), (0x3F0, 0xF0), (0x3F1, 0x00), (0x3F0, 0xAA), (0x70, 0x32))
+    assert emu._in(emu.uc, 0x71, 1, None) == 0x19

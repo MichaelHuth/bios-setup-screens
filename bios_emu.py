@@ -1507,6 +1507,11 @@ CHAMPION_SHADOW = re.compile(
 # "in al,92h / test al,80h / jz": waits for bit 7 of port 92h
 PORT92_WAIT = bytes.fromhex("e492a88074fa")
 
+# "mov al,5 / out F9h,al / mov al,FFh / out 80h,al / hlt": Inside Technology's 686LCD-S has a
+# logic chip at ports F0h-FFh. F9h selects the 32 KB page of the flash at E8000h (5: the normal
+# mapping). F0h <- 31h sets the CPU's multiplier (FEh): the chip resets the CPU once it halts;
+# F1h bit 0 then keeps POST from doing so again
+LOGIC_CHIP_F0 = bytes.fromhex("b005e6f9b0ffe680f4")
 # "in al,E0h / (two jcxz) / and al,FEh / out E0h,al": a latch that switches the shadow RAM
 # (see _e0_shadow)
 E0_SHADOW = bytes.fromhex("e4e0e300e30024fee6e0")
@@ -2335,6 +2340,8 @@ class BiosEmulator:
             self.flash_half = rom[:0x10000]
         # Hippo DCA2's latch at port E0h (E0_SHADOW), 0 after a reset; None: not there
         self.e0_latch: int | None = 0 if E0_SHADOW in rom else None
+        self.logic_chip = LOGIC_CHIP_F0 in full_rom and len(full_rom) == 0x40000
+        self.multiplier_set = 0  # (1: written, the CPU has still to halt; 2: set)
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
         chip = HP_CHIP.search(rom)
         self.hp_port = int.from_bytes(chip[1], "little") if chip else 0
@@ -3306,6 +3313,13 @@ class BiosEmulator:
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update(range(8, 16))
 
+    def _logic_chip_page(self, page: int) -> None:
+        """The 32 KB flash page at E8000-EFFFF (LOGIC_CHIP_F0)."""
+        shown = self.acc_rom[(page & 7) * 0x8000 :][:0x8000]
+        view = self.rom_view[:0x28000] + shown + self.rom_view[0x30000:]
+        self._shadow_change(lambda: setattr(self, "rom_view", view))
+        self.rom_dirty.update((10, 11))
+
     def _e0_shadow(self, value: int) -> None:
         """Hippo DCA2 (OPTi 82C895, AMI 12/15/93), port E0h bit 0: clear reads E0000-FFFFF from
         the ROM and writes the RAM, set reads the RAM. POST clears it, copies the ROM and
@@ -3759,6 +3773,11 @@ class BiosEmulator:
         self.kbc_command_byte &= ~0x04  # the 8042 too: a cold start for POST
         if self.dell_server and 0xF0 in self.board_chips:
             self.board_chips[0xF0].write(0xF0, 0)  # (see dell_server)
+        if self.logic_chip:
+            # and the 430HX's shadow registers: the boot block unpacks the BIOS again
+            self._logic_chip_page(5)
+            self.pci_devices[0, 0][0x59:0x60] = bytes(7)
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
         if (isa := self.pci_devices.get((7, 0))) is not None:
             isa[0x4E] = PIIX_XBCS.get(int.from_bytes(isa[2:4], "little"), isa[0x4E])
         pb = self.pci_devices.get((25, 0))
@@ -4156,7 +4175,8 @@ class BiosEmulator:
         for i in range(size):
             if self.pam_base <= reg + i <= self.pam_base + 6 and self.pam_valid:
                 byte = value >> (8 * i) & 0xFF
-                if byte & reserved:  # not an Intel chipset, these mean else
+                if byte & reserved and not self.logic_chip:  # not an Intel chipset, these
+                    # mean else (686LCD-S, a 430HX, does set a reserved bit: 5Fh <- 0Fh)
                     self._pam_off()
                     return
                 self._set_pam(reg + i - self.pam_base, byte)
@@ -6332,6 +6352,8 @@ class BiosEmulator:
             return 1
         if port == 0x70 and size == 1:
             return self.cmos_index_written
+        if port == 0x71 and self._rtc_upper_bank():
+            return self.cmos_hi[self.cmos_index & 0x7F]
         if port == 0x71:
             if (bank := self._sis_rtc_bank()) is not None:
                 return bank[self.cmos_index & 0x7F]
@@ -6464,6 +6486,8 @@ class BiosEmulator:
             return self.kbc_last
         if port == 0x94 and self.flash_half:
             return self.port94
+        if self.logic_chip and port == 0xF1:
+            return 0xFE | (self.multiplier_set == 2)
         if port == 0xE0 and self.e0_latch is not None:
             return self.e0_latch
         if port == 0x92:
@@ -6596,6 +6620,11 @@ class BiosEmulator:
             return True
         self.sio_regs[self._sio_key(0x3F0)] = value
         return True
+
+    def _rtc_upper_bank(self) -> bool:
+        """SMSC's Super I/O with a clock in it: register F0h of logical device 6, bit 7, puts
+        the upper 128 bytes of the CMOS RAM behind ports 70h/71h (686LCD-S)."""
+        return self.sio_regs.get((0x3F0, 6, 0xF0), 0) & 0x80 != 0
 
     def _sio_key(self, port: int) -> tuple:
         """The Super I/O register the index port points at: global registers below 30h,
@@ -7021,6 +7050,10 @@ class BiosEmulator:
             return
         if self.flash_half and port == 0x94:
             self._flash_half(value & 0xFF)
+        elif self.logic_chip and port == 0xF0 and value & 0xFF == 0x31:
+            self.multiplier_set = self.multiplier_set or 1
+        elif self.logic_chip and port == 0xF9:
+            self._logic_chip_page(value)
         if port in (0x3F0, 0x3F1) and size == 1 and self._ali_sio_write(port, value & 0xFF):
             return
         if port in (0xC92, 0xCA1) and size == 1 and not self.pci_devices:
@@ -7214,6 +7247,8 @@ class BiosEmulator:
             self.cmos_hi[self.cmos_hi_index] = value & 0xFF
         elif port == 0x71 and (bank := self._sis_rtc_bank()) is not None:
             bank[self.cmos_index & 0x7F] = value & 0xFF
+        elif port == 0x71 and self._rtc_upper_bank():
+            self.cmos_hi[self.cmos_index & 0x7F] = value & 0xFF
         elif port == 0x71:
             self.cmos[self.cmos_index & 0x7F] = value & 0xFF
             self.cmos_polls = 0
@@ -8241,6 +8276,13 @@ class BiosEmulator:
                         # "mov cx,-1 / loop $ / hlt": the reset set off through a chipset
                         # register comes meanwhile (ser782, a CMOS byte notes it)
                         self.spin_resets += 1
+                        self._cpu_reset()
+                        remaining, pc = self.max_instructions, 0xFFFF0
+                        continue
+                    if self.multiplier_set == 1:
+                        self.multiplier_set = 2
+                        self._hard_reset()
+                        self._apply_shadow()
                         self._cpu_reset()
                         remaining, pc = self.max_instructions, 0xFFFF0
                         continue

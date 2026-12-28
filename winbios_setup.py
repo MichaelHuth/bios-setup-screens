@@ -208,6 +208,8 @@ class WinBios:
                 # (5280-v101's boot block sets CMOS 78h bit 7 and resets through CF9h once)
                 emu.cf9_resets_in_place = 2
                 break
+            if emu.logic_chip:  # (686LCD-S: once, after its CMOS is set up from the flash)
+                emu.cf9_resets_in_place = 2
             key = SPACE_KEY if b"Hit SPACE if you want to run SETUP" in rom + hints else DEL_KEY
             emu.press_keys(key * 30, when_text="KB OK")
             screen = emu.run(0xF000, 0xFFF0)
