@@ -517,6 +517,40 @@ def test_a_mode_set_clears_the_whole_graphics_memory() -> None:
         assert memory(emu, 0xAA6A8)[0] == left
 
 
+def glyph(emu: bios_emu.BiosEmulator, c: int, bright: bool = False) -> bytes:
+    screen = emu.screen()
+    font = screen.bright_font if bright else screen.font
+    assert font is not None
+    return font[c * 16 : c * 16 + 16]
+
+
+def test_characters_loaded_into_the_font_plane_join_the_roms_font() -> None:
+    # AMI's logo: sequencer 2 = 4 (plane 2 alone), FFh to a line of character 80h, 0 to 81h's
+    code = b"\xba\xc4\x03\xb8\x02\x04\xef\xb9\x00\xa0\x8e\xc1\x26\xc6\x06\x03\x10\xff"
+    code += b"\x26\xc6\x06\x20\x10\x00\xb8\x02\x03\xef"
+    rom_font = bios_emu.FONTS[16]
+    emu = bios_emu.BiosEmulator(rom(set_mode(3) + code + HALT))
+    emu.run(0xF000, 0xFFF0)
+    assert glyph(emu, 0x80) == b"\0\0\0\xff" + bytes(12)
+    assert glyph(emu, 0x81) == bytes(16)  # (loaded empty: not the ROM's)
+    assert glyph(emu, 0x41) == rom_font[0x410:0x420]
+    emu = bios_emu.BiosEmulator(rom(set_mode(3) + code + set_mode(3) + HALT))
+    emu.run(0xF000, 0xFFF0)
+    assert emu.screen().font == rom_font
+
+
+def test_int_10h_loads_a_font_and_selects_the_one_of_the_bright_characters() -> None:
+    # AX=1100h, BH=16 lines, BL=1 (block), CX=1, DX=80h, ES:BP=F000:E05B (Gateway's POST)
+    load = b"\xb9\x00\xf0\x8e\xc1\xbd\x5b\xe0\xb8\x00\x11\xbb\x01\x10\xb9\x01\x00\xba\x80\x00"
+    select = b"\xb8\x03\x11\xb3\x04\xcd\x10"  # AX=1103h, BL=4: block 1 for attribute bit 3
+    image = rom(set_mode(3) + load + b"\xcd\x10" + select + HALT)
+    emu = bios_emu.BiosEmulator(image)
+    emu.run(0xF000, 0xFFF0)
+    assert glyph(emu, 0x80, bright=True) == memory(emu, 0xFE05B, 16)
+    assert glyph(emu, 0x80) == bios_emu.FONTS[16][0x800:0x810]
+    assert glyph(emu, 0x41, bright=True) == bios_emu.FONTS[16][0x410:0x420]
+
+
 def test_smram_at_d0000_is_the_half_hidden_at_b0000() -> None:
     # mov eax,80000048h ; mov dx,0CF8h ; out dx,eax ; mov dl,0FCh, then 3 and 1 to 48h with a
     # byte written to D000:0000 while it is open, read back while it is closed and open again

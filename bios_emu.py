@@ -105,6 +105,7 @@ MDA_VRAM = 0xB0000  # (the text page in mode 7)
 # the ROM fonts as a VGA BIOS would have them (INT 10h AX=1130h): character height -> address
 FONT_ADDRS = {16: 0xC1000, 14: 0xC2000, 8: 0xC3000}
 FONT_PLANE = 0xA0000  # fonts loaded into plane 2: 32 bytes per character
+FONT_BLOCKS = [0, 0x4000, 0x8000, 0xC000, 0x2000, 0x6000, 0xA000, 0xE000]  # its 8 fonts
 SHADOW_BASE = 0xC0000
 ALI_P54C = b"PCI/ISA P54C BIOS"  # (Acer: see _ali_pam)
 TIMER_SLICE = 500_000  # instructions between two timer interrupts (with timer_irq)
@@ -2136,6 +2137,8 @@ class BiosEmulator:
         self.vga_latch, self.vga_seq, self.vga_gc = [0] * 4, bytearray(8), bytearray(16)
         self.vga_seq[2], self.vga_gc[8] = 0x0F, 0xFF  # as the VGA BIOS leaves them
         self.vga_seq[2], self.vga_gc[8], self.vga_index = 0x0F, 0xFF, [0, 0]
+        # characters written over the ROM's fonts since the mode set (their place in plane 2 / 32)
+        self.font_loaded: set[int] = set()
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self._vga_write, None, 0xA0000, 0xAFFFF)
         self.uc.hook_add(UC_HOOK_MEM_READ, self._vga_read, None, 0xA0000, 0xAFFFF)
         self.port61 = 0
@@ -5279,7 +5282,8 @@ class BiosEmulator:
                 if not self._smram_in_view():  # and what a program reads back of it (ec41e0
                     self.uc.mem_write(0xA0000, bytes(0x10000))  # keeps its text above A9600)
             # the mode's register values: all planes written, write mode 0, no set/reset
-            self.vga_seq[2] = 0x0F
+            self.vga_seq[2:4] = b"\x0f\0"
+            self.font_loaded = set()
             self.vga_gc[0:9] = bytes([0, 0, 0, 0, 0, 0, 0x05, 0x0F, 0xFF])
             self._set_cursor(0, 0)
             self.uc.mem_write(FONT_PLANE, bytes(256 * 32))
@@ -5384,6 +5388,8 @@ class BiosEmulator:
             uc.reg_write(UC_X86_REG_BP, addr & 0xF)
             uc.reg_write(UC_X86_REG_CX, self.char_height)
             uc.reg_write(UC_X86_REG_DL, ROWS - 1)
+        elif ah == 0x11:
+            self._int10_font(r(UC_X86_REG_AL))
         elif r(UC_X86_REG_AX) == 0x4F01 and self.vbe_info:  # mode information: 640x480, 256 colors
             info = struct.pack("<HBBHHHHIH", 0x1B, 7, 0, 64, 64, 0xA000, 0, 0, 640)
             info += struct.pack("<HHBBBBBBBB", 640, 480, 8, 16, 1, 8, 1, 4, 0, 1)
@@ -5400,6 +5406,28 @@ class BiosEmulator:
         elif ah == 0x1A:
             uc.reg_write(UC_X86_REG_AL, 0x1A)
             uc.reg_write(UC_X86_REG_BX, 0x0008)  # VGA color
+
+    def _int10_font(self, al: int) -> None:
+        """INT 10h, AH = 11h: a program loads characters of its own (AL = 00h or 10h: CX of
+        them from DX on, BH lines each, at ES:BP) over the ROM's font in block BL, or the ROM's
+        again (01h/11h 8x14, 04h/14h 8x16), or selects the blocks shown (03h). Only fonts as
+        high as the mode's: the others would change the number of rows."""
+        r, uc = self.uc.reg_read, self.uc
+        kind, height, block = al & 0xEF, self.char_height, r(UC_X86_REG_BL)
+        if kind == 0x03:
+            self.vga_seq[3] = block
+            return
+        if self._smram_in_view() or block > 7 or self.video_mode in PLANAR_MODES:
+            return
+        plane = FONT_PLANE + FONT_BLOCKS[block]
+        if {0x01: 14, 0x04: 16}.get(kind) == height:
+            uc.mem_write(plane, bytes(256 * 32))  # (empty: see _font())
+        elif kind == 0x00 and r(UC_X86_REG_BH) == height:
+            first, table = r(UC_X86_REG_DX), (r(UC_X86_REG_ES) << 4) + r(UC_X86_REG_BP)
+            for i in range(min(r(UC_X86_REG_CX), 256 - first)):
+                glyph = bytes(uc.mem_read(table + i * height, height))
+                uc.mem_write(plane + 32 * (first + i), glyph.ljust(32, bytes(1)))
+                self.font_loaded.add((plane - FONT_PLANE >> 5) + first + i)
 
     def _int10_palette(self, al: int) -> None:
         r, uc = self.uc.reg_read, self.uc
@@ -5437,6 +5465,8 @@ class BiosEmulator:
         if self._smram_in_view():
             return
         if self.video_mode not in PLANAR_MODES:
+            if self.vga_seq[2] == 0x04:  # (only plane 2 selected: that of the fonts)
+                self.font_loaded.add((addr & 0xFFFF) >> 5)
             return
         gc, mask = self.vga_gc, self.vga_seq[2]
         mode, func, bitmask = gc[5] & 3, gc[3] >> 3 & 3, gc[8]
@@ -8229,6 +8259,25 @@ class BiosEmulator:
             and _has_text(self.uc.mem_read(MDA_VRAM, COLS * ROWS * 2))
         )
 
+    def _font(self, block: int, h: int) -> bytes:
+        """One of the 8 fonts in plane 2, as far as the program loaded it: a mode set leaves the
+        ROM's there, which the emulator does not write (all 0)."""
+        plane = bytes(self.uc.mem_read(FONT_PLANE + FONT_BLOCKS[block], 256 * 32))
+        if not any(plane):
+            return FONTS[h]
+        font = b"".join(plane[c * 32 : c * 32 + h] for c in range(256))
+        if self.fill_solid_font:
+            return _solid_font_filled(font, h)
+        if h not in FONTS or _letters_in_font(font, h):
+            return font
+        first = FONT_BLOCKS[block] >> 5
+        loaded = {i - first for i in self.font_loaded}
+        if loaded.isdisjoint(range(0x41, 0x5B)):
+            # (some characters only: AMI's POST loads its logo and the Energy Star so)
+            fonts = ((font if c in loaded else FONTS[h], c * h) for c in range(256))
+            return b"".join(source[at : at + h] for source, at in fonts)
+        return FONTS[h]  # (junk in the plane, the text is right: AT29C010A's Hi-Flex)
+
     def screen(self) -> Screen:
         if self.video_mode in PLANAR_MODES:
             return self._graphics_screen()
@@ -8243,15 +8292,13 @@ class BiosEmulator:
         for i in range(COLS * ROWS):
             s.put(i % COLS, i // COLS, raw[2 * i], raw[2 * i + 1])
         h = s.char_height = self.char_height
-        plane = bytes(self.uc.mem_read(FONT_PLANE, 256 * 32))
-        if any(plane):  # the program loaded its own font
-            s.font = b"".join(plane[c * 32 : c * 32 + h] for c in range(256))
-            if self.fill_solid_font:
-                s.font = _solid_font_filled(s.font, h)
-            elif h in FONTS and not _letters_in_font(s.font, h):
-                s.font = FONTS[h]  # (junk in the plane, the text is right: AT29C010A's Hi-Flex)
-        else:
-            s.font = FONTS[h]
+        # the character map select register: bits 0, 1 and 4 the block of ordinary characters,
+        # 2, 3 and 5 the one of those with attribute bit 3 (the bright ones)
+        maps = self.vga_seq[3]
+        normal, bright = maps & 3 | maps >> 2 & 4, maps >> 2 & 3 | maps >> 3 & 4
+        s.font = self._font(normal, h)
+        if bright != normal:
+            s.bright_font = self._font(bright, h)
         s.palette = [tuple(v * 255 // 63 for v in self.dac[p]) for p in self.palette_regs]
         if not any(any(c) for c in s.palette):  # DAC cleared by POST and never reloaded (a
             s.palette = [
