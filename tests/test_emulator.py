@@ -2654,6 +2654,57 @@ def test_a_driver_can_let_a_poll_have_the_keyboards_reply_before_irq_1() -> None
     assert emu.kbc_queue == [0xFA] and emu.reply_grace == 16
 
 
+def _sis_phoenix_board(code: bytes = HALT) -> bios_emu.BiosEmulator:
+    """A PhoenixBIOS on a SiS 96x south bridge whose boot block sets the ACPI base F000h."""
+    image = bytearray(rom(code))
+    image[0x8000 : 0x8000 + len(bios_emu.SIS_PHOENIX)] = bios_emu.SIS_PHOENIX
+    emu = bios_emu.BiosEmulator(bytes(image))
+    _pci_byte(emu, 0x75, 0xF0, slot=2)
+    return emu
+
+
+def test_a_sis_96x_resets_the_cpu_through_its_init_register() -> None:
+    emu = _sis_phoenix_board()
+    emu.cf9_resets_in_place = 1
+    _pci_byte(emu, 0x71, 0x10)  # F0000-FFFFF read from the RAM
+    _pci_byte(emu, 0x73, 0x10)  # and written
+    assert emu.pam[0] == 0x30
+    _pci_byte(emu, 0x46, 0x40, slot=2)
+    assert not emu.cpu_reset_pending
+    _pci_byte(emu, 0x46, 0xC0, slot=2)
+    assert emu.cpu_reset_pending and not any(emu.pam)
+    assert emu.pci_devices[(2, 0)][0x46] == 0
+
+
+def test_a_sis_96xs_acpi_registers() -> None:
+    emu = _sis_phoenix_board()
+    emu.pm_regs[0x40] = 0x21  # LEG_STS: cleared by writing ones
+    emu._out(emu.uc, 0xF040, 1, 0x20, None)
+    assert emu._in(emu.uc, 0xF040, 1, None) == 0x01
+    emu._out(emu.uc, 0xF068, 2, 0x2001, None)  # GPIO 0 and 13 inputs: high
+    assert emu._in(emu.uc, 0xF064, 2, None) == 0x2001
+    assert emu._in(emu.uc, 0xF061, 1, None) == 0x80  # switched on by the power button
+    assert emu._in(emu.uc, 0xA044, 1, None) == 0  # the audio codec is not busy
+
+
+def test_a_sis_96x_shows_its_cmos_banks_at_ports_70h_and_71h() -> None:
+    emu = _sis_phoenix_board()
+    clock = emu.cmos[4]
+
+    def cell(value: int | None = None) -> int:
+        emu._out(emu.uc, 0x70, 1, 0x04, None)
+        if value is not None:
+            emu._out(emu.uc, 0x71, 1, value, None)
+        return emu._in(emu.uc, 0x71, 1, None)
+
+    _pci_byte(emu, 0x48, 0x80, slot=2)  # the upper 128 bytes
+    assert cell(0xDB) == 0xDB and emu.cmos_hi[4] == 0xDB
+    _pci_byte(emu, 0x48, 0x40, slot=2)  # the power control registers
+    assert cell(0x55) == 0x55 and emu.cmos_hi[4] == 0xDB
+    _pci_byte(emu, 0x48, 0x10, slot=2)
+    assert cell() == clock == emu.cmos[4]
+
+
 def test_a_keyboard_switched_off_after_its_reset_answers_later() -> None:
     # INT 09h stores what it reads at OUT; FFh to the keyboard, FAh read, then off (ADh), the
     # controller's buffer read as empty, on again (AEh) and interrupts on
@@ -2675,3 +2726,18 @@ def _board(marker: bytes, ram_mb: int = 32) -> bios_emu.BiosEmulator:
     image = bytearray(rom(HALT))
     image[0x8000 : 0x8000 + len(marker)] = marker
     return bios_emu.BiosEmulator(bytes(image), ram_mb=ram_mb)
+
+
+def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None:
+    emu = _sis_phoenix_board(DS0 + b"\xba\x48\xf0\xb0\x01\xee" + store_al(OUT) + HALT)
+    emu.smbase = 0xF00000
+    emu.uc.mem_write(0xF08000, b"\x2e\xc6\x06\x00\x90\x5a\x0f\xaa")  # mov cs:[9000h],5Ah ; rsm
+    emu._out(emu.uc, 0xF048, 1, 0x01, None)
+    assert not emu.smi_pending  # not enabled
+    emu._out(emu.uc, 0xF042, 1, 0x21, None)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.pm_regs[0x40] & 0x21 == 0x21 and memory(emu, OUT) == b"\x01"
+    assert memory(emu, 0xF09000) == b"\x5a" and emu.stopped_reason == "halted"
+    state = int.from_bytes(memory(emu, 0xF08000 + bios_emu.SMM_IO_STATE, 4), "little")
+    assert state == 0xF048 << 16 | 1 << 1 | 1
+    assert memory(emu, 0xF08000 + bios_emu.SMM_REVISION, 4) == b"\x04\x00\x03\x00"

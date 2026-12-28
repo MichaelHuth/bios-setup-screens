@@ -2569,9 +2569,9 @@ def _phoenix_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "with the right arrow, their sub-menus (two levels) with Down and Enter)"
     )
     result["note"] = (
-        "Values are PhoenixBIOS's own defaults (the CMOS was empty). The PC is "
-        "emulated: CPU type and speed, memory (32 MB SDRAM) and drives are what "
-        "POST found in the emulator. Images are attached."
+        "Values are PhoenixBIOS's own defaults (the CMOS was empty). The PC is emulated: CPU "
+        f"type and speed, memory ({phoenix_setup.ram_mb(rom)} MB SDRAM) and drives are what POST "
+        "found in the emulator. Images are attached."
     )
     return result
 

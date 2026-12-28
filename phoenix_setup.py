@@ -37,6 +37,7 @@ DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 ENTER = [0x1C, 0x9C]
 F_KEYS = {1: [0x3B, 0xBB], 2: [0x3C, 0xBC]}
 DEL = [0x53, 0xD3]
+SHORT_PROMPT = b"<F2> BIOS Setup"  # (PhoenixBIOS 5.00 of 2003, under its logo)
 MAX_TABS = 10
 SUB_LEVELS = 2  # sub-menus and the sub-menus they open
 # a long page: further screens at most, Down presses per step, steps, new rows for a screen
@@ -90,6 +91,12 @@ def _screen_key(text: str) -> list[int] | None:
         return None
     name = m.group(1).upper()
     return DEL if name == "DEL" else F_KEY_CODES.get(int(name[1:]))
+
+
+def ram_mb(rom: bytes) -> int:
+    """The emulated board's memory. (Unicorn's SGDT in 16-bit code keeps 24 bits of the base: the
+    SMM handler of Fujitsu Siemens D1875, at the end of the RAM, gets lost above 16 MB.)"""
+    return 16 if bios_emu.SIS_PHOENIX in rom else 32
 
 
 def _title(strings: bytes) -> bytes:
@@ -187,35 +194,38 @@ class PhoenixSetup:
         # TriGem Dublin ("31811.EM", ICH2, 2001): its INT 09h handler takes
         # DEL for setup only with I/O port 102Ch bit 6 set (a board strap or GPIO)
         ports = {0x102C: 0x40} if b"$IBIOSI$31811.EM" in rom else {}
-        for _ in range(6):
+
+        def machine() -> bios_emu.BiosEmulator:
             emu = bios_emu.BiosEmulator(
-                rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=32
+                rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=ram_mb(rom)
             )
             if prosec:
                 emu.msr_patch_end = 0xF0000
             emu.io_reads = dict(ports)
+            if cmos_hi is not None:
+                emu.cmos_hi[:] = cmos_hi
+            return emu
+
+        for _ in range(6):
+            emu = machine()
             if not emu.pci_devices:  # the POST would only wander about
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                     "so its POST cannot run"
                 )
-            if cmos_hi is not None:
-                emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
             if emu.stopped_reason == "booting (INT 19h)" and not pressed:
                 # no error pause to offer setup: the setup key pressed while POST asks for
                 # keys (Fujitsu-Siemens D1326, after its logo)
-                emu = bios_emu.BiosEmulator(
-                    rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=32
-                )
-                if prosec:
-                    emu.msr_patch_end = 0xF0000
-                emu.io_reads = dict(ports)
-                if cmos_hi is not None:
-                    emu.cmos_hi[:] = cmos_hi
+                emu = machine()
                 emu.press_keys(key * 3, paced=True)
                 pressed = True
                 screen = emu.run(0xF000, 0xFFF0)
+                if emu.stopped_reason == "booting (INT 19h)" and SHORT_PROMPT in strings:
+                    # nor does it ask: its INT 09h handler notes the key (D1875)
+                    emu = machine()
+                    emu.press_keys(key, when_text=SHORT_PROMPT.decode())
+                    screen = emu.run(0xF000, 0xFFF0)
             for _ in range(4):
                 if emu.video_mode in bios_emu.PLANAR_MODES and emu.graphics_font is None:
                     emu.graphics_font = _find_font(emu, strings, title)

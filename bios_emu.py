@@ -772,6 +772,8 @@ AMD_FLASH_ID = b"\x01\xb0"  # (Am29F002T)
 PIIX_IDS = (b"\x86\x80\x2e\x12", b"\x86\x80\x00\x70", b"\x86\x80\x10\x71")
 # an ICH's status registers in the PM I/O space: PM1, GPE0, SMI and TCO
 PM_STATUS = (0, 1, 0x28, 0x29, 0x2A, 0x2B, 0x34, 0x35, 0x64, 0x65, 0x66, 0x67)
+# and a SiS 630's or 96x's: PM1, both GPE, legacy event and device activity status
+SIS_PM_STATUS = (0x00, 0x01, 0x20, 0x21, 0x30, 0x31, 0x40, 0x41, 0x44, 0x45)
 # the south bridges with their GPI inputs at 48h-4Bh of the PM I/O space
 VT823X = [
     b"\x06\x11" + bytes(id_)
@@ -1025,6 +1027,8 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         return devices
     if not devices and CHAMPION_SHADOW.search(rom):
         return _champion_devices()
+    if SIS_PHOENIX in rom:  # (its packed setup names the host bridge; POST does not ask for it)
+        return _sis_mutiol_devices(rom, 0x0655)
     if not devices and SAMURAI in rom:
         # Micron's Samurai: two host bridges at 0:18h and 0:19h (with the shadow registers, see
         # _samurai_pam), here with a PIIX4 at device 1; the ROM names no ID
@@ -1325,6 +1329,16 @@ class BoardChip(Protocol):
     def write(self, port: int, value: int) -> None: ...
 
 
+class IdleChip:
+    """A chip that is there and not busy: all its registers read 0."""
+
+    def read(self, port: int) -> int:
+        return 0
+
+    def write(self, port: int, value: int) -> None:
+        pass
+
+
 class Stop(Exception):
     pass
 
@@ -1444,6 +1458,10 @@ FLASH_HALF = bytes.fromhex("e49424f7")
 # Phoenix on a VLSI SCAMP: from its table of the sizes found in banks 0 to 3 (2 bits each),
 # the memory configuration for them and the memory's size in 64 KB
 SCAMP_BANKS = bytes.fromhex("0f090001300a8000f00b0001")
+
+# PhoenixBIOS on a SiS 96x south bridge (Fujitsu Siemens D1875), from its boot block: writes the
+# ACPI base F000h to registers 74h and 75h of the LPC bridge at 0:2.0
+SIS_PHOENIX = bytes.fromhex("b90200bb00f08afbb374")
 
 # a server's name in PhoenixBIOS 4.0's multiprocessor table: Micron's own chipset
 SAMURAI = b"MICRON  SAMURAI"
@@ -1926,6 +1944,7 @@ class BiosEmulator:
         # after an in-place reset with the F000 segment shadowed, CS still has the base
         # FFFF0000h of a reset (the ROM at 4 GB) until the first far jump (_cpu_reset)
         self.cs_alias, self.alias_hook = False, None
+        self.cs_base = 0xFFFF0000  # where CS F000h starts then (or in SMM, see _smm_switch)
         self.eip_restored = True  # (see _go: a restart above 64 KB in protected mode)
         # the PIT's ticks per emulated cycle (a 33 MHz CPU; a driver may set another: NCR)
         self.pit_ticks_per_cycle = PIT_TICKS_PER_CYCLE
@@ -2285,6 +2304,9 @@ class BiosEmulator:
             and int.from_bytes(chip_south[2:4], "little") in ALI_SOUTH
         )
         self.sis630 = chip_host[0:4] == SIS_630
+        self.sis_phoenix = sis and SIS_PHOENIX in full_rom  # (the 96x's reset, ACPI base, GPIO)
+        self.sis_pm = self.sis630 or self.sis_phoenix  # (the ACPI registers of the 630 datasheet)
+        self.sis_apc = bytearray(128)  # (see _sis_rtc_bank)
         self.chip_smbus = "sis" if sis or self.sis630 else "ali" if ali else ""
         self.chip_smbus_end, self.chip_smbus_bar = False, bytearray(2)
         # an ALi M7101 power management unit the ROM names (in a table of its devices) on a
@@ -2377,6 +2399,8 @@ class BiosEmulator:
             if len(full_rom) == 0x40000:
                 self.uc.mem_write(0xFFF80000, full_rom)
         self.board_chips: dict[int, BoardChip] = {}  # by their ports
+        if self.sis_phoenix:  # the audio function's I/O at A000h: POST waits while its codec is
+            self.board_chips.update(dict.fromkeys(range(0xA000, 0xA100), IdleChip()))  # busy
         self.wd76c10 = dict(WD76C10_REGS) if WD76C10_UNLOCK in rom else {}
         self.wd76c10_open = False
         # the device with the PAM registers and DRAM rows of a host that is not device 0
@@ -3674,6 +3698,15 @@ class BiosEmulator:
                 mar = bytes(b & 0x33 for b in cfg[0x61:0x68])  # (as the PAM of a 440BX)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(mar)))
             return
+        if self.sis_phoenix and cfg is self.pci_devices[(2, 0)] and reg <= 0x46 < reg + size:
+            if cfg[0x46] & 0xC0 == 0xC0:
+                # SiS LPC bridge, INIT enable register: bits 6 and 7 together reset the CPU. (That
+                # the shadowing ends with it is inferred: POST starts anew from the ROM at E0000.)
+                cfg[0x46] &= 0x3F
+                self.pci_devices[(0, 0)][0x70:0x74] = bytes(4)
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
+                self._reset_control(0x04)
+                return
         samurai = cfg is not None and cfg[0:4] == b"\x42\x10\x00\x30"
         if samurai and cfg is not None and reg == 0xCC:  # (its reset control register; POST
             cfg[0xCC] &= ~0x04  # sets bit 1, then bit 2, and waits in "jmp $")
@@ -3785,7 +3818,7 @@ class BiosEmulator:
                     pam[1 + b // 2] |= bits(v) << 4 * (b & 1)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
-        if host is not None and host[0:4] in (SIS_5600, SIS_630):
+        if host is not None and (self.sis_phoenix or host[0:4] in (SIS_5600, SIS_630)):
             if host[0:4] == SIS_5600 and reg <= 0x60 < reg + size:
                 self.row_aliased = 256 << 20 if host[0x60] & 0x0F == 0x0B else 0
             if reg <= 0x73 and 0x70 < reg + size:  # a bit per 16 KB from C0000, bit 12
@@ -4450,7 +4483,8 @@ class BiosEmulator:
             area = self.smbase + 0x8000
             for reg, offset in SMM_SAVED.items():
                 uc.mem_write(area + offset, struct.pack("<I", values[reg]))
-            pentium_4 = self.cpu_p4_signature and not self.cpu_amd
+            # (Fujitsu Siemens D1875's handler knows a Pentium 4's revisions only)
+            pentium_4 = self.cpu_p4_signature and not self.cpu_amd or self.sis_phoenix
             uc.mem_write(area + SMM_REVISION, struct.pack("<I", 0x30004 if pentium_4 else 0x20000))
             if pentium_4:
                 uc.mem_write(area + SMM_IO_STATE, struct.pack("<I", self.smi_io))
@@ -4462,7 +4496,10 @@ class BiosEmulator:
                 uc.reg_write(reg, 0)
             uc.reg_write(x86_const.UC_X86_REG_FS, 0)
             uc.reg_write(x86_const.UC_X86_REG_GS, 0)
-            uc.reg_write(UC_X86_REG_CS, self.smbase >> 4)
+            if self.smbase < 0x100000:
+                uc.reg_write(UC_X86_REG_CS, self.smbase >> 4)
+            else:  # (at the end of the RAM: the segment's base is the SMBASE, not CS * 16)
+                self._reset_alias(self.smbase)
             uc.reg_write(UC_X86_REG_EIP, 0x8000)
         else:
             self.rsm_pending = False
@@ -5317,10 +5354,21 @@ class BiosEmulator:
         no_lpc = lpc is None or lpc[0:2] != bytes((0x86, 0x80))
         return no_lpc and self._piix4_function() is not None
 
+    def _sis_rtc_bank(self) -> bytearray | None:
+        """What ports 70h and 71h reach on a SiS 630 or 96x: its LPC bridge's register 48h, bit 6
+        the automatic power control registers, bit 7 the upper 128 bytes of the CMOS RAM. None:
+        the lower ones, with the clock (which Fujitsu Siemens D1875's POST spoiled otherwise)."""
+        if not self.sis_pm:
+            return None
+        control = self.pci_devices[(1, 0) if self.sis630 else (2, 0)][0x48]
+        return self.sis_apc if control & 0x40 else self.cmos_hi if control & 0x80 else None
+
     def _sis_pm_space(self) -> tuple[int, int] | None:
         """That of a SiS 5597/5598 or 5595 ISA bridge: at 90h (64 ports; ASUS SP-AX halts when
         its status register at +0 reads bit 8 set). A 630's: at 74h (256 ports)."""
         isa = self.pci_devices.get((1, 0))
+        if self.sis_phoenix:  # (a 96x, too)
+            return self.pci_devices[(2, 0)][0x75] << 8, 0x80
         if isa is None or isa[0:4] != bytes((0x39, 0x10, 0x08, 0x00)):
             return None
         if self.pci_devices[(0, 0)][0:4] == SIS_630:
@@ -5918,6 +5966,8 @@ class BiosEmulator:
         if port == 0x70 and size == 1:
             return self.cmos_index_written
         if port == 0x71:
+            if (bank := self._sis_rtc_bank()) is not None:
+                return bank[self.cmos_index & 0x7F]
             if self.cmos_index == 0x0C:  # interrupt flags, cleared by reading
                 # the periodic flag (PF) and update-ended flag (UF) are set by time whether
                 # their interrupts are on or not: a program polling them sees them come
@@ -5966,6 +6016,14 @@ class BiosEmulator:
             if 0x30 <= pm < 0x34 and self.io_bases["pm"][1] == 0x40 and self._piix4_pm():
                 gpi = self.piix4_gpi.to_bytes(4, "little")[pm - 0x30 :]  # (read-only inputs)
                 return int.from_bytes(gpi[:size].ljust(size, bytes(1)), "little")
+            if self.sis_phoenix and 0x64 <= pm < 0x66:
+                # SiS 96x: the levels of the GPIO pins; those selected as inputs (68h-69h) are
+                # high (Fujitsu Siemens D1875: pin 13 low is the recovery jumper)
+                return int.from_bytes(self.pm_regs[pm + 4 : pm + 4 + size], "little")
+            if self.sis_phoenix and pm == 0x61:
+                # what switched the machine on: the power button (bit 15 of 60h-61h). Without a
+                # cause it was the mains coming back, and the D1875 goes off again
+                return 0x80
             regs = bytearray(self.pm_regs[pm : pm + size]).ljust(size, bytes(1))
             host = self.pci_devices.get((0, 0), b"")
             if host[2:4] == b"\x30\x25" and pm <= 0x2D < pm + size:
@@ -6677,6 +6735,11 @@ class BiosEmulator:
                     if pm + i < 0xF0:
                         self._via_smbus(pm + i, b)
                 return
+            if self.sis_phoenix and pm == 0x48 and self.pm_regs[0x42] & 0x21 == 0x21:
+                # SiS: the SMI command port, enabled in 42h (bit 5, and bit 0 for all SMIs)
+                self.pm_regs[0x40] |= 0x21  # SMICMD_STS, SMI_STS
+                self.smm, self.smi_io = True, port << 16 | size << 1 | 1
+                self._smi()
             for i, b in enumerate(data):
                 if pm + i < len(self.pm_regs):
                     if pm + i in (0x34, 0x35) and self._piix4_pm():
@@ -6690,7 +6753,11 @@ class BiosEmulator:
                         # GPO 26 and 24 are the flash's A17 and A18 (dx6gr109)
                         self.pm_regs[0x37] = b
                         self._flash_pins((b >> 2 & 1) + (b & 1) * 2)
-                    elif pm + i in PM_STATUS or pm + i in (0x18, 0x19) and self._piix4_pm():
+                    elif (
+                        pm + i in (SIS_PM_STATUS if self.sis_pm else PM_STATUS)
+                        or pm + i in (0x18, 0x19)
+                        and self._piix4_pm()
+                    ):
                         self.pm_regs[pm + i] &= ~b & 0xFF
                     elif pm + i in (0x2C, 0x2D) and self._ich2_gpe1():
                         # ICH/ICH0/ICH2: GPE1_STS, the GPIO inputs' status (FSC D1372's boot
@@ -6746,6 +6813,8 @@ class BiosEmulator:
             self.cmos_hi_index = value & 0x7F
         elif port in (0x73, 0x75):
             self.cmos_hi[self.cmos_hi_index] = value & 0xFF
+        elif port == 0x71 and (bank := self._sis_rtc_bank()) is not None:
+            bank[self.cmos_index & 0x7F] = value & 0xFF
         elif port == 0x71:
             self.cmos[self.cmos_index & 0x7F] = value & 0xFF
             self.cmos_polls = 0
@@ -7297,7 +7366,7 @@ class BiosEmulator:
             self.eip_restored = True
             uc.reg_write(UC_X86_REG_EIP, eip)
 
-    def _reset_alias(self) -> None:
+    def _reset_alias(self, base: int = 0xFFFF0000) -> None:
         """After a reset the CPU runs the ROM at 4 GB (CS F000h with the base FFFF0000h) until
         the first far jump, not the copy shadowed at F0000h, which POST may have changed:
         Dell's Phoenix 1.10 puts a jump to its reset there. The base is set through a
@@ -7305,7 +7374,9 @@ class BiosEmulator:
         protected mode switched on and off around the load."""
         uc, scratch = self.uc, 0x80000
         saved, gdtr = bytes(uc.mem_read(scratch, 8)), uc.reg_read(UC_X86_REG_GDTR)
-        uc.mem_write(scratch, struct.pack("<HHBBBB", 0xFFFF, 0, 0xFF, 0x9B, 0, 0xFF))
+        uc.mem_write(
+            scratch, struct.pack("<HHBBBB", 0xFFFF, 0, base >> 16 & 0xFF, 0x9B, 0, base >> 24)
+        )
         uc.reg_write(UC_X86_REG_GDTR, (0, scratch - 0xF000, 0xF007, 0))
         cr0 = uc.reg_read(UC_X86_REG_CR0)
         uc.reg_write(UC_X86_REG_CR0, cr0 | 1)
@@ -7313,11 +7384,15 @@ class BiosEmulator:
         uc.reg_write(UC_X86_REG_CR0, cr0 & ~1)
         uc.reg_write(UC_X86_REG_GDTR, gdtr)
         uc.mem_write(scratch, saved)
+        self.cs_base = base
         self.cs_alias = True  # (until the code leaves the 4 GB alias: _alias_left)
         self._want_hook("alias_hook")
 
     def _alias_left(self, uc: Uc, addr: int, size: int, generation: int) -> None:
-        if generation == self.hook_generation["alias_hook"] and addr < 0xFFF00000:
+        if (
+            generation == self.hook_generation["alias_hook"]
+            and not 0 <= addr - self.cs_base < 0x10000
+        ):
             self.cs_alias = False
             self._park("alias_hook")
 
@@ -7459,7 +7534,7 @@ class BiosEmulator:
         cs, eip = uc.reg_read(UC_X86_REG_CS), uc.reg_read(UC_X86_REG_EIP)
         if not uc.reg_read(UC_X86_REG_CR0) & 1:
             if self.cs_alias and cs == 0xF000:  # (the ROM at 4 GB after a reset)
-                return 0xFFFF0000 + (eip & 0xFFFF)
+                return self.cs_base + (eip & 0xFFFF)
             return (cs << 4) + (eip & 0xFFFF)
         _, gdt_base, gdt_limit, _ = uc.reg_read(UC_X86_REG_GDTR)
         d = uc.mem_read(gdt_base + (cs & ~7), 8) if (cs & ~7) + 7 <= gdt_limit else bytes(8)
