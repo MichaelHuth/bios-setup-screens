@@ -771,6 +771,112 @@ def test_acer_i820_board_is_known_by_its_ich_and_rimm_sockets() -> None:
     assert acer_setup.chipset_devices(written, b"DIMM1") is None
 
 
+def test_ibms_board_by_acer_is_known_by_the_registers_it_waits_for() -> None:
+    written = {(0, 0): {0xEE, 0xEF, 0xF5, 0xF6, 0xF7}, (7, 0): {0x47, 0x6D}}
+    devices = acer_setup.chipset_devices(written)
+    assert devices is not None
+    ids = {place: config[2] | config[3] << 8 for place, config in devices.items()}
+    assert ids[0, 0] == 0x1541 and ids[1, 0] == 0x5243 and ids[7, 0] == 0x1533
+    assert ids[16, 0] == 0x5229 and ids[17, 0] == 0x7101
+    assert acer_setup.chipset_devices({**written, (0, 0): {0xF5, 0xF6}}) is None
+
+
+def box(title: str, lines: list[str]) -> Screen:
+    """A box of IBM's setup by Acer, in its patterned background."""
+    screen = Screen()
+    rows = ["┌" + "─" * 40 + "┐", f"│{title:^40}│", "├" + "─" * 40 + "┤"]
+    rows += [f"│ {line:<39}│" for line in lines] + ["└" + "─" * 40 + "┘"]
+    for row in range(22):
+        text = rows[row - 1] if 0 < row <= len(rows) else "░" * 42
+        screen.write(
+            0, row, f"{'░' * 19}{text}{'░' * 19}".replace("•", "\x07").encode("cp437"), 0x1F
+        )
+    return screen
+
+
+def test_the_boxes_of_ibms_setup_by_acer() -> None:
+    menu = box("Main Menu", ["Select a Menu:", "", "• System Information", "• Disk Drives"])
+    assert acer_setup.box_title(menu) == "Main Menu"
+    assert acer_setup.box_entries(menu) == [("System Information", 0), ("Disk Drives", 1)]
+    drives = ["Floppy Drive A ---- [1.44MB, 3.5-inch]", "", "• IDE Primary Channel Master"]
+    page = box("Disk Drives", drives)  # (the setting above the entry is a step of its own)
+    assert acer_setup.box_title(page) == "Disk Drives"
+    assert acer_setup.box_entries(page) == [("IDE Primary Channel Master", 1)]
+    assert acer_setup.box_title(Screen()) == ""
+
+
+class FakeEmulator:
+    """Shows one screen after another, the next one after each key."""
+
+    def __init__(self, screens: list[Screen]) -> None:
+        self.screens, self.keys = screens, list[list[int]]()
+        self.stopped_reason, self.nx450 = "waiting for a key", False
+        self.pci_devices = {(0, 0): bytearray(256)}
+        self.pm_regs = bytearray(256)
+        self.board_chips: dict[int, object] = {}
+        self.smbus_devices: dict[int, bytearray] = {}
+
+    def press_keys(self, keys: list[int], paced: bool = False) -> None:
+        self.keys.append(keys)
+
+    def run(self, cs: int, ip: int) -> Screen:
+        return self.screens[0]
+
+    def resume(self) -> Screen:
+        return self.screens[len(self.keys)]
+
+
+def acer_start(
+    monkeypatch: pytest.MonkeyPatch, screens: list[Screen]
+) -> tuple[list[list[int]], list[str]]:
+    """The keys the driver presses on these screens, and the entries it finds."""
+    emu = FakeEmulator(screens)
+    monkeypatch.setattr(bios_emu, "BiosEmulator", lambda *_args, **_options: emu)
+    entries = object.__new__(acer_setup.AcerSetup)._start(bytes(0x20000))[2]
+    return emu.keys, entries
+
+
+def lines(*rows: str) -> Screen:
+    screen = Screen()
+    for row, text in enumerate(rows):
+        screen.write(0, row, text.replace("•", "\x07").encode("cp437"), 0x1F)
+    return screen
+
+
+@pytest.mark.parametrize(
+    "prompt, key",
+    [
+        ("Press Ctrl_Alt_Esc to enter setup", acer_setup.CTRL_ALT_ESC),
+        ("Press F2 key to enter Setup", [0x3C, 0xBC]),
+        ("Press <Del> to enter Setup", [0x53, 0xD3]),
+        ("Press <F1> to enter Setup or <Enter> to continue...", [0x3B, 0xBB]),
+    ],
+)
+def test_acers_prompts_get_their_key(
+    monkeypatch: pytest.MonkeyPatch, prompt: str, key: list[int]
+) -> None:
+    menu = lines("         Setup Utility", "", "  • System Information", "", "  <ALT+H>  Key Help")
+    assert acer_start(monkeypatch, [lines(prompt), menu]) == ([key], ["System Information"])
+    with pytest.raises(ValueError, match="did not offer setup"):
+        acer_start(monkeypatch, [lines("Memory Good"), menu])
+
+
+def test_acers_warning_box_is_closed_before_the_menu_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    head = ("╒" + "═" * 20 + "╕", "│    BIOS Utility    │", "╘" + "═" * 20 + "╛", "")
+    menu = lines(*head, "  System Information", "  Power Management", "  Exit Setup Utility")
+    warning = "The following POST errors have been automatically configured:"
+    boxed = lines(*head, "  System Information", "▄" * 20, "  WARNING", warning)
+    prompt = lines("Press F2 key to enter Setup")
+    keys, entries = acer_start(monkeypatch, [prompt, boxed, menu])
+    assert keys == [acer_setup.F2, acer_setup.SPACE]
+    assert entries == ["System Information", "Power Management", "Exit Setup Utility"]
+    assert "Exit Setup Utility" in acer_setup.ABORT  # (never opened: the setup would start anew)
+    keys, _ = acer_start(monkeypatch, [prompt, menu])
+    assert keys == [acer_setup.F2]
+
+
 def test_acers_setup_page_that_pgdn_changes_does_not_count_as_scrolled() -> None:
     lines = ["Setup Utility", "Boot Options"] + [f"Item {i} ---- [Enabled ]" for i in range(8)]
     lines += ["Help of the item", "<ALT+H>  Key Help"]

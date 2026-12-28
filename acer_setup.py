@@ -26,7 +26,7 @@ from textscreen import Screen
 
 CTRL_ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]
 SPACE, ENTER, ESC = [0x39, 0xB9], [0x1C, 0x9C], [0x01, 0x81]
-F2 = [0x3C, 0xBC]
+F1, F2, F5 = [0x3B, 0xBB], [0x3C, 0xBC], [0x3F, 0xBF]
 DELETE = [0x53, 0xD3]
 DOWN, UP, PGDN, LEFT = [0x50, 0xD0], [0x48, 0xC8], [0x51, 0xD1], [0x4B, 0xCB]
 LOAD_DEFAULTS = "Load Setup Default Settings"
@@ -36,14 +36,16 @@ LOAD_DEFAULTS = "Load Setup Default Settings"
 UTILITY = "Setup Utility"
 LOAD_DEFAULT = "Load Default Settings"
 # the prompts for setup and their keys: Acer's own, Fujitsu's boards by Acer (r01-f1f2), Acer's
-# server board dx34r111
+# server board dx34r111, IBM's board by Acer (v72en2d, after the errors of a CMOS never set)
 PROMPTS = {
     "Ctrl_Alt_Esc": CTRL_ALT_ESC,
     "Press F2 key to enter Setup": F2,
     "Press <Del> to enter Setup": DELETE,
+    "Press <F1> to enter Setup": F1,
 }
 # (entries that leave the setup)
 ABORT = ("Abort Settings Change", "Abort Setting Changed", "Exit Setup Utility")
+BOX_MENU = "Main Menu"  # (see box_title)
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 8
 PROBE_SECONDS = 20  # (POSTs that need no chipset reach the setup prompt in half of that)
@@ -113,6 +115,24 @@ def utility_title(screen: Screen) -> str:
     first = next((line for line in lines if line.strip()), "")
     alone = re.fullmatch(r" {20,}(\w+(?: \w+)*) *", first)
     return alone.group(1) if alone and alone.group(1) != UTILITY else ""
+
+
+def box_title(screen: Screen) -> str:
+    """The title of the box on IBM's board by Acer (v72en2d: a frame in a patterned background,
+    its title over a line), or ""."""
+    m = re.search(r"┌─+┐.*\n.*?│ *(\S.*?) *│.*\n.*?├─+┤", screen.text())
+    return m.group(1) if m else ""
+
+
+def box_entries(screen: Screen) -> list[tuple[str, int]]:
+    """The entries in such a box that lead on ("• Disk Drives"), each with the steps down to it
+    from the first line that can be chosen: the settings ("[Enabled ]") above it count too."""
+    out, steps = [], 0
+    for line in re.findall(r"│(.*)│", screen.text()):
+        if m := re.match(r" *• (\S.*?) *$", line):
+            out.append((m.group(1), steps))
+        steps += "•" in line or "[" in line
+    return out
 
 
 def _pnp_key() -> bytes:
@@ -214,6 +234,18 @@ def ali_devices(
     power management unit by its general purpose or event registers (77h, 7Dh) wherever the
     board has it."""
     host = written.get((0, 0), set())
+    if {0xEE, 0xEF, 0xF5, 0xF6, 0xF7} <= host and {0x47, 0x6D} <= written.get((7, 0), set()):
+        # Aladdin V (v72en2d), by the PLLs of the M1541's SDRAM and AGP clocks. The other devices
+        # are where POST looks for them later on
+        pmu = bios_emu.pci_config(0x10B9, 0x7101, 0x068000)
+        pmu[0xC4], pmu[0xC5] = 0xFF, 0x0F  # (its general purpose inputs: see below)
+        return {
+            (0, 0): bios_emu.pci_config(0x10B9, 0x1541, 0x060000),
+            (1, 0): bios_emu.pci_config(0x10B9, 0x5243, 0x060400, header=1),
+            (7, 0): bios_emu.pci_config(0x10B9, 0x1533, 0x060100),
+            (16, 0): bios_emu.pci_config(0x10B9, 0x5229, 0x01018A),
+            (17, 0): pmu,
+        }
     south = next((d for d in (2, 7) if {0x44, 0x6D} <= written.get((d, 0), set())), None)
     if south is None:
         return None
@@ -379,6 +411,9 @@ class AcerSetup:
                 raise
         self.emu = emu
         self.utility = UTILITY in screen.text() and "BIOS Utility" not in screen.text()
+        self.boxed = not self.utility and box_title(screen) == BOX_MENU
+        if self.boxed:
+            screen = self._keys([F5, LEFT, ENTER])  # [Yes] (left of [No]) to the defaults
         if self.utility and LOAD_DEFAULT in entries:
             n = entries.index(LOAD_DEFAULT)
             self._keys([DOWN] * n + [ENTER, LEFT, ENTER])  # [Yes] (left of the chosen [No])
@@ -467,6 +502,8 @@ class AcerSetup:
             if not entries:
                 raise ValueError(f"the Acer setup did not start (stopped: {emu.stopped_reason})")
             return emu, screen, entries
+        if box_title(screen) == BOX_MENU and box_entries(screen):
+            return emu, screen, [entry for entry, _ in box_entries(screen)]
         entries = menu_entries(screen)
         if "BIOS Utility" not in screen.text() or not entries:
             raise ValueError(f"the Acer setup did not start (stopped: {emu.stopped_reason})")
@@ -504,9 +541,22 @@ class AcerSetup:
             out = [(f"{t} ({i})", s, r) for i, (t, s, r) in enumerate(out, start=1)]
         return out
 
+    def walk_box(self, path: list[list[int]], menu: str) -> list[tuple[str, Screen, str]]:
+        """The box behind an entry, then the ones behind its own entries."""
+        screen, reason = self.capture(path, 0)
+        title = box_title(screen)
+        if not title or title == menu:
+            return []
+        out = [(title, screen, reason)]
+        for _, steps in box_entries(screen):
+            out += self.walk_box(path + [DOWN] * steps + [ENTER], title)
+        return out
+
     def walk(self, path: list[list[int]]) -> list[tuple[str, Screen, str]]:
         """The pages behind an entry; a menu (Cx486 of A1 R2.6: "System Configuration", whose
         help line says "= Select") with the pages behind each of its entries."""
+        if self.boxed:
+            return self.walk_box(path, BOX_MENU)
         if self.utility:
             return self.walk_utility(path)
         out: list[tuple[str, Screen, str]] = []
