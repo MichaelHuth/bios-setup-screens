@@ -73,6 +73,7 @@ import lzexe
 import inno
 import dxp
 import intel_setup
+import icl_setup
 import intel_static_setup
 import mr_setup
 import softpaq
@@ -1473,6 +1474,10 @@ def _from_disk(img: bytes) -> bytes | None:
     except (ValueError, struct.error):
         return None
     images = [d for d in files.values() if _flash_size(len(d))]
+    if images and all(icl_setup.is_icl(d) for d in images):
+        # (an ErgoPro diskette holds the images of two boards: the smaller one, whose POST runs
+        # here, for the e452 and e652; the other is for the x453 and x653)
+        return min(images, key=len)
     if images:
         return max(images, key=len)
     roms = [image for d in files.values() if (image := softpaq.rom_image(d)) is not None]
@@ -1915,6 +1920,8 @@ def _setup_screens(
                 return _prompt_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
                 return _pulldown_screens(path, raw, pages)
+            if icl_setup.is_icl(raw):  # Fujitsu ICL's own BIOS (ErgoPro, 1996-97)
+                return _icl_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
                 return _tandon_screens(path, raw, pages)
             if chips_setup.is_chips_scat(raw):  # C&T's own BIOS for SCAT 286 boards
@@ -2650,6 +2657,20 @@ def _tandon_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     )
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: memory, "
+        "drives and devices are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
+def _icl_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(icl_setup.IclSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Fujitsu ICL's own BIOS (ErgoPro, 1996-97) with its setup, captured by running the "
+        "whole ROM in an x86 emulator (POST offers the setup itself for an empty CMOS)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, memory, "
         "drives and devices are what POST found in the emulator. Images are attached."
     )
     return result

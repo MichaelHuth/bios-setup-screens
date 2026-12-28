@@ -124,6 +124,10 @@ REFRESH_PER_TICK = 3640
 DELAY_PORTS = frozenset((0xE0, 0xEB, 0xED))
 CMOS_POLLS = 2_000_000  # reads of one CMOS register in a row that stop a run (cmos_polls)
 BEEPS = 200  # beeps that stop a run: POST beeping its error for ever (AMI's error-beep loop)
+ICL_MARK = b"OKICL1"  # the start of Fujitsu ICL's own BIOS (ErgoPro)
+# "in al,61h" twice in a row: both reads fall into one 15 us refresh period (ICL ErgoPro e452:
+# with a toggle on each, the loop testing the second read never saw the bit set)
+PORT61_PAIR = bytes.fromhex("e461e461")
 BEEP_READS = 1000  # port 61h reads (about 15 ms of refresh toggles) a beep lasts at least
 # an XT's switch block 1 as its 8255 reads it: bit 0 POST loop off, 2-3 all memory banks,
 # 4-5 CGA 80 columns (10b), 6-7 one floppy drive
@@ -988,6 +992,13 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         devices[(0, 0)] = pci_config(0x8086, 0x0484, 0x060100)
         devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
         devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
+        return devices
+    if not devices and rom.startswith(ICL_MARK):
+        # Fujitsu ICL ErgoPro e452 (1996-97): 430VX and PIIX3 (at device 12) by the registers
+        # POST writes; the ROM names no ID
+        devices[(0, 0)] = pci_config(0x8086, 0x7030, 0x060000, 1)
+        devices[(12, 0)] = pci_config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(12, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         return devices
     if not devices and CHAMPION_SHADOW.search(rom):
         return _champion_devices()
@@ -1936,6 +1947,7 @@ class BiosEmulator:
         # port 92h: bit 0 as written; bit 7 is a slow clock on a chipset whose POST counts reads
         # during one phase of it (NEC PowerMate 486)
         self.port92_bit0 = 0
+        self.icl = full_rom.startswith(ICL_MARK)
         self.port92_clocked, self.port92_reads = PORT92_WAIT in full_rom, 0
         self.kbc_last = 0xFF
         # rtc_frozen: the clock (RTC seconds, timer ticks) stops, for a setup redrawing its
@@ -2072,6 +2084,8 @@ class BiosEmulator:
         # refresh toggles read since the last timer tick; a slice ends at a tick's worth while
         # IRQ 0 can come (refresh_cut)
         self.refresh_toggles, self.refresh_cut = 0, False
+        self.port61_pairs = PORT61_PAIR in full_rom
+        self.irq0_rests, self.irq0_waits = self.icl, 0  # (see _irq0)
         self.rtc_reads = 0
         # reads of one CMOS register above the clock's with no CMOS write between: a POST
         # waiting there for what code left out sets (an SMI handler: Gigabyte 6VTX polls 7Eh)
@@ -2162,7 +2176,7 @@ class BiosEmulator:
         self.bank_shown = len(full_rom) // 0x20000 - 1
         self.bank_index, self.bank_regs = 0, bytearray(b"\xff" * 256)
         self.a16_switch = len(rom) == 0x20000 and A16_SWITCH in rom  # (see A16_SWITCH)
-        self.intel_flash = len(rom) == 0x20000 == len(full_rom) and b"AMIBIOSC" in rom
+        self.intel_flash = len(rom) == 0x20000 == len(full_rom) and (b"AMIBIOSC" in rom or self.icl)
         self.intel_flash_command, self.intel_flash_shown = 0, None
         self.scat_regs = bytearray(b"\xff" * 256)
         self.scat_regs[0x40], self.scat_regs[0x45], self.scat_regs[0x48] = 1, 0x37, 0xC0
@@ -2361,7 +2375,7 @@ class BiosEmulator:
         if self.sio_bridge is not None:
             self.sio_bridge[0x80] = 0x78
         self.nx450 = self.pci_devices.get((16, 0), b"")[0:4] == b"\x86\x80\xca\x84"
-        if self.champion:
+        if self.champion or self.icl:
             self.uc.hook_add(UC_HOOK_MEM_WRITE, self._mirrored_write, None, self.ram_top, 0xFFFFFFF)
         if self.scamp:
             self.uc.hook_add(UC_HOOK_MEM_WRITE, self._scamp_write, None, 0, 0x1FFF)
@@ -2567,6 +2581,10 @@ class BiosEmulator:
             return True
         if not self.ram_top <= addr < 0xFFF00000:
             return False
+        if self.icl and 0x4000000 <= addr < 0x80000000:
+            # ICL's POST writes to each MB up to 2 GB: one floating area (not 2 GB of memory)
+            uc.mmio_map(0x4000000, 0x7C000000, _float_read, None, _float_write, None)
+            return True
         uc.mem_map(addr & ~0xFFFFF, 0x100000)  # 1 MB of "nothing"
         return True
 
@@ -4957,6 +4975,11 @@ class BiosEmulator:
             # the BIOS data area describes the mode (programs look there rather than ask);
             # of the graphics modes the 16-color ones are kept in the planes (screen())
             mode = self.video_mode = r(UC_X86_REG_AL) & 0x7F
+            if self.icl and mode != 7:
+                # the equipment word's display type, as a VGA BIOS notes it (80 x 25 color): ICL's
+                # POST has noted a monochrome card before it runs the video ROM
+                display = self.uc.mem_read(0x410, 1)[0] & ~0x30 | 0x20
+                self.uc.mem_write(0x410, bytes([display]))
             self.uc.mem_write(0x449, bytes([mode]) + struct.pack("<HH", COLS, 0x1000))
             self.uc.mem_write(0x463, struct.pack("<H", 0x3B4 if mode == 7 else 0x3D4))
             self.uc.mem_write(0x484, bytes([ROWS - 1, self.char_height, 0]))
@@ -5690,6 +5713,10 @@ class BiosEmulator:
             self.eisa_clock ^= 0x20
             return 0xDF | self.eisa_clock
         if port == 0x61:  # (first: delay loops read it millions of times)
+            if self.port61_pairs:
+                at = self._code_address()  # (of this instruction)
+                if uc.mem_read(at - 2, 4) == PORT61_PAIR:
+                    return self.port61  # (no refresh between two reads in a row)
             self.refresh_reads += 1
             if self.refresh_reads % REFRESH_SLIP or not self.vl82c480:
                 self.port61 ^= 0x10  # refresh toggle, used by delay loops
@@ -7458,6 +7485,18 @@ class BiosEmulator:
             if self.stale_irq0 == 5_000:
                 self.wanted_hooks.add("no_hook")
                 uc.emu_stop()
+            return
+        if self.irq0_rests and (
+            self.pic_mask & 1
+            or uc.reg_read(UC_X86_REG_CR0) & 1
+            or not uc.reg_read(UC_X86_REG_EFLAGS) & 0x200
+        ):
+            # a long job without interrupts (ICL's POST unpacks its modules so): without this
+            # hook, called for each instruction, until the next slice raises IRQ 0 again
+            self.irq0_waits += 1
+            if self.irq0_waits >= 1000:
+                self.irq0_waits = 0
+                self._park("irq0_hook")
             return
         if not uc.reg_read(UC_X86_REG_EFLAGS) & 0x200 or uc.reg_read(UC_X86_REG_CR0) & 1:
             return
