@@ -7408,13 +7408,14 @@ class BiosEmulator:
     def _after_hlt(self) -> bool:
         """Emulation stopped right after a HLT instruction (Unicorn ends the run there).
         An F4 that is the displacement of an instruction ending there (mov di,[bp-0Ch]:
-        8B 7E F4) is a slice that ended after it, not a HLT (ICS SB586P-V, PCI58PL)."""
+        8B 7E F4) is a slice that ended after it, not a HLT (ICS SB586P-V, PCI58PL); so is one
+        that names a MOV's registers (mov dh,ah: 8A F4; v72en2d unpacking its logo)."""
         try:
             at = self._code_address()
             before = bytes(self.uc.mem_read(at - 4, 4))
         except UcError:
             return False
-        if before[-1] != 0xF4:
+        if before[-1] != 0xF4 or 0x88 <= before[-2] <= 0x8B:
             return False
         for size in (3, 4):
             insn = next(self.disasm_detail.disasm(before[-size:], at - size), None)

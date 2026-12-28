@@ -419,6 +419,14 @@ def test_ali_hosts_open_their_smram_to_post() -> None:
     assert not emu.smram_open
 
 
+def test_a_slice_that_ends_after_a_mov_with_f4_in_it_is_no_hlt() -> None:
+    code = DS0 + b"\xfa\xb0\x5a" + b"\x8a\xf4" * 1000 + store_al(OUT) + HALT  # (mov dh,ah)
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.timer_slice = 100
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted" and memory(emu, OUT) == b"\x5a"
+
+
 def test_smram_at_d0000_is_the_half_hidden_at_b0000() -> None:
     # mov eax,80000048h ; mov dx,0CF8h ; out dx,eax ; mov dl,0FCh, then 3 and 1 to 48h with a
     # byte written to D000:0000 while it is open, read back while it is closed and open again
@@ -2212,6 +2220,7 @@ def test_dells_setups_are_told_apart() -> None:
     dell, version = bios_emu.DELL_MARK, b"Phoenix ROM BIOS PLUS Version 1.10"
     assert dell_setup.is_dell_phoenix(marked(dell, version))
     assert dell_setup.is_dell_phoenix(marked(dell, bios_emu.BX_BOOT_ACCESS))  # (packed)
+    assert dell_setup.is_dell_phoenix(marked(b"Dell System E", bios_emu.BX_BOOT_ACCESS))
     paged = marked(dell, version, b"Alt-P next")  # (PowerEdge EL 5133)
     assert not dell_setup.is_dell_phoenix(paged) and dell_setup.is_dell_paged(paged)
 
