@@ -2829,7 +2829,7 @@ def test_a_long_error_beep_is_cut_short() -> None:
 
 
 def test_a_recovery_jumper_at_port_78h_is_not_set() -> None:
-    for code, bit in zip(bios_emu.RECOVERY_JUMPER, (0x80, 0x20)):
+    for code, bit in zip(bios_emu.RECOVERY_JUMPER, (0x80, 0x20, 0x80), strict=True):
         emu = _board(code)
         assert not emu._in(emu.uc, 0x78, 1, None) & bit
     emu = _board(b"")
@@ -3011,3 +3011,15 @@ def test_the_vl82c48xs_registers_show_the_shadow_ram() -> None:
     emu.run(0xF000, 0)
     assert emu.uc.reg_read(bios_emu.UC_X86_REG_BX) == 0x555A
     assert emu._reads_ram(8) and not emu._reads_ram(4)
+
+
+def test_an_optis_registers_are_reached_with_a15_set() -> None:
+    rom = bytearray(b"\x11" * 0x20000)
+    rom[0x100 : 0x100 + len(bios_emu.OPTI_ALIAS)] = bios_emu.OPTI_ALIAS
+    # register 26h = 11h through 8022h/8024h: C0000 in the shadow RAM; then it is read back
+    code = bytes.fromhex("ba2280b026eeba2480b011eeba2280b026eeba2480ec88c3f4")
+    rom[0x10000 : 0x10000 + len(code)] = code
+    emu = bios_emu.BiosEmulator(bytes(rom))
+    emu.run(0xF000, 0)
+    assert emu.opti_regs[0x26] == 0x11 and emu._reads_ram(0)
+    assert emu.uc.reg_read(bios_emu.UC_X86_REG_EBX) & 0xFF == 0x11

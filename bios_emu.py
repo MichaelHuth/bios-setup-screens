@@ -1512,9 +1512,16 @@ VL48X_ACCESS = bytes.fromhex("E6FBE6EC86E0E4ED86E0E6F9")
 # "mov ax,E000h / mov es,ax / mov ds,ax / xor di,di / xor si,si / mov cx,8000h / rep movsw": POST
 # copies E0000 onto itself into the shadow RAM (VLSI's 486 chips, CompuAdd LP486MS)
 E000_COPY = bytes.fromhex("B800E08EC08ED833FF33F6B90080F3A5")
+# Phoenix's BCPCHP block naming a chipset's ports: an OPTi's 22h and 24h, used as 8022h and
+# 8024h (the chip does not decode A15)
+OPTI_ALIAS = bytes.fromhex("22802480")
 # Phoenix boot blocks that read the board's jumpers at port 78h: with bit 7 (CompuAdd LP486MS) or
 # bit 5 (Packard Bell PB430) set they wait for a recovery diskette for ever
-RECOVERY_JUMPER = (bytes.fromhex("E478A8807503E9"), bytes.fromhex("E478A8207407C606100401"))
+RECOVERY_JUMPER = (
+    bytes.fromhex("E478A8807503E9"),
+    bytes.fromhex("E478A8207407C606100401"),
+    bytes.fromhex("E478A8807417B49B"),
+)
 
 # PhoenixBIOS on a SiS 96x south bridge (Fujitsu Siemens D1875), from its boot block: writes the
 # ACPI base F000h to registers 74h and 75h of the LPC bridge at 0:2.0
@@ -2323,6 +2330,7 @@ class BiosEmulator:
         self.ali_regs = bytearray(256)
         self.opti_regs = bytearray(256)  # OPTi: data port 24h behind index 22h
         self.opti_wrote = False  # (reads of 24h answer only once POST has used it)
+        self.opti_alias = OPTI_ALIAS in full_rom
         # PicoPower Vesuvius-LS: index -> value, None on other boards (see VESUVIUS_CODE)
         self.vesuvius_index = 0
         self.vesuvius: dict[int, int] | None = {} if VESUVIUS_CODE in rom else None
@@ -5925,6 +5933,8 @@ class BiosEmulator:
     def _in(self, uc: Uc, port: int, size: int, _user: object) -> int:
         if port in self.io_reads:
             return self.io_reads[port]
+        if self.opti_alias and port in (0x8022, 0x8024):
+            port &= 0xFF
         if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):
             # (64 us a read: Dell's OptiPlex 560/L waits seconds in steps of 128)
             self.sio_timer = max(0, self.sio_timer - 0x40)
@@ -6741,6 +6751,8 @@ class BiosEmulator:
             uc.reg_write(UC_X86_REG_CX, 1)
 
     def _out(self, uc: Uc, port: int, size: int, value: int, _user: object) -> None:
+        if self.opti_alias and port in (0x8022, 0x8024):
+            port &= 0xFF
         if port == 0xEC and size == 1:
             self.ec_index, self.ec_seen = value & 0xFF, True
             return
