@@ -2945,3 +2945,13 @@ def test_the_easy_setup_gives_an_845_a_64_mb_dimm(monkeypatch: pytest.MonkeyPatc
             ami_easy_setup.AmiEasySetup(bytes(image))
         assert set(sizes) == {size}
         sizes.clear()
+
+
+def test_typing_starts_at_a_post_code() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.press_keys([0x53, 0xD3], when_code=0x37)
+    assert emu.irq_hook is None
+    emu._out(emu.uc, 0x80, 1, 0x2D, None)
+    assert emu.irq_hook is None
+    emu._out(emu.uc, 0x80, 1, 0x37, None)
+    assert emu.irq_hook is not None and emu.hw_keys == [0x53, 0xD3]

@@ -2535,6 +2535,7 @@ class BiosEmulator:
         self.pam_gone, self.keep_rom = False, False
         self.prefetched = None  # (address, bytes as fetched, bytes of the view beneath them)
         self.hw_keys, self.hw_keys_when, self.irq_hook, self.pic_mask = [], b"", None, 0xFF
+        self.hw_keys_code: int | None = None
         self.pic2_mask = 0xFF
         self.bios_keyboard, self.irq_pending, self.kbc_aux = False, False, False
         self.bootstrap = False  # INT 19h called: the next disk access means booting
@@ -4757,11 +4758,18 @@ class BiosEmulator:
         flags = self.uc.reg_read(UC_X86_REG_EFLAGS)
         self.uc.reg_write(UC_X86_REG_EFLAGS, flags | 0x40 if value else flags & ~0x40)
 
-    def press_keys(self, scancodes: list[int], when_text: str = "", paced: bool = False) -> None:
+    def press_keys(
+        self,
+        scancodes: list[int],
+        when_text: str = "",
+        paced: bool = False,
+        when_code: int | None = None,
+    ) -> None:
         """Keys pressed on the keyboard itself (scan codes), e.g. DEL during POST: each one is
         put in the 8042 and raised as IRQ 1 once the program has an INT 09h handler and
         interrupts enabled, and has read the previous one. With when_text, typing starts
-        only when that text is on the screen (like a person waiting for "Hit DEL ...").
+        only when that text is on the screen (like a person waiting for "Hit DEL ..."), with
+        when_code when POST has written that code to port 80h (a logo hides the text).
         paced: each key (prefix, make and break code) is pressed only when the program asks
         for input with nothing in its buffer, as a person reacts to the screen; programs
         that clear the buffer after a key do not lose the next one."""
@@ -4771,7 +4779,7 @@ class BiosEmulator:
             self.kbc_queue, self.irq_pending = [], False
         # releases still to come from the previous keys go first
         self.hw_keys = [b for b in self.hw_keys if b >= 0x80 or b in (0xE0, 0xE1)] + list(scancodes)
-        self.hw_keys_when = when_text.encode()
+        self.hw_keys_when, self.hw_keys_code = when_text.encode(), when_code
         self.hw_paced, self.key_wanted, self.hw_prev = paced, False, 0
         # (the looks before the run stopped do not count: AMIBIOS 7 may have a redraw of the
         # clock queued, which would land on the next page if the key came at the first look)
@@ -4781,6 +4789,8 @@ class BiosEmulator:
 
     def _start_typing(self) -> None:
         if self.irq_hook is not None or not self.hw_keys:
+            return
+        if self.hw_keys_code is not None and self.hw_keys_code not in self.post_codes_seen:
             return
         if self.hw_keys_when:
             text = bytes(self.uc.mem_read(VRAM, COLS * ROWS * 2))[0::2]

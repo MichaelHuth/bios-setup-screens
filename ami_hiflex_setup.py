@@ -391,7 +391,12 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             deadline = time.monotonic() + retry.max_seconds
             hits = bios_emu.time_limits_hit.get()
             hits_before = len(hits) if hits is not None else 0
-            retry.press_keys(DEL, when_text="DEL")
+            if emu.stopped_reason.startswith("booting") and "DEL" not in screen.text():
+                # 6vmml-f3: it waited with its logo up, which hides POST's text, and DEL there
+                # only booted. The memory test takes it (it polls port 60h): typed before that
+                retry.press_keys(DEL, when_code=0x37)
+            else:
+                retry.press_keys(DEL, when_text="DEL")
             again, before = retry.run(0xF000, 0xFFF0), screen.text()
             for _ in range(3):
                 if "SETUP UTIL" in again.text() and award_emu_setup.cursor(again) is not None:
