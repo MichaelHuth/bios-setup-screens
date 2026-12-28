@@ -133,6 +133,10 @@ ICL_MARK = b"OKICL1"  # the start of Fujitsu ICL's own BIOS (ErgoPro)
 # "in al,61h" twice in a row: both reads fall into one 15 us refresh period (ICL ErgoPro e452:
 # with a toggle on each, the loop testing the second read never saw the bit set)
 PORT61_PAIR = bytes.fromhex("e461e461")
+# ICL's wait for a device: 66 refresh pulses a millisecond, and between two of them the device
+# asked over a dozen ports: behind "in al,61h" and al,10h / cmp al,dh / je / mov dh,al / loop
+ICL_WAIT = re.compile(rb"\xe4\x61\x24\x10(?:\x3a\xc6|\x38\xf0)\x74\xf2\x8a\xf0\xe2\xee")
+ICL_WAIT_STEP = 256  # pulses one pass counts as
 BEEP_READS = 1000  # port 61h reads (about 15 ms of refresh toggles) a beep lasts at least
 # an XT's switch block 1 as its 8255 reads it: bit 0 POST loop off, 2-3 all memory banks,
 # 4-5 CGA 80 columns (10b), 6-7 one floppy drive
@@ -801,6 +805,7 @@ ACC_PORTS = (b"\xeb\x00\xe6\xf2\xeb\x00\xe4\xf3", b"\xe6\xf2\xe4\xf3")
 # 1D000h: AMI's boot block identifies it, and finds its module chain below that block then
 # (romo130; without an answer it looks for the chain below 1E000h, where nothing is)
 INTEL_FLASH_ID = b"\x89\x94"
+INTEL_FLASH_2M_ID = b"\x89\x7c"  # its 28F002BX-T
 AMD_FLASH_ID = b"\x01\xb0"  # (Am29F002T)
 # the PIIX, PIIX3 and PIIX4, whose 4Eh bit 2 lets writes through to the BIOS chip
 PIIX_IDS = (b"\x86\x80\x2e\x12", b"\x86\x80\x00\x70", b"\x86\x80\x10\x71")
@@ -2382,6 +2387,9 @@ class BiosEmulator:
         self.bank_index, self.bank_regs = 0, bytearray(b"\xff" * 256)
         self.a16_switch = len(rom) == 0x20000 and A16_SWITCH in rom  # (see A16_SWITCH)
         self.intel_flash = len(rom) == 0x20000 == len(full_rom) and (b"AMIBIOSC" in rom or self.icl)
+        # (256 KB on ICL's x453: a 28F002BX-T, its parameter blocks 8 KB each)
+        self.intel_flash_2m = self.icl and len(full_rom) == 0x40000
+        self.intel_flash |= self.intel_flash_2m
         self.intel_flash_command, self.intel_flash_shown = 0, None
         self.scat_regs = bytearray(b"\xff" * 256)
         self.scat_regs[0x40], self.scat_regs[0x45], self.scat_regs[0x48] = 1, 0x37, 0xC0
@@ -3717,7 +3725,8 @@ class BiosEmulator:
         self.uc.mem_write(0xE0000, shown)
 
     def _intel_flash_write(self, at: int, value: int) -> None:
-        """A command cycle of Intel's 28F001BX-T at an offset in the chip (datasheet 290406):
+        """A command cycle of Intel's 28F001BX-T at an offset in the chip (datasheet 290406),
+        or of the twice as large 28F002BX-T at one in its upper half:
         90h shows the maker and the type at its start, 70h the status (ready, no error), FFh its
         contents; 20h and D0h erase a block, 40h or 10h and a byte program it. Only the two
         4 KB parameter blocks change (AMI's POST stores its ESCD in the one at 1D000h and waits
@@ -3744,7 +3753,8 @@ class BiosEmulator:
             old = self.intel_flash_shown
             show(old, self.rom_view[0x20000 + old : 0x20000 + old + 2])
             self.intel_flash_shown = None
-        shown, parameters = b"", 0x1C000 <= at < 0x1E000
+        first, block = (0x18000, 0x2000) if self.intel_flash_2m else (0x1C000, 0x1000)
+        shown, parameters = b"", first <= at < first + 2 * block
         if before in (0x10, 0x40):
             self.intel_flash_command, shown = 0, b"\x80"
             if parameters:
@@ -3752,11 +3762,11 @@ class BiosEmulator:
         elif before == 0x20 and value == 0xD0:
             shown = b"\x80"
             if parameters:
-                store(at & 0x1F000, b"\xff" * 0x1000)
+                store(at & -block, b"\xff" * block)
         elif value == 0x70:
             shown = b"\x80"
         elif value == 0x90:
-            at, shown = 0, INTEL_FLASH_ID
+            at, shown = 0, INTEL_FLASH_2M_ID if self.intel_flash_2m else INTEL_FLASH_ID
         if shown:
             show(at, shown)
             self.intel_flash_shown = at
@@ -6246,6 +6256,10 @@ class BiosEmulator:
                 at = self._code_address()  # (of this instruction)
                 if uc.mem_read(at - 2, 4) == PORT61_PAIR:
                     return self.port61  # (no refresh between two reads in a row)
+            if self.icl and ICL_WAIT.match(uc.mem_read(self._code_address(), 14)):
+                # (else each wait for a device that is not there takes half a minute)
+                left = uc.reg_read(UC_X86_REG_CX)
+                uc.reg_write(UC_X86_REG_CX, max(1, left - ICL_WAIT_STEP + 1) if left else 0)
             self.refresh_reads += 1
             if self.refresh_reads % REFRESH_SLIP or not self.vl82c480:
                 self.port61 ^= 0x10  # refresh toggle, used by delay loops

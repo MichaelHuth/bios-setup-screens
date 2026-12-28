@@ -16,7 +16,7 @@ import screen_tools
 import surepath_setup
 import whizpro_setup
 from builders import lha_module
-from minirom import DS0, HALT, OUT, rom, store_al
+from minirom import DS0, HALT, OUT, rom, set_vector, store_al
 from textscreen import Screen
 
 ICL = bios_emu.ICL_MARK
@@ -100,10 +100,87 @@ def test_icls_long_loops_without_interrupts_run_without_the_timers_hook(
         assert ("irq0_hook" in parked) == expected
 
 
+class I2cMaster:
+    """A BIOS's side of the bus: the two pins, driven low as outputs or left to the pull-up."""
+
+    def __init__(self, bus: icl_setup.MemoryBus) -> None:
+        self.bus = bus
+        bus.write(icl_setup.GPIO, 0xFF & ~(icl_setup.CLOCK | icl_setup.DATA))
+        self.lines(1, 1)
+
+    def lines(self, clock: int, data: int) -> int:
+        low = (0 if clock else icl_setup.CLOCK) | (0 if data else icl_setup.DATA)
+        self.bus.write(icl_setup.GPIO + 1, low)
+        return int(bool(self.bus.read(icl_setup.GPIO) & icl_setup.DATA))
+
+    def start(self) -> None:
+        for clock, data in ((0, 1), (1, 1), (1, 0), (0, 0)):
+            self.lines(clock, data)
+
+    def bit(self, data: int = 1) -> int:
+        self.lines(0, data)
+        seen = self.lines(1, data)
+        self.lines(0, data)
+        return seen
+
+    def send(self, byte: int) -> bool:
+        for n in range(7, -1, -1):
+            self.bit(byte >> n & 1)
+        return self.bit() == 0  # (the acknowledge)
+
+    def receive(self, more: bool) -> int:
+        byte = 0
+        for _ in range(8):
+            byte = byte << 1 | self.bit()
+        self.bit(0 if more else 1)
+        return byte
+
+
+def test_the_ergopros_memory_module_answers_on_its_bus() -> None:
+    master = I2cMaster(icl_setup.MemoryBus(bytes((n * 7 + 128) & 0xFF for n in range(256))))
+    master.start()
+    assert not master.send(0x51 << 1)  # (no second module)
+    master.start()
+    assert master.send(icl_setup.FIRST_MODULE << 1) and master.send(3)
+    master.start()
+    assert master.send(icl_setup.FIRST_MODULE << 1 | 1)
+    assert [master.receive(more) for more in (True, True, False)] == [149, 156, 163]
+
+
+def test_icls_wait_for_a_device_passes_faster() -> None:
+    wait = b"\xe4\x61\x24\x10\x3a\xc6\x74\xf8\x8a\xf0\xe2\xf4"
+    assert not bios_emu.ICL_WAIT.match(wait)  # (without the look at the device: a plain delay)
+    wait = b"\xe4\x61\x24\x10\x3a\xc6\x74\xf2\x8a\xf0\xe2\xee"
+    code = DS0 + b"\xb6\x55\xb9\x00\x80" + b"\x90" * 6 + wait + HALT  # (mov dh,55h ; mov cx,8000h)
+    reads = []
+    for start in (ICL, b""):
+        emu = bios_emu.BiosEmulator(image_of(0x20000, code, start))
+        emu.run(0xF000, 0xFFF0)
+        assert emu.uc.reg_read(bios_emu.UC_X86_REG_ECX) & 0xFFFF == 0
+        reads.append(emu.refresh_reads)
+    assert reads[1] >= 0x8000 and reads[0] <= 0x8000 // bios_emu.ICL_WAIT_STEP + 2
+
+
+def test_icls_larger_flash_has_its_own_id_and_parameter_blocks() -> None:
+    emu = bios_emu.BiosEmulator(image_of(0x40000, start=ICL))
+    assert emu.intel_flash and emu.intel_flash_2m
+    emu._intel_flash_write(0, 0x90)
+    assert emu.uc.mem_read(0xE0000, 2) == bios_emu.INTEL_FLASH_2M_ID
+    emu._intel_flash_write(0, 0xFF)
+    for command, value in ((0x40, 0x12), (0x40, 0x34)):
+        at = 0x1A010 if value == 0x12 else 0x18010
+        emu._intel_flash_write(at, command)
+        emu._intel_flash_write(at, value)
+    emu._intel_flash_write(0x1A010, 0x20)
+    emu._intel_flash_write(0x1A010, 0xD0)  # (one block of 8 KB erased)
+    emu._intel_flash_write(0, 0xFF)
+    assert emu.uc.mem_read(0xFA010, 1) == b"\xff" and emu.uc.mem_read(0xF8010, 1) == b"\x34"
+
+
 # --- images out of diskettes and programs ------------------------------------------------------
 
 
-def test_an_ergopro_diskette_gives_the_image_whose_post_runs(
+def test_an_ergopro_diskette_gives_the_smaller_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     small, large = image_of(0x20000, start=ICL), image_of(0x40000, start=ICL)

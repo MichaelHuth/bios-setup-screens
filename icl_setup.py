@@ -9,8 +9,11 @@ Worked out on the ErgoPro e452/e652 (BIOS B58, version 1.21: 430VX, PIIX3, Intel
 - POST unpacks its modules in protected mode, writes its settings to the flash's parameter block
   and offers setup by itself, as the CMOS is empty;
 - the setup has a menu "User Admin Info" and below it tabs, reached with Down and then Right.
-The larger image of the ErgoPro x453/x653 (B56) stops with a POST error: it reads the size of its
-memory modules over a serial bus on pins of the Super I/O chip, which is not modelled.
+And on the ErgoPro x453/x653 (B56, version 1.33, 256 KB):
+- POST reads what its memory modules are from their SPD EEPROMs, over an I2C bus on two pins of
+  the Super I/O chip (MemoryBus); without them it stops with three beeps;
+- a controller in the power supply, on pins of the chip's other port, is not there: POST says so
+  and goes on.
 """
 
 from __future__ import annotations
@@ -19,6 +22,9 @@ import ami_setup
 import bios_emu
 from textscreen import Screen
 
+GPIO = 0x820  # where POST puts the Super I/O chip's general purpose pins: data, direction
+CLOCK, DATA = 0x01, 0x04  # the I2C bus on the first port's pins 0 and 2
+FIRST_MODULE = 0x50  # its address on the bus
 SPACE = [0x39, 0xB9]
 RIGHT = [0xE0, 0x4D, 0xE0, 0xCD]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
@@ -34,6 +40,67 @@ def _words(screen: Screen, row: int) -> list[str]:
     return screen.text().split("\n")[row].split()
 
 
+class MemoryBus:
+    """The Super I/O chip's first port of general purpose pins (as on National's PC87307: data
+    and, one port up, a direction bit for each, 1 for output) and on it the I2C bus with the
+    SPD EEPROM of one memory module. Pins that are inputs or open read as 1."""
+
+    PORTS = (GPIO, GPIO + 1)
+
+    def __init__(self, spd: bytes) -> None:
+        self.spd = spd
+        self.pins, self.direction = 0xFF, 0xFF
+        self.clock, self.data = True, True  # the lines as the BIOS drives them
+        self.answer = True  # and the data line as the EEPROM does
+        # a byte is coming in ("address", "offset"), going out ("read") or nothing is for it
+        self.state, self.bits, self.shift, self.offset = "idle", 0, 0, 0
+
+    def read(self, port: int) -> int:
+        if port != GPIO:
+            return self.direction
+        lines = 0xFF if self.answer else 0xFF & ~DATA
+        return self.pins & self.direction | lines & ~self.direction & 0xFF
+
+    def write(self, port: int, value: int) -> None:
+        if port == GPIO:
+            self.pins = value
+        else:
+            self.direction = value
+        level = self.pins | ~self.direction
+        clock, data = bool(level & CLOCK), bool(level & DATA)
+        if self.clock and clock and data != self.data and self.answer:  # a start or stop
+            self.state, self.bits = "idle" if data else "address", -1
+        elif clock and not self.clock:
+            self.shift = self.shift << 1 | data
+        elif self.clock and not clock and self.state != "idle":
+            self._next_bit()
+        self.clock, self.data = clock, data
+
+    def _next_bit(self) -> None:
+        """The clock went low (after a start or an acknowledge before the first bit): eight
+        bits and then the acknowledge."""
+        self.bits += 1
+        reading = self.state == "read"
+        if self.bits == 8 and not reading:
+            byte = self.shift & 0xFF
+            if self.state == "address" and byte >> 1 != FIRST_MODULE:
+                self.state = "idle"
+                return
+            self.answer = False
+            if self.state == "address" and byte & 1:
+                self.state, self.bits = "read", -1  # (the acknowledge, then its first bit)
+            elif self.state == "address":
+                self.state, self.bits = "offset", -1
+            else:
+                self.offset, self.bits = byte, -1
+            return
+        if self.bits == 9:  # (read on: the next byte)
+            self.offset, self.bits = self.offset + 1, 0
+        sends = reading and 0 <= self.bits < 8
+        byte = self.spd[self.offset % len(self.spd)]
+        self.answer = bool(byte >> 7 - self.bits & 1) if sends else True
+
+
 class IclSetup:
     def __init__(self, rom: bytes):
         if not is_icl(rom):
@@ -43,8 +110,9 @@ class IclSetup:
             cmos=ami_setup.default_cmos(),
             max_instructions=3_000_000_000,
             timer_irq=True,
-            ram_mb=8,
+            ram_mb=8 if len(rom) == 0x20000 else 16,  # (the x453's module: at least 16 MB)
         )
+        emu.board_chips.update(dict.fromkeys(MemoryBus.PORTS, MemoryBus(emu.spd[FIRST_MODULE])))
         emu.hooking_video_rom()
         emu.kbc_reset_in_place = True
         screen = emu.run(0xF000, 0xFFF0)
@@ -53,8 +121,8 @@ class IclSetup:
             screen = emu.resume()
         if _words(screen, 0)[:3] != MENUS:
             raise ValueError(
-                f"Fujitsu ICL's setup did not start (stopped: {emu.stopped_reason}); this board's "
-                "POST needs hardware the emulator does not have"
+                f"Fujitsu ICL's setup did not start (stopped: {emu.stopped_reason}); its "
+                "POST may need hardware the emulator does not have"
             )
         self.emu, self.start, self.main = emu, emu.snapshot(), screen
 

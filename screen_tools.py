@@ -1540,8 +1540,8 @@ def _from_disk(img: bytes) -> bytes | None:
         return None
     images = [d for d in files.values() if _flash_size(len(d))]
     if images and all(icl_setup.is_icl(d) for d in images):
-        # (an ErgoPro diskette holds the images of two boards: the smaller one, whose POST runs
-        # here, for the e452 and e652; the other is for the x453 and x653)
+        # (an ErgoPro diskette holds the images of two boards: the smaller one for the e452 and
+        # e652, the other for the x453 and x653, which can be attached alone)
         return min(images, key=len)
     if images:
         return max(images, key=len)
