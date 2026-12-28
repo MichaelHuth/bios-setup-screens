@@ -2739,6 +2739,14 @@ def test_alrs_evolution_opens_a20_in_its_register_0c30h() -> None:
     assert not emu.a20 and emu._in(emu.uc, 0xC30, 1, None) == 0xFE
 
 
+def test_a_saturn_host_is_known_by_the_scan_for_it() -> None:
+    names = struct.pack("<HHHH", 0x8086, 0x04A3, 0x8086, 0x0482)  # (generic tables)
+    assert _board(names).pci_devices[(0, 0)][2:4] == b"\xa3\x04"
+    emu = _board(names + bios_emu.SATURN_SCAN)
+    assert emu.pci_devices[(0, 0)][2:4] == b"\x83\x04"
+    assert emu.pci_devices[(2, 0)][2:4] == b"\x82\x04"
+
+
 def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None:
     emu = _sis_phoenix_board(DS0 + b"\xba\x48\xf0\xb0\x01\xee" + store_al(OUT) + HALT)
     emu.smbase = 0xF00000

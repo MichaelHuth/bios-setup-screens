@@ -28,6 +28,9 @@ from textscreen import Screen
 
 F1, F2, SPACE = [0x3B, 0xBB], [0x3C, 0xBC], [0x39, 0xB9]
 CTRL_ALT_S = [0x1D, 0x38, 0x1F, 0x9F, 0xB8, 0x9D]
+# (at the error pause; JC-ISC's banner "Press Ctrl-Alt-S for system setup" is for the time before
+# it, its pause takes F2)
+CTRL_ALT_S_HINT = re.compile(r"(?i)\[ctrl\] ?\[alt\] ?\[s\]|\bctrl-alt-s to enter setup")
 ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]  # Ctrl-Alt-Esc (Commodore PC 50 says so)
 ENTER = [0x1C, 0x9C]
 # Quadtel's setup in Phoenix's XT BIOS 1.13 (Emerson, 1989): Ctrl-Alt-Esc, though POST names
@@ -240,8 +243,8 @@ class PhoenixOld:
                     if "any key" in text.lower():  # the corrected errors (ALR: no word of
                         # setup on that page)
                         emu.press_keys(SPACE, paced=True)
-                    elif "[ctrl][alt][s]" in text.lower().replace(" ", ""):
-                        emu.press_keys(CTRL_ALT_S, paced=True)  # (J-Bond E450C-D, EISA)
+                    elif CTRL_ALT_S_HINT.search(text):  # (J-Bond E450C-D, Intel M4PE)
+                        emu.press_keys(CTRL_ALT_S, paced=True)
                     elif "ctrl-alt-esc" in text.lower().replace(" ", "") or (
                         all(s in image for s in XT_ROM) and "Press F1 key to continue" in text
                     ):

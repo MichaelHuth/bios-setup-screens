@@ -189,7 +189,7 @@ PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
 # hosts whose PAM registers have a cache enable bit (2 and 6) beside read and write enable:
 # 430LX/NX, FX, HX, VX, TX (82439HX datasheet, 3.2.17); reserved bits on the others
-PAM_CACHE_HOSTS = {0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
+PAM_CACHE_HOSTS = {0x0483, 0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
 VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
@@ -1210,6 +1210,8 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
             return _umc_devices(rom) if isinstance(chipset, str) else _sis_devices(chipset)
     if found.get((2, 0), (0,))[0] in (0x0482, 0x0484) and found.get((0, 0), (0x04A3,))[0] != 0x04A3:
         del found[(2, 0)]  # (Neptune bridges named in another chipset's generic tables)
+    if SATURN_SCAN in rom and (2, 0) in found:
+        found[(0, 0)] = (0x0483, 0x060000)  # (04A3h is in its generic tables)
     isa = found.get((7, 0)) or found.get((31, 0)) or found.get((2, 0))
     if (0, 0) not in found and isa and isa[0] in partners:
         found[(0, 0)] = (partners[isa[0]], 0x060000)
@@ -1472,6 +1474,9 @@ FLASH_HALF = bytes.fromhex("e49424f7")
 # the memory configuration for them and the memory's size in 64 KB
 SCAMP_BANKS = bytes.fromhex("0f090001300a8000f00b0001")
 
+# POST looks for its host bridge, a 82424TX/ZX of Intel's 420 chipset "Saturn", through PCI
+# mechanism #2: "in ax,dx / cmp ax,0483h" (Intel M4PE)
+SATURN_SCAN = bytes.fromhex("ED3D8304")
 # ALR's Evolution IV (EISA, its own chipset at 0C00h-0C4Fh): register 0C30h bit 0 opens A20,
 # "mov dx,0C30h / in al,dx / or al,1 / out dx,al"
 ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
