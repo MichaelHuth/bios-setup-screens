@@ -3618,3 +3618,17 @@ def test_an_interrupt_above_1fh_goes_through_the_programs_own_idt() -> None:
     emu = bios_emu.BiosEmulator(bytes(image))
     emu.run(0xF000, 0xFFF0)
     assert memory(emu, OUT) == b"\x5a"
+
+
+def test_a_winbios_number_is_its_byte_and_not_all_of_eax() -> None:
+    code = bytearray(0x10000)
+    code[0x7DC : 0x7DC + len(winbios_setup.DECIMAL)] = winbios_setup.DECIMAL
+    # mov al,[bx+1234h] / xor ah,ah / mov di,1552h / call 7DCh ; the same calling elsewhere
+    load = bytes.fromhex("8a87341232e4bf5215e8")
+    code[0x820 : 0x820 + 12] = load + struct.pack("<h", 0x7DC - 0x82C)
+    code[0x900 : 0x900 + 12] = load + struct.pack("<h", 0x700 - 0x90C)
+    assert winbios_setup.number_calls(bytes(code)) == [0x826]
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.uc.reg_write(bios_emu.UC_X86_REG_EAX, 0x60000007)
+    winbios_setup._byte_only(emu.uc, 0, 0, None)
+    assert emu.uc.reg_read(bios_emu.UC_X86_REG_EAX) == 7

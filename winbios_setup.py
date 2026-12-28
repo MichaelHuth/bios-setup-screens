@@ -50,6 +50,11 @@ DEL_KEY = [0x53, 0xD3]
 HOST_430FX = 0x122D  # (the host bridge tried when none is found: see WinBios)
 SPACE_KEY = [0x39, 0xB9]  # (TriGem: "Hit SPACE if you want to run SETUP")
 
+# a numeric option's byte shown: "mov al,[bx+table] / xor ah,ah / mov di,buffer / call decimal",
+# and decimal: "mov ecx,10 / xor edx,edx / div ecx", which takes all of EAX
+NUMBER = re.compile(rb"\x8a\x87..\x32\xe4(\xbf..\xe8(..))", re.S)
+DECIMAL = bytes.fromhex("66B90A0000006633D266F7F1")
+
 
 def winbios_kind(rom: bytes) -> str:
     """'94', '95' or '' (not a WinBIOS)."""
@@ -107,6 +112,16 @@ def _pixels(glyph: bytes) -> set:
     return {(y, x) for y, bits in enumerate(glyph) for x in range(8) if bits & (0x80 >> x)}
 
 
+def number_calls(code: bytes) -> list[int]:
+    """Where in a 64 KB segment the setup has loaded a numeric option's byte into AX and goes
+    on to write all of EAX as a decimal number."""
+    return [
+        m.start(1)
+        for m in NUMBER.finditer(code)
+        if code.startswith(DECIMAL, (m.end() + struct.unpack("<h", m[2])[0]) & 0xFFFF)
+    ]
+
+
 def _similarity(glyph: bytes, rom_glyph: bytes) -> float:
     """Overlap of two glyphs (intersection over union), allowing a 1-pixel shift and bold."""
     a, b = _pixels(glyph), _pixels(rom_glyph)
@@ -148,6 +163,10 @@ def plain_text(screen: Screen) -> str:
         line = bytes(c if c in keep else 0x20 for c in row)
         lines.append(cp437_to_unicode(line).rstrip())
     return "\n".join(lines).strip("\n")
+
+
+def _byte_only(uc: bios_emu.Uc, _address: int, _size: int, _user: object) -> None:
+    uc.reg_write(bios_emu.UC_X86_REG_EAX, uc.reg_read(bios_emu.UC_X86_REG_EAX) & 0xFF)
 
 
 def _segments(line: str) -> dict[int, str]:
@@ -305,6 +324,11 @@ class WinBios:
                 )
             emu.hw_keys = []
         emu.stopped_reason = ""
+        # the ROM's own mistake (a778: "Slot1 Latency Timer: 1610612736", and the end of that
+        # number behind the texts drawn over it): the upper half of EAX is still what the
+        # last 32-bit instruction left there, here CR0's cache bits. The option is the byte
+        for at in number_calls(bytes(emu.uc.mem_read(0xF0000, 0x10000))):
+            emu.uc.hook_add(bios_emu.UC_HOOK_CODE, _byte_only, None, 0xF0000 + at, 0xF0000 + at)
         self.emu, self.start = emu, emu.snapshot()
         self.has_failsafe, self.has_defaults = False, True
 
