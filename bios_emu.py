@@ -186,8 +186,8 @@ INTEL_PCI = {
 EMULATED = (
     "only Intel chipsets are: 430FX/HX/VX/TX, 440FX/BX, 810, 845, 865 and 875 with "
     "PIIX or ICH south bridges, the SiS 5501, 5511, 5597 and 85C496, the ALi M1217, M1489, "
-    "M6117 and Aladdin IV, V and Pro II, the UMC 8881/8886, and VIA chipsets with a "
-    "VT82C586/596/686 or VT8231/8233/8235/8237 south bridge, loosely)"
+    "M6117 and Aladdin IV, V and Pro II, the UMC 8881/8886, the STPC Client, and VIA "
+    "chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south bridge, loosely)"
 )
 # hosts whose PAM registers are at 90h-96h (865/875 and later) instead of 59h-5Fh
 PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
@@ -832,6 +832,14 @@ SERVERWORKS_TABLE = b"CNB BootBlock Table"
 # ServerWorks Grand Champion SL (Gigabyte 8EGXRP): the host's ID, then others of the chipset, in
 # POST's list of devices
 GRAND_CHAMPION = b"\x66\x11\x17\x00\x66\x11"
+# ST's STPC Client (a 486 core with chipset and graphics in one chip): the shadow registers in
+# the boot block's table for ports 22h/23h (index, bits kept, bits set); up to 29h, as other
+# chipsets' tables have 25h-28h all zero too
+STPC_TABLE = bytes.fromhex("250000 260000 270000 28001C 2904C0")
+# its POST asks whether the ID flag (EFLAGS bit 21) can be changed: "pushfd / pop eax / test
+# eax,200000h / je / xor eax,eax / cpuid". The STPC's core has no CPUID, it seems (only
+# so POST finds its STPC type); Unicorn's always has: the je (no CPUID) becomes a jmp
+CPUID_TEST = bytes.fromhex("669C665866A90000200074396633C00FA2")
 # PicoPower Vesuvius-LS (Pentium notebooks): the PT86C521 system controller's registers have a
 # 16-bit index at 24h and 16-bit data at 26h (out 24h,ax ; in ax,26h); the PT86C523 PCI-to-ISA
 # bridge's are reached through the same ports with 8-bit accesses
@@ -1029,6 +1037,8 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     devices = _named_devices(rom)
     if GRAND_CHAMPION in rom:
         return grand_champion_devices()
+    if STPC_TABLE in rom:
+        return _stpc_devices()
     if NX450_CODE in rom:  # the MIOC at 0:10h, the PCI bridge to bus 0 (PXB) at 0:12h
         devices.pop((0, 0), None)
         devices.pop((1, 0), None)
@@ -1117,6 +1127,16 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     if _named(rom, 0x1039, 0x0009) and SIS5600_SDRAM.search(rom):
         return _sis_5600_devices()
     return devices
+
+
+def _stpc_devices() -> dict[tuple[int, int], bytearray]:
+    """ST's STPC Client (the IDs are in POST's modules, the ISA bridge's place in the $PIR
+    table): the host at device 11, the ISA bridge at 12; its other registers are behind ports
+    22h/23h (see _stpc_shadow)."""
+    return {
+        (11, 0): pci_config(0x100E, 0x0564, 0x000000),  # (reports no class)
+        (12, 0): pci_config(0x100E, 0x55CC, 0x060100),
+    }
 
 
 def _count(rom: bytes, device: int) -> int:
@@ -1968,6 +1988,8 @@ class BiosEmulator:
             or SMI_FLAG_WAIT in hints + rom
             or RAM_TEST in hints + rom
         )
+        self.stpc = STPC_TABLE in rom
+        self.msr_patches = self.msr_patches or self.stpc  # (CPUID_TEST)
         self.rom_sum_check = ROM_SUM_CHECK.search(rom) is not None  # (see _pass_rom_sum)
         self.phoenix_rom = b"Phoenix" in rom  # (see _phoenix_cpu_search)
         self.post_codes_seen = set()  # memory is searched once per POST code, not per write
@@ -2446,6 +2468,10 @@ class BiosEmulator:
         self.gp_at: int | None = None
         self.io_reads: dict[int, int] = {}  # ports a board's set-up answers with fixed values
         self.ali_regs = bytearray(256)
+        if self.stpc:
+            # the core's identification register, it seems (as on Cyrix's 486s): POST names 1Ah
+            # "STPC Client" and 1Bh "STPC Client-DX2" (which of them a board has is a choice here)
+            self.ali_regs[0xFE] = 0x1A
         self.opti_regs = bytearray(256)  # OPTi: data port 24h behind index 22h
         self.opti_wrote = False  # (reads of 24h answer only once POST has used it)
         self.opti_alias = OPTI_ALIAS in full_rom
@@ -4468,6 +4494,25 @@ class BiosEmulator:
         if not self.pci_used:
             self._shadow_change(lambda: setattr(self, "pci_used", True))
 
+    def _stpc_shadow(self) -> None:
+        """STPC Client shadow RAM, as POST uses it: 25h is C0000-CFFFF, 26h D0000-DFFFF and 27h
+        E0000-EFFFF in four 16 KB pieces, 28h bits 0-1 F0000-FFFFF; bit 2i writes and 2i+1
+        reads the RAM (55h to copy a segment there, then AAh)."""
+        regs = self.ali_regs
+
+        def bits(pair: int) -> int:  # (PAM order: bit 0 reads, bit 1 writes)
+            return (pair >> 1 & 1) | (pair & 1) << 1
+
+        pam = [bits(regs[0x28]) << 4] + [0] * 6
+        for b in range(12):
+            pam[1 + b // 2] |= bits(regs[0x25 + b // 4] >> 2 * (b % 4)) << 4 * (b & 1)
+
+        def shadow_on() -> None:
+            self.pam[0:7] = pam
+            self.pci_used = True
+
+        self._shadow_change(shadow_on)
+
     def _ali_write(self, value: int) -> None:
         if self.key_regs is not None:
             if self.ali_index != 0xFF:
@@ -4479,6 +4524,11 @@ class BiosEmulator:
             self.scat_regs[self.ali_index] = value
             if 0x49 <= self.ali_index <= 0x4D:
                 self._scat_shadow()
+            return
+        if self.stpc:
+            self.ali_regs[self.ali_index] = value
+            if 0x25 <= self.ali_index <= 0x28:
+                self._stpc_shadow()
             return
         if self.ali_index == 0x10 and value == 0xF8 and self.ali_alias_hook is None:
             self.ali_regs[0x10] = value  # (AMI's sizing probe: see _ali_low_alias)
@@ -6474,7 +6524,7 @@ class BiosEmulator:
             return self.scat_regs[self.ali_index] & (0x3F if self.ali_index == 0x45 else 0xFF)
         if self.ali and port in (0xF4, 0xF8, 0xFC) and self.ali_ide[0xF4] == 0x30:
             return self.ali_ide.get(port, self.ali_ide_regs[self.ali_ide[0xF8]])
-        if port == 0x23 and (self.ali_unlocked or self.sis471 or self.m6117_unlocked):
+        if port == 0x23 and (self.ali_unlocked or self.sis471 or self.m6117_unlocked or self.stpc):
             return self.ali_regs[self.ali_index]  # (SiS 85C471: read back as written)
         if port == 0x26 and size == 2 and self.vesuvius is not None:
             return self.vesuvius.get(self.vesuvius_index, 0)
@@ -7075,7 +7125,7 @@ class BiosEmulator:
             (SMI_FLAG_WAIT, 6, b"\x90\x90", self.msr_patch_end),
             (RAM_TEST, 0, RAM_TEST_PATCH, self.msr_patch_end),
             (RDMSR_TOP_MEM, 0, top_mem, 0x100000),  # (in the boot block itself)
-        ):
+        ) + (((CPUID_TEST, 10, b"\xeb", self.msr_patch_end),) if self.stpc else ()):
             at = memory.find(pattern)
             while 0 <= at < end:
                 self.uc.mem_write(at + offset, replacement)
@@ -7278,6 +7328,8 @@ class BiosEmulator:
             finally:
                 self.pci_addr = saved
             return
+        if port == 0x80 and self.stpc and value & 0xFF == 0x08:
+            self._patch_msr_reads()  # (also when POST starts over: unpacked anew, CPUID_TEST)
         if port == 0x80 and value & 0xFF not in self.post_codes_seen:
             self.post_codes_seen.add(value & 0xFF)  # a new POST step: modules may be unpacked
             if self.msr_patches:

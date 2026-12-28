@@ -2996,6 +2996,44 @@ def test_a_sis_6205_on_the_board_brings_its_own_video_bios() -> None:
     assert [emu._font_addr(h) for h in (8, 14, 16)] == [0xC464D, 0xC4E4D, 0xC5C4D]
 
 
+def test_an_stpc_client_has_its_shadow_registers_behind_22h() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000 : 0x8000 + len(bios_emu.STPC_TABLE)] = bios_emu.STPC_TABLE
+    emu = bios_emu.BiosEmulator(bytes(image))
+    ids = {at: bytes(cfg[0:4]) for at, cfg in emu.pci_devices.items()}
+    assert ids == {(11, 0): b"\x0e\x10\x64\x05", (12, 0): b"\x0e\x10\xcc\x55"}
+    for index, value in ((0x25, 0x01), (0x27, 0xAA), (0x28, 0x03)):
+        emu._out(emu.uc, 0x22, 1, index, None)
+        emu._out(emu.uc, 0x23, 1, value, None)
+        assert emu._in(emu.uc, 0x23, 1, None) == value
+    # C0000 written to the RAM only, E0000-EFFFF read from it, F0000-FFFFF both
+    assert bytes(emu.pam[0:7]) == bytes([0x30, 0x02, 0, 0, 0, 0x11, 0x11])
+    emu._out(emu.uc, 0x22, 1, 0xFE, None)
+    assert emu._in(emu.uc, 0x23, 1, None) == 0x1A  # ("STPC Client")
+
+
+def test_another_chipsets_register_table_is_no_stpc_client() -> None:
+    image = bytearray(rom(HALT))
+    table = bytes.fromhex("250000 260000 270000 280000 340000 3500BE")
+    image[0x8000 : 0x8000 + len(table)] = table
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert not emu.stpc and (12, 0) not in emu.pci_devices
+
+
+def test_an_stpc_client_has_no_cpuid() -> None:
+    image = bytearray(rom(HALT))
+    test, at = bios_emu.CPUID_TEST, 0x23476
+    for stpc in (False, True):
+        if stpc:
+            image[0x8000 : 0x8000 + len(bios_emu.STPC_TABLE)] = bios_emu.STPC_TABLE
+        emu = bios_emu.BiosEmulator(bytes(image))
+        for _ in range(2):  # (again when POST starts over and unpacks its module anew)
+            emu.uc.mem_write(at, test)
+            emu._out(emu.uc, 0x80, 1, 0x08, None)
+            patched = test[:10] + b"\xeb" + test[11:]  # the je for "no CPUID" always taken
+            assert memory(emu, at, len(test)) == (patched if stpc else test)
+
+
 def test_a_sis_5511_has_its_shadow_registers_at_80h_to_86h() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8004] = struct.pack("<HH", 0x1039, 0x5511)
