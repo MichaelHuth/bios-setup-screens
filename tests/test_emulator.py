@@ -2870,3 +2870,13 @@ def test_a_keyboard_controllers_pin_commands_are_answered() -> None:
         emu.kbc_queue = []
         emu._kbc_command(command)
         assert emu.kbc_queue == [0x00]
+
+
+def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
+    titled = bytearray(rom(HALT))
+    titled[0x8000:0x8014] = b"SIMPLE SETUP UTILITY"
+    with pytest.raises(ValueError, match="chipset is not emulated"):
+        ami_hiflex_setup.AmiHiFlex(bytes(titled))
+    titled[0x9000:0x9005] = ami_hiflex_setup.M1217_UNLOCK
+    with pytest.raises(ami_hiflex_setup.PostStopped, match="did not start"):
+        ami_hiflex_setup.AmiHiFlex(bytes(titled))

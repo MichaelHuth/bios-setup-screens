@@ -73,6 +73,9 @@ RAM64_IDS = I810_IDS + (
 # "mov dx, 100Dh / in al, dx / and al, 68h": the 3388-1 tablet's button inputs, 0 when none is
 # pressed (all of them pressed, POST takes no key for the setup)
 TABLET_BUTTONS = bytes.fromhex("BA0D10ECEB00EB002468")
+# "mov ax,C513h / out 22h,al": unlocks the registers of an ALi M1217 or M6117 (386SX, ISA only:
+# 1374s, whose POST runs without any PCI device)
+M1217_UNLOCK = bytes.fromhex("B813C5E622")
 
 
 ARROW = bytes([0x10]).decode("cp437")
@@ -279,7 +282,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
                 rom, cmos=cmos, max_instructions=100_000_000, hints=hints, ram_mb=ram_mb
             )
             emu.use_processor(signature)
-            if not emu.pci_devices:
+            if not emu.pci_devices and M1217_UNLOCK not in rom:
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                     "so its POST cannot run"
