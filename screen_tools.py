@@ -62,6 +62,7 @@ import ncr_setup
 import prompt_setup
 import pulldown_setup
 import quadtel_setup
+import rbsu_setup
 import ami_qa_setup
 import uefi_setup
 import acer_setup
@@ -75,6 +76,7 @@ import dxp
 import intel_setup
 import icl_setup
 import surepath_setup
+import insyde_scu_setup
 import intel_static_setup
 import mr_setup
 import softpaq
@@ -84,6 +86,7 @@ import phoenix_old_setup
 import phoenix_setup
 import phoenix_tc_setup
 import phoenix
+import whizpro_setup
 import winbios_setup
 import workspace
 from textscreen import COLOR_NAMES, Screen, color_attr, unicode_to_cp437
@@ -1935,6 +1938,12 @@ def _setup_screens(
                 return _surepath_screens(path, raw, pages)
             if icl_setup.is_icl(raw):  # Fujitsu ICL's own BIOS (ErgoPro, 1996-97)
                 return _icl_screens(path, raw, pages)
+            if whizpro_setup.is_whizpro(raw):  # Whizpro (Broadcom RX815), read from the ROM
+                return _whizpro_screens(path, raw, pages)
+            if insyde_scu_setup.is_insyde_scu(raw):  # Insyde's SCU (notebooks), from the ROM
+                return _insyde_scu_screens(path, raw, pages)
+            if rbsu_setup.is_rbsu(raw):  # HP's RBSU (ProLiant servers), from the ROM
+                return _rbsu_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
                 return _tandon_screens(path, raw, pages)
             if chips_setup.is_chips_scat(raw):  # C&T's own BIOS for SCAT 286 boards
@@ -2055,6 +2064,11 @@ UNSUPPORTED_FAMILIES = [
         # 1000/3000, PC 365)
         "an IBM PC Company BIOS (IBM's own core, about 1996-2001; its body, setup "
         "included, is packed by IBM's boot block)",
+    ),
+    (
+        b"CDB_FMM_OBJECT",  # (OR840, 2000)
+        "Intel's own 32-bit firmware of its workstation boards (OR840, about 2000; no AMI, Award "
+        "or Phoenix code): its setup is in the ROM, but packed in a way this reader cannot unpack",
     ),
     (
         b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
@@ -2702,6 +2716,53 @@ def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "are its error messages about that. The PC is emulated: CPU, memory, drives and devices "
         "are what POST found in the emulator. Of longer lists only the start is shown. Images "
         "are attached."
+    )
+    return result
+
+
+def _rbsu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: rbsu_setup.Rbsu(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "HP ProLiant system ROM with its ROM-Based Setup Utility (RBSU), pages read from the ROM "
+        "without running it (the utility's own items, options and help texts)"
+    )
+    result["note"] = (
+        "The ROM does not say which option is the default: each item is shown with the options "
+        "it offers, not with a setting. The layout is a plain list, not the utility's own "
+        "drawing, and the order of the main menu is not from this ROM. Missing are the pages the "
+        "utility fills in itself (PCI devices, boot orders, date and time). Images are attached."
+    )
+    return result
+
+
+def _whizpro_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: whizpro_setup.WhizproStatic(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Whizpro BIOS (about 2002, Broadcom RX815 server boards) with its text-mode setup, "
+        "pages read from the ROM without running it (the setup module's own tables and texts)"
+    )
+    result["note"] = (
+        "Values are the manufacturer's defaults stored in the ROM. What only exists at run time "
+        "(date, time, drives, voltages, temperatures) is left empty; the System Information page, "
+        "which the BIOS fills in itself, is missing. Images are attached."
+    )
+    return result
+
+
+def _insyde_scu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: insyde_scu_setup.InsydeScu(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Insyde notebook BIOS (formerly SystemSoft) with its setup program BIOS SCU, menus and "
+        "dialogues read from the ROM without running it (the SCU's own resource module)"
+    )
+    result["note"] = (
+        "The texts, menus and the places of the controls are the ROM's; colors and frames are "
+        "drawn as such programs looked. The defaults were not found in the ROM: nothing is marked "
+        "as chosen, the options of drop-down lists stand below the dialogue, and entries the BIOS "
+        "shows or hides depending on the hardware are all listed. Images are attached."
     )
     return result
 

@@ -10,8 +10,12 @@ import pytest
 import bios_emu
 import dxp
 import icl_setup
+import insyde_scu_setup
+import rbsu_setup
 import screen_tools
 import surepath_setup
+import whizpro_setup
+from builders import lha_module
 from minirom import DS0, HALT, OUT, rom, store_al
 from textscreen import Screen
 
@@ -205,28 +209,151 @@ def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int) -> None
     assert drawn(direct) == (chars, attrs)
 
 
+# --- setups read from the ROM ------------------------------------------------------------------
 
 
+def whizpro_image() -> bytes:
+    texts = {1: b"MY BIOS", 2: b"Menu", 3: b"Clock", 4: b"Speed", 5: b"Slow\tFast", 6: b"Secret"}
+    texts |= {7: b"Choose a speed", 8: b"Enter: open", 9: b"Hour"}
+    data = bytearray(b"\0" * 0x20)
+    offsets = {}
+    for number, text in texts.items():
+        offsets[number] = len(data)
+        data += text + b"\0"
+    data += b"$SUTEXTA" + b"".join(struct.pack("<HH", n, at) for n, at in offsets.items())
+    data += b"\xff\xff"
+    fields = len(data) + 8
+    for number, kind, row, default, label, values in (
+        (1, 0, 0, 1, 4, 5),
+        (2, whizpro_setup.HIDDEN, 1, 0, 6, 5),
+        (3, whizpro_setup.NUMBER, 2, 7, 9, 0),
+    ):
+        field = struct.pack("<HHBB", number, kind, row, 0) + bytes(4) + bytes([default, 0, 0, 0])
+        if number == 1:
+            data += b"$SUFIELD"
+        data += field + struct.pack("<3H", label, values, 7)
+    end = len(data)
+    data += b"$SUPAGES" + struct.pack("<7H", 0, 0, 2, 0, 8, 0, 0)
+    data += struct.pack("<7H", 1, 0, 3, 7, 8, fields, end) + b"\xff\xff"
+    data += b"$SUDRAWA\xff\xff"
+    image = bytearray()
+    for name, body in ((b"POST", b"code"), (b"STPT", bytes(data)), (b"STPK", b"code")):
+        after = len(image) + 0x20 + len(body)
+        head = b"\0\0{" + name + b"}"
+        head += struct.pack("<HIIIHI", 0, len(body), 0, len(body), sum(body) & 0xFFFF, after)
+        image += head.ljust(0x20, b"\0") + body
+    return bytes(image).ljust(0x10000, b"\xff")
 
 
+def test_whizpros_pages_are_read_from_their_tables() -> None:
+    image = whizpro_image()
+    assert whizpro_setup.is_whizpro(image) and not whizpro_setup.is_whizpro(image[1:])
+    screens = {
+        name: screen.text() for name, screen, _ in whizpro_setup.WhizproStatic(image).screens()
+    }
+    assert list(screens) == ["Menu", "Clock"]
+    assert "Clock" in screens["Menu"] and "MY BIOS" in screens["Menu"]
+    page = screens["Clock"]
+    assert "Speed Fast" in page and "Hour 07" in page and "Choose a speed" in page
+    assert "Secret" not in page
 
 
+def insyde_image() -> bytes:
+    data = bytearray(b"\0" * 2)
+
+    def put(piece: bytes) -> int:
+        data.extend(piece)
+        return len(data) - len(piece)
+
+    def words(*values: int) -> int:
+        return put(struct.pack(f"<{len(values) + 1}H", *values, 0xFFFF))
+
+    def text(piece: bytes) -> int:
+        return put(piece + b"\0")
+
+    items = {0x4011: 0, 0x4021: 0, 0x5001: 0, 0x8001: 0}
+    items[0x8001] = put(struct.pack("<BBHHHH", 4, 20, 1, text(b"&Mode"), text(b"Pick one"), 0))
+    struct.pack_into("<H", data, items[0x8001] + 8, words(text(b"Normal"), text(b"Quick")))
+    items[0x5001] = words(0x8001, 0x0202, 0x0114)
+    data += struct.pack("<HH", 0xFFFF, 6 << 8 | 30)
+    for menu, entry, title in ((0x4011, 0x4021, b"&Main"), (0x4021, 0x5001, b"&Boot...")):
+        lists = words(entry), words(text(title)), words(text(b"Help"))
+        items[menu] = put(struct.pack("<3H", *lists))
+    data += b"\xff\xff\xff\xff"
+    pairs = b"".join(struct.pack("<HH", at, number) for number, at in items.items())
+    data[-4:] = b"\0\0\0\0" + pairs + b"\xff\xff\xff\xff" + insyde_scu_setup.VERSION
+    packed = b"".join(
+        bytes([len(data[at : at + 16]) - 1]) + data[at : at + 16] for at in range(0, len(data), 16)
+    )
+    module = insyde_scu_setup.ENGLISH + b"\0\0" + struct.pack("<H", len(packed)) + bytes(6) + packed
+    return b"\xee\x88BIOS SCU" + bytes(64) + module
 
 
+def test_insydes_packed_data() -> None:
+    assert insyde_scu_setup.unpack(b"\x02abc\x50\x03\x00d") == b"abcabcabcd"
+    with pytest.raises(ValueError):
+        insyde_scu_setup.unpack(b"\x00a\x50\x09")
 
 
+def test_insydes_menus_and_dialogues_are_read_from_the_resources() -> None:
+    image = insyde_image()
+    assert insyde_scu_setup.is_insyde_scu(image)
+    screens = {name: s.text() for name, s, _ in insyde_scu_setup.InsydeScu(image).screens()}
+    assert list(screens) == ["Main", "Main - Boot"]
+    assert "Boot..." in screens["Main"] and "Help" in screens["Main"]
+    assert "Mode [  " in screens["Main - Boot"] and "Pick one" in screens["Main - Boot"]
+    assert "Mode: Normal, Quick" in screens["Main - Boot"]  # (the default is not known)
 
 
+def rbsu_text(item: int, option: int, kind: int, text: bytes) -> bytes:
+    head = struct.pack("<BHBBBBB", 1, len(text) + 9, item, option, 1, kind, len(text) + 1)
+    return head + text + b"\0"
 
 
+def rbsu_record(page: int, item: int, place: int = 5) -> bytes:
+    body = b"GATE" + bytes([item, place, 2]) + b"\x01\x2c\xbf\x40\x00\x02\x2c\xbf\x00\x00"
+    return bytes([page]) + struct.pack("<H", len(body) + 3) + body
 
 
+def rbsu_image() -> bytes:
+    module = b"\x90" * 40 + rbsu_text(0, 0, 1, b"My Setup 1.0\r\nOurs")
+    module += rbsu_text(4, 0, 0x0B, b"System") + rbsu_text(0x22, 0, 0x21, b"Advanced")
+    for page, item, name, place in (
+        (2, 0x10, b"Lamp", 5),
+        (7, 0x20, b"More..", 11),
+        (17, 0x30, b"Fan", 5),
+    ):
+        module += rbsu_record(page, item, place) + rbsu_text(item, 0, 5, name)
+        if place == 5:
+            module += rbsu_text(item, 1, 6, b"On") + rbsu_text(item, 2, 6, b"Off")
+        module += rbsu_text(item, 0, 0x36, b"About " + name)
+    packed = lha_module(b"rbsu.bin\0", module).replace(b"-lh5-", rbsu_setup.METHOD, 1)
+    return (
+        bytes(0x100) + lha_module(b"usb.bin\0", b"other" * 9).replace(b"-lh5-", b"-dc5-") + packed
+    )
 
 
+def test_hps_rbsu_pages_are_read_from_its_records() -> None:
+    image = rbsu_image()
+    assert rbsu_setup.is_rbsu(image)
+    screens = {name: s.text() for name, s, _ in rbsu_setup.Rbsu(image).screens()}
+    assert list(screens) == ["Main menu", "System", "Advanced", "Advanced - More"]
+    assert "My Setup 1.0" in screens["Main menu"] and "Advanced" in screens["Main menu"]
+    system = next(line for line in screens["System"].split("\n") if "Lamp" in line)
+    assert (
+        system.split() == ["│", "Lamp", "On", "/", "Off", "│"] and "About Lamp" in screens["System"]
+    )
+    assert "Fan" in screens["Advanced - More"]
 
 
+def test_a_damaged_rbsu_is_not_read() -> None:
+    image = bytearray(rbsu_image())
+    image[-20] ^= 0x55
+    assert not rbsu_setup.is_rbsu(bytes(image))
 
 
+def test_intels_own_workstation_firmware_is_named() -> None:
+    assert "OR840" in screen_tools._unsupported_family(b"\0CDB_FMM_OBJECT\0" + bytes(100))
 
 
 def test_icl_is_told_by_its_first_bytes() -> None:
