@@ -71,6 +71,7 @@ import tandon_setup
 import texasmicro_setup
 import lzh
 import lzexe
+import delllz
 import inno
 import installshield
 import dxp
@@ -445,6 +446,9 @@ def _diskette_program(raw: bytes) -> bytes | None:
             floppy = None
         if floppy is not None and (image := _from_disk(floppy)) is not None:
             return image
+    # (Dell's Windows programs of about 2003-05: PowerEdge 2300, Precision 340)
+    if (floppy := delllz.disk_image(raw)) is not None and (image := _from_disk(floppy)):
+        return image
     # (a Compaq Softpaq: its ROMPaq diskette, DCL-imploded)
     if (floppy := softpaq.diskette(raw)) is not None and (image := _from_disk(floppy)) is not None:
         return image
@@ -2938,7 +2942,7 @@ def _dell_paged_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellPagedSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
     result["bios"] = (
-        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1997, Dell's own text-mode System Setup "
+        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1996-2003, Dell's own text-mode System Setup "
         "in pages), captured by running the whole image in an x86 emulator (Ctrl-Alt-Enter "
         "at POST's prompt, or F2 at its error; Alt-P for the next page)"
     )

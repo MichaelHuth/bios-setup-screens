@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+import delllz
 import installshield
 import screen_tools
 import softpaq
@@ -58,6 +59,38 @@ def test_a_quickrestore_diskette_is_unpacked(monkeypatch: pytest.MonkeyPatch) ->
     assert softpaq.qrst(quickrestore(disk)[:-9]) is None  # (cut short: the CRC-32 differs)
     assert softpaq.qrst(quickrestore(disk[:-1])) is None
     assert softpaq.qrst(b"QRST") is None
+
+
+# --- Dell: DELL_LZ ------------------------------------------------------------------------------
+
+
+def test_a_dell_lz_block_has_bytes_copies_and_runs() -> None:
+    copy = struct.pack("<H", 3 << 4 | 4)  # (three back, six bytes)
+    run = b"\0" + struct.pack("<H", 300) + b"-"
+    block = b"\x40" + bytes((0b00011000,)) + b"abc" + copy + run + b"xyz"
+    assert delllz._block(block) == b"abcabcabc" + b"-" * 300 + b"xyz"
+    assert delllz._block(b"\x80as it is") == b"as it is"
+    for wrong in (b"\x41abc", b"\x40\x80" + struct.pack("<H", 9 << 4)):
+        with pytest.raises(ValueError):
+            delllz._block(wrong)
+    with pytest.raises(ValueError):  # (runs that would fill the memory)
+        delllz._block(b"\x40" + (b"\xff" + b"\0\xff\xff-" * 8) * 1000)
+
+
+def dell_lz(size: int, data: bytes) -> bytes:
+    out = b"program DELL_LZ_00000\0text" + delllz.MAGIC + struct.pack("<I", size)
+    for at in range(0, len(data), 0x8000):
+        out += struct.pack("<H", len(data[at : at + 0x8000]) + 1) + b"\x80" + data[at : at + 0x8000]
+    return out
+
+
+def test_a_dell_lz_diskette_is_taken_only_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    disk = bytes(range(256)) * (DISKETTE // 256)
+    assert delllz.disk_image(dell_lz(DISKETTE, disk)) == disk
+    assert delllz.disk_image(dell_lz(DISKETTE, disk[:-0x9000])) is None
+    assert delllz.disk_image(b"no such diskette") is None
+    monkeypatch.setattr(screen_tools, "_from_disk", lambda img: img[:16])
+    assert screen_tools._diskette_program(dell_lz(DISKETTE, disk)) == disk[:16]
 
 
 # --- InstallShield 5 and 6 ----------------------------------------------------------------------

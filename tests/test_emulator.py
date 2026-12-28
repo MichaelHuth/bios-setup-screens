@@ -2360,6 +2360,9 @@ def test_dells_setups_are_told_apart() -> None:
     assert dell_setup.is_dell_phoenix(marked(b"Dell System E", bios_emu.BX_BOOT_ACCESS))
     paged = marked(dell, version, b"Alt-P next")  # (PowerEdge EL 5133)
     assert not dell_setup.is_dell_phoenix(paged) and dell_setup.is_dell_paged(paged)
+    # (PowerEdge 2300: a 440BX, its texts packed)
+    paged = marked(b"Dell System ", bios_emu.BX_BOOT_ACCESS, dell_setup.ALT_P_PACKED)
+    assert not dell_setup.is_dell_phoenix(paged) and dell_setup.is_dell_paged(paged)
 
 
 def test_dells_paged_setup_takes_f2_at_an_error(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -38,6 +38,7 @@ CTRL_ALT_ENTER = [0x1D, 0x38, 0x1C, 0x9C, 0xB8, 0x9D]
 ALT_P = [0x38, 0x19, 0x99, 0xB8]
 PAGED_PROMPT = "for System Setup"
 ALT_P_HELP = b"Alt-P next"  # in the paged setup's help line, where it is not packed
+ALT_P_PACKED = b"Alt-P nex"  # and as the packer leaves it in the PowerEdge 2300 (1998-2003)
 PAGES = re.compile(r"Page 1 of (\d+)")
 
 
@@ -48,7 +49,7 @@ def is_dell_phoenix(rom: bytes) -> bool:
         return True
     whole = b"Phoenix ROM BIOS PLUS Version 1.10" in rom or bios_emu.BX_BOOT_ACCESS in rom
     dell = bios_emu.DELL_MARK in rom or b"Dell System " in rom
-    return whole and dell and ALT_P_HELP not in rom
+    return whole and dell and ALT_P_PACKED not in rom
 
 
 def list_rows(screen: Screen) -> list[str]:
@@ -74,26 +75,33 @@ def list_rows(screen: Screen) -> list[str]:
 def is_dell_paged(rom: bytes) -> bool:
     """The older PLUS images (WorkStation 400 of 1997): the version string lies in the BIOS's
     packed text, with the packer's control bytes in it, so only its first words are whole.
-    (PowerEdge EL of 1996: nothing packed)"""
+    (PowerEdge EL of 1996: nothing packed; PowerEdge 2300: that string packed too)"""
+    if bios_emu.BX_BOOT_ACCESS in rom and b"Dell System " in rom and ALT_P_PACKED in rom:
+        return True
     at = rom.find(b"Phoenix ROM BIOS")
     return bios_emu.DELL_MARK in rom and at >= 0 and b"PLUS" in rom[at + 16 : at + 24]
 
 
 class DellPagedSetup:
     """The setup of the older PLUS images: "Page 1 of 2", Alt-P for the next. Ctrl-Alt-Enter
-    at POST's prompt starts it; the board's 440FX is named nowhere in the packed code."""
+    at POST's prompt starts it; the board's 440FX is named nowhere in the packed code (the
+    PowerEdge 2300's 440BX is known by its boot block)."""
 
     def __init__(self, rom: bytes):
-        plain = ALT_P_HELP in rom
+        plain, bx = ALT_P_HELP in rom, bios_emu.BX_BOOT_ACCESS in rom
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
             max_instructions=900_000_000,
             timer_irq=True,
-            ram_mb=16 if plain else 64,
-            host_id=0 if plain else HOST_440FX,
+            ram_mb=16 if plain or bx else 64,  # (the 440BX one counts it twice, slowly)
+            host_id=0 if plain or bx else HOST_440FX,
         )
         emu.kbc_reset_in_place = True
+        if bx:  # (as in DellSetup: a hard reset in the boot block, the power button, the tags)
+            emu.cf9_resets_in_place = 4
+            emu.pm_regs[1] |= 0x01
+            emu.dell_nvram = True
         emu.max_seconds = 200
         if plain:  # (no prompt: POST takes the keys from the memory test on)
             emu.press_keys(CTRL_ALT_ENTER, when_text="Extended Memory")
