@@ -2,12 +2,14 @@
 Dell's PowerEdge servers of about 2000-04 with ServerWorks chipsets (PowerEdge 2500, 1600SC), as
 far as their Phoenix "ROM BIOS PLUS" uses the board: a latch, the south bridge's power management
 registers, the Super I/O's and the memory. The setup itself is that of the OptiPlex (dell_setup).
+The PowerEdge 840/860 (Intel 3000) is in dell_3000.
 """
 
 from __future__ import annotations
 
 import bios_emu
 from bios_emu import pci_config
+import dell_3000
 
 MARK = bios_emu.DELL_SERVER
 # "mov eax,<PCI address>" for a register of the host bridge that only this chipset's boot block
@@ -43,7 +45,18 @@ def devices(rom: bytes) -> dict[tuple[int, int], bytearray] | None:
         return _cnb20he_devices()
     if GRAND_CHAMPION_CODE in rom:
         return bios_emu.grand_champion_devices()
+    if MARK in rom and dell_3000.HOST_CODE in rom:
+        return dell_3000.devices()
     return None
+
+
+def ram_mb(server: dict[tuple[int, int], bytearray] | None) -> int:
+    """(64 MB: with less POST still sizes 64 MB and reports memory errors)"""
+    return dell_3000.RAM_MB if _is_3000(server) else 64
+
+
+def _is_3000(server: dict[tuple[int, int], bytearray] | None) -> bool:
+    return server is not None and server[(0, 0)][2:4] == dell_3000.HOST.to_bytes(2, "little")
 
 
 class ServerChips:
@@ -80,6 +93,9 @@ class ServerChips:
 
 def fit(emu: bios_emu.BiosEmulator) -> None:
     """Makes the emulated PC the server board."""
+    if _is_3000(emu.pci_devices):
+        dell_3000.fit(emu)
+        return
     ports = (LATCH, *PM_PORTS, *SUPER_IO_PORTS)
     emu.board_chips.update(dict.fromkeys(ports, ServerChips()))
     emu.serverworks = True  # (shadow control in the host's 73h)

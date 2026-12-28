@@ -3074,7 +3074,7 @@ def _dell_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
     result["bios"] = (
-        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2004, Dell's own text-mode System "
+        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's own text-mode System "
         "Setup), captured by running the whole image in an x86 emulator (POST with "
         "its CPU resets, the SMI it sends to itself left out; F2 during POST starts "
         "setup; the list scrolled with Down, each <ENTER> entry opened)"

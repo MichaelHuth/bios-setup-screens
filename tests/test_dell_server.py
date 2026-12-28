@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 
 import bios_emu
+import dell_3000
 import dell_server
 import dell_setup
 from minirom import HALT, rom
@@ -85,6 +86,92 @@ def test_the_cnb20he_takes_a_pair_of_registered_dimms() -> None:
     pci_address(emu, 0, 0x78)
     emu._out(emu.uc, 0xCFF, 1, 0x1A, None)
     assert not emu._in(emu.uc, 0xCFF, 1, None) & 0x08  # the SDRAM command is done
+
+
+def test_a_poweredge_860_is_known_by_its_memory_controller() -> None:
+    emu = server(dell_3000.HOST_CODE)
+    assert emu.pci_devices[(0, 0)][2:4] == b"\x78\x27"
+    assert dell_setup.is_dell_phoenix(server_rom(dell_3000.HOST_CODE))
+    assert dell_server.ram_mb(emu.pci_devices) == 256 and dell_server.ram_mb(None) == 64
+    assert dell_server.devices(rom(dell_3000.HOST_CODE + HALT)) is None  # (no PowerEdge)
+    assert 0xF0 not in emu.board_chips  # (the ServerWorks boards' latch)
+
+
+def test_the_860s_straps_and_silent_management_controller() -> None:
+    emu = server(dell_3000.HOST_CODE)
+    ports = {port: emu._in(emu.uc, port, 1, None) for port in (0x8B8, 0x88F, 0xCA4, 0xCAC)}
+    assert ports[0x8B8] & 0xC0 == 0 and ports[0x88F] & 0x40
+    assert not ports[0xCA4] & 0x03 and not ports[0xCAC] & 0x03
+    assert emu.uc.mem_read(dell_3000.TPM, 1) == b"\xff"
+
+
+def test_the_860s_smbus_sits_where_its_bar_puts_it() -> None:
+    emu = server(dell_3000.HOST_CODE)
+    emu._out(emu.uc, 0xCF8, 4, 0x80000000 | 31 << 11 | 3 << 8 | 0x20, None)
+    emu._out(emu.uc, 0xCFC, 4, 0xFFFFFFFF, None)
+    assert emu._in(emu.uc, 0xCFC, 4, None) == 0xFFFFFFE1  # (32 ports)
+    emu._out(emu.uc, 0xCFC, 4, 0x08C1, None)
+    assert emu.smbus_base == 0x8C0
+
+
+def test_the_3000s_memory_controller_answers_the_boot_block() -> None:
+    code = b"\x31\xc0\x8e\xd8"  # xor ax,ax ; mov ds,ax
+    out = 0x500
+    for at, value, back in (
+        (dell_3000.CLOCK_START, 0x07, dell_3000.CLOCK_START),
+        (dell_3000.STROBE_DELAYS[0], 0x10, dell_3000.STROBE_RESULT),
+        (dell_3000.STROBE_DELAYS[1], 0xF0, dell_3000.STROBE_RESULT),
+    ):
+        code += b"\x66\xbf" + at.to_bytes(4, "little") + b"\x67\xc6\x07" + bytes([value])
+        code += b"\x66\xbf" + back.to_bytes(4, "little") + b"\x67\x8a\x07"  # mov al,[edi]
+        code += b"\xa2" + out.to_bytes(2, "little")  # mov [out],al
+        out += 1
+    image = bytearray(rom(code + HALT))
+    image[0x100 : 0x100 + len(dell_server.MARK)] = dell_server.MARK
+    image[0x140 : 0x140 + len(dell_3000.HOST_CODE)] = dell_3000.HOST_CODE
+    devices = dell_server.devices(bytes(image))
+    emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64, devices=devices)
+    dell_server.fit(emu)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.mem_read(0x500, 3) == b"\x05\x00\xff"  # (done; too early; late enough)
+
+
+def test_the_860s_processor_and_its_clock() -> None:
+    code = b"\x66\xb8\x01\x00\x00\x00\x0f\xa2"  # mov eax,1 ; cpuid
+    code += b"\x31\xc0\x8e\xd8\x66\x89\x1e\x00\x05"  # xor ax,ax ; mov ds,ax ; mov [500h],ebx
+    image = bytearray(rom(code + HALT))
+    image[0x100 : 0x100 + len(dell_server.MARK)] = dell_server.MARK
+    image[0x140 : 0x140 + len(dell_3000.HOST_CODE)] = dell_3000.HOST_CODE
+    devices = dell_server.devices(bytes(image))
+    emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64, devices=devices)
+    dell_server.fit(emu)
+    emu.cpu_p4_signature = emu.msr_patches = True
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.mem_read(0x500, 1) == b"\x00"  # (POST takes this brand index for an APIC ID)
+    assert emu._reset_signature() == 0xF49
+    emu.uc.mem_write(0x60550, bios_emu.RDMSR_P4)
+    emu._out(emu.uc, 0xE8, 4, int.from_bytes(b" PMi", "little"), None)  # the step's name
+    # mov eax,0F020000h: 15 times the bus clock of code 2, 200 MHz
+    assert emu.uc.mem_read(0x60550, 6) == bytes.fromhex("66B80000020F")
+    emu.restore(emu.snapshot())
+    assert emu.board_chips[0xE8].emu is emu  # type: ignore[attr-defined]
+
+
+def test_a_one_shot_of_channel_2_lasts_as_long_as_its_count() -> None:
+    # count 2E9Ch (10 ms) in mode 0, gate on, RDTSC, wait for the output, RDTSC
+    code = bytes.fromhex("31C08ED8 B0B0E643 B09CE642 B02EE642 E4610C01E661 0F316689C3")
+    code += bytes.fromhex("E461A82074FA 0F316629D8 66A30005")  # ... ; mov [500h],eax
+    emu = bios_emu.BiosEmulator(rom(code + HALT))
+    emu.pentium_4, emu.pit2_one_shot = bios_emu.PRESCOTT, True
+    emu.run(0xF000, 0xFFF0)
+    cycles = int.from_bytes(emu.uc.mem_read(0x500, 4), "little")
+    assert abs(cycles / 30_000_000 - 1) < 0.02  # (3 GHz)
+
+
+def test_the_860s_dimm_is_ddr2_with_ecc() -> None:
+    spd = dell_3000.ddr2_spd()
+    assert spd[2] == 0x08 and spd[11] == 0x02 and spd[63] == sum(spd[:63]) & 0xFF
+    assert (1 << spd[3] + spd[4]) * spd[17] * 8 >> 20 == dell_3000.RAM_MB
 
 
 def test_the_1600scs_smi_wait_is_found() -> None:

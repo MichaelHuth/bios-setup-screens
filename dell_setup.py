@@ -11,7 +11,7 @@ Worked out on the Dimension 3000 (A03):
 - the memory test polls the keyboard; F2 pressed there starts setup once POST is done;
 - the setup is one list ("↑↓ to select") in a frame that scrolls with Down; an entry
   showing <ENTER> opens a box of its own, Esc closes it;
-- the PowerEdge 1600SC has the same setup in a single frame (its board: dell_server);
+- the PowerEdges 1600SC and 840/860 have the same setup in a single frame (dell_server);
 - the OptiPlex GX270 stops with "Chipset heat sink not detected" unless port C50h (a Super
   I/O input) reads 0.
 """
@@ -141,13 +141,12 @@ class DellSetup:
         if not is_dell_phoenix(rom):
             raise ValueError("not Dell's Phoenix ROM BIOS PLUS 1.10")
         server = dell_server.devices(rom)
-        # (64 MB: with less POST still sizes 64 MB and reports memory errors)
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
             max_instructions=900_000_000,
             timer_irq=True,
-            ram_mb=64,
+            ram_mb=dell_server.ram_mb(server),
             devices=server,
         )
         if server is not None:
@@ -163,7 +162,7 @@ class DellSetup:
         if emu.cpu_brand is not None and "Pentium(R) 4" in emu.cpu_brand:
             emu.cpu_p4_signature = emu.msr_patches = True
         emu.io_reads[0xC50] = 0x00  # the chipset heat sink is fitted (OptiPlex GX270)
-        emu.max_seconds = 150
+        emu.max_seconds = 150 if server is None else 300
         screen = emu.run(0xF000, 0xFFF0)
         if server is None:
             emu.press_keys(F2)

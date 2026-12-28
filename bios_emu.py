@@ -28,7 +28,7 @@ import re
 import struct
 import threading
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 import capstone
 from PIL import Image
@@ -190,7 +190,7 @@ EMULATED = (
     "chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south bridge, loosely)"
 )
 # hosts whose PAM registers are at 90h-96h (865/875 and later) instead of 59h-5Fh
-PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
+PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578, 0x2778}
 # hosts with DRAM row boundaries at 60h-67h (row 0 at 60h) that AMI sizes row by row from
 # address 0: 430FX, HX, VX, TX (4 MB units), 440FX, 440BX (8 MB units) -> the units' shift
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
@@ -199,7 +199,7 @@ ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0
 PAM_CACHE_HOSTS = {0x0483, 0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
-VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578}
+VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578, 0x2778}
 VGA_CARD = (2, 0, 0x1234, 0x1111)
 DDR_HOSTS = {0x2560, 0x2570, 0x2578}
 # read-only strap bits: device ID -> {register: (mask, value)} (845G/GE/PE: DRC bits 1-0 tell
@@ -227,6 +227,7 @@ STRAPS = {
 # SMM, which is how POST copies the SMM handler there): host ID -> register
 SMRAM_REGS = {
     **dict.fromkeys((0x1A30, 0x2500, 0x2530, 0x2560, 0x2570, 0x2578, 0x3340, 0x3580), 0x9D),
+    0x2778: 0x9D,  # (3000)
     **dict.fromkeys((0x7180, 0x7190, 0x7192, 0x7120, 0x7122, 0x7124), 0x72),
 }
 # the 810's and 815's own SMRAM control at 70h (bits 3-2; s58mf2s1's POST writes C4h there to
@@ -423,6 +424,7 @@ PCI_BARS = {
     0x2413: {0x20: _IO16},
     0x2423: {0x20: _IO16},
     0x24D3: {0x20: _IO16},
+    0x27DA: {0x20: 0xFFFFFFE1},  # (ICH7 SMBus: 32 ports)
     0x24DB: {0x20: _IO16},
     0x24C3: {0x20: _IO16},
     0x24CB: {0x20: _IO16},
@@ -1500,7 +1502,7 @@ def _box_char(lines: list[int]) -> int | None:
 
 
 # processor names shown by BIOSes of these hosts (Intel pads the name in front)
-CPU_BRANDS = dict.fromkeys((0x2560, 0x2570, 0x2578), "Intel(R) Pentium(R) 4 CPU 3.00GHz")
+CPU_BRANDS = dict.fromkeys((0x2560, 0x2570, 0x2578, 0x2778), "Intel(R) Pentium(R) 4 CPU 3.00GHz")
 # boards that take only a Pentium 4 and look its signature up (CPUID 1): a Northwood, family F
 # model 2 stepping 7, brand index 9 (Fujitsu-Siemens D1326's Phoenix, 845: Unicorn's own
 # signature 306C4h is not in its table, and it searches the table again for good)
@@ -1508,6 +1510,25 @@ P4_SIGNATURE_HOSTS = (0x1A30, 0x2530)
 # the Northwood's signature (family Fh, model 2, stepping 7): CPUID 1 and EDX after a
 # reset (Dell's PLUS 1.10 keeps DL from the reset in CMOS for its "Processor 0 ID")
 P4_SIGNATURE = 0xF27
+
+
+class Pentium4(NamedTuple):
+    """What a Pentium 4 answers: CPUID 1 (EAX, EBX: the brand index in its low byte), CPUID 2 (EAX,
+    EDX: the caches), MSR 2Ch (the ratio in bits 24-31, the bus clock's code in 16-18) and the
+    clock its time stamp counter runs at."""
+
+    signature: int
+    brand: int
+    caches: tuple[int, int]
+    clock: int
+    hertz: int = 2_400_000_000
+
+
+# the Northwood's cache descriptors: 512 KB L2 (7Bh), 12K-uop trace cache (70h), no L3 (40h),
+# 8 KB L1 data (66h), TLBs (5Bh, 50h); its clock: see RDMSR_P4
+NORTHWOOD = Pentium4(P4_SIGNATURE, 0x00010809, (0x665B5001, 0x007B7040), 16 << 24 | 16)
+# a Prescott for socket 775: 16 KB L1 data (60h), 1 MB L2 (7Ch), 15 times a 200 MHz bus
+PRESCOTT = Pentium4(0xF49, 0x00010800, (0x605B5001, 0x007C7040), 15 << 24 | 2 << 16, 3_000_000_000)
 CPU_BRANDS[0x1A30] = CPU_BRANDS[0x2530] = "Intel(R) Pentium(R) 4 CPU 2.00GHz"
 # other makers' Pentium 4 host bridges (VIA P4X266, P4M266, P4X400, PT880, PM880; SiS 645 to
 # 661): their POST names the processor by its brand string, Unicorn's "Intel Core Processor"
@@ -1639,9 +1660,7 @@ FLASH_BANK_PCI = re.compile(rb"\x66\xb8\x00([\x00-\xff])\x00\x80\xb0\x44\xba\xf8
 # it goes, 0 for a locked CPU. With AL = 0 its setup counted below its list of clocks and filled
 # its own code. It then wants the same ratio, AL and AH, in register 2Dh, or sets it and resets
 RDMSR_P4 = bytes.fromhex("66B92C0000000F32")
-RDMSR_P4_PATCH = (
-    bytes.fromhex("66B8") + (16 << 24 | 16).to_bytes(4, "little") + bytes.fromhex("6699")
-)
+RDMSR_P4_PATCH = bytes.fromhex("66B8") + NORTHWOOD.clock.to_bytes(4, "little") + b"\x66\x99"
 RDMSR_P4_RATIO = bytes.fromhex("66B92D0000000F32")
 RDMSR_P4_RATIO_PATCH = bytes.fromhex("66B8101000006699")  # "mov eax,1010h / cdq"
 # "mov ecx,C001001Ah / rdmsr / or eax,eax / je" (an Athlon's TOP_MEM, which the boot block writes
@@ -2246,6 +2265,9 @@ class BiosEmulator:
         self.blink, self.dac_index = True, [0, 0]
         self.char_height, self.scan_lines = 16, 400  # set by INT 10h AH=12h BL=30h + mode set
         self.pit_reload = self.pit_cycles = 0
+        # channel 2 in mode 0: its output low until the count is over, as in the chip (set by a
+        # driver; else it changes with every read, which ends the other boards' waits sooner)
+        self.pit2_one_shot = False
         self.pit_read_high = self.pit_write_high = False
         self.pit2_latch = None  # channel 2's count as latched (43h <- 80h), until read
         self.pit0_access = self.pit2_access = 3  # bytes read and written: 1 low, 2 high, 3 both
@@ -2790,6 +2812,7 @@ class BiosEmulator:
         self.cpu_brand = CPU_BRANDS.get(host_id)
         # (a SiS 96x with Phoenix is Fujitsu Siemens' D1875, a socket 478 board)
         self.cpu_p4_signature = host_id in P4_SIGNATURE_HOSTS or self.sis_phoenix
+        self.pentium_4 = NORTHWOOD  # (the one cpu_p4_signature means)
         self.msr_patches = self.msr_patches or self.sis_phoenix
         # the processor signature in EDX after a reset, where a driver knows which processors
         # the BIOS expects (AMI's cores of about 1995-2000 look it up in their own table: one
@@ -2833,7 +2856,7 @@ class BiosEmulator:
         Athlon's or a Pentium 4's (Unicorn's own CPU otherwise: as a Pentium 4)."""
         signature = self.reset_edx
         if signature is None:
-            return 1_200_000_000 if self.cpu_amd else 2_400_000_000
+            return 1_200_000_000 if self.cpu_amd else self.pentium_4.hertz
         family, model = signature >> 8 & 0x0F, signature >> 4 & 0x0F
         if self.cpu_amd:
             return {5: 400_000_000, 6: 1_200_000_000}.get(family, 2_000_000_000)
@@ -6449,7 +6472,13 @@ class BiosEmulator:
                 uc.emu_stop()
             if self.port61 & 1:  # timer 2 gate open: its output (bit 5) changes as it runs
                 self.port61 ^= 0x20
-                if self.pit2_mode == 0 and (
+                if self.pit2_mode == 0 and self.pit2_one_shot:
+                    self._pit_used()
+                    over = self.pit_cycles * self.pit_ticks_per_cycle >= (
+                        self.pit_reload or 0x10000
+                    )
+                    self.port61 = self.port61 & 0xDF | (0x20 if over else 0)
+                elif self.pit2_mode == 0 and (
                     self.refresh_reads - self.pit2_gate_reads
                     >= (self.pit_reload or 0x10000) / PIT_TICKS_PER_REFRESH
                 ):  # (a one-shot whose count is over: it stays high, Olivetti PCS-11)
@@ -7100,18 +7129,17 @@ class BiosEmulator:
         if self.cpu_brand is None:
             return 0
         if self.cpu_p4_signature and leaf == 2 and not self.cpu_amd:
-            # the Northwood's cache descriptors: 512 KB L2 (7Bh), 12K-uop trace cache
-            # (70h), no L3 (40h), 8 KB L1 data (66h), TLBs (5Bh, 50h)
+            eax, edx = self.pentium_4.caches
             for reg, value in zip(
                 (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX),
-                (0x665B5001, 0, 0, 0x007B7040),
+                (eax, 0, 0, edx),
             ):
                 uc.reg_write(reg, value)
             return 1
         if self.cpu_p4_signature and leaf == 1 and not self.cpu_amd:
             for reg, value in zip(
                 (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX),
-                (P4_SIGNATURE, 0x00010809, 0, 0xBFEBFBFF),
+                (self.pentium_4.signature, self.pentium_4.brand, 0, 0xBFEBFBFF),
             ):
                 uc.reg_write(reg, value)
             return 1
@@ -7164,10 +7192,11 @@ class BiosEmulator:
             patched = True
             at = memory.find(RDMSR_RATIO, at + 1)
         if self.cpu_p4_signature and not self.cpu_amd:
+            clock = b"\x66\xb8" + self.pentium_4.clock.to_bytes(4, "little") + b"\x66\x99"
             at = memory.find(RDMSR_P4)
             while 0 <= at < self.msr_patch_end:
                 if not memory.startswith(P4_RATIO_CMP, at):  # (patched below)
-                    self.uc.mem_write(at, RDMSR_P4_PATCH)
+                    self.uc.mem_write(at, clock)
                     patched = True
                 at = memory.find(RDMSR_P4, at + 1)
             at = memory.find(RDMSR_P4_RATIO)
@@ -7986,7 +8015,8 @@ class BiosEmulator:
     def _reset_signature(self) -> int:
         if self.reset_edx is not None:
             return self.reset_edx
-        return P4_SIGNATURE if self.cpu_p4_signature and not self.cpu_amd else 0x0435
+        p4 = self.cpu_p4_signature and not self.cpu_amd
+        return self.pentium_4.signature if p4 else 0x0435
 
     def run(
         self, cs: int, ip: int, ss: int = 0x0030, sp: int = 0x0100, ds: int = 0x40, es: int = 0
@@ -7994,7 +8024,7 @@ class BiosEmulator:
         uc = self.uc
         self.from_reset = (cs, ip) == (0xF000, 0xFFF0)
         if self.from_reset and self.cpu_p4_signature and not self.cpu_amd:
-            uc.reg_write(UC_X86_REG_EDX, P4_SIGNATURE)  # (as after power-on)
+            uc.reg_write(UC_X86_REG_EDX, self.pentium_4.signature)  # (as after power-on)
         if self.from_reset and self.reset_edx is not None:
             uc.reg_write(UC_X86_REG_EDX, self.reset_edx)
         if self.from_reset:
