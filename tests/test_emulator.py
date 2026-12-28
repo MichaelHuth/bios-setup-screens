@@ -1573,6 +1573,17 @@ def test_a_northwood_has_its_cache_descriptors_and_ratio() -> None:
     eax, edx, ratio = struct.unpack("<3I", memory(emu, OUT, 12))
     assert (eax, edx) == (0x665B5001, 0x007B7040)  # (7Bh: 512 KB L2)
     assert ratio >> 24 == 16 and ratio & 0x30000 == 0  # 16 x 100 MHz
+    assert ratio & 0xFFFF == 16  # (the highest ratio, and none below it)
+
+
+def test_a_setup_unpacked_after_post_reads_the_northwoods_ratio_too() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT), host_id=0x1A30)
+    emu.msr_patches = True
+    emu.run(0xF000, 0xFFF0)
+    emu.uc.mem_write(0x28000, bios_emu.RDMSR_P4 + bios_emu.RDMSR_P4_RATIO)
+    emu.resume()
+    patched = bios_emu.RDMSR_P4_PATCH + bios_emu.RDMSR_P4_RATIO_PATCH
+    assert memory(emu, 0x28000, 16) == patched
 
 
 def test_amis_p4_ratio_check_takes_the_ratio_for_fixed() -> None:

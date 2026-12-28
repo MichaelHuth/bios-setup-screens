@@ -1554,9 +1554,16 @@ FLASH_BANK_PORT = bytes.fromhex("B005E626B000BA2700")
 FLASH_BANK_PCI = re.compile(rb"\x66\xb8\x00([\x00-\xff])\x00\x80\xb0\x44\xba\xf8\x0c\x66\xef")
 # "mov ecx,2Ch / rdmsr" (EBC_FREQUENCY_ID) where the emulator plays a Northwood
 # (cpu_p4_signature): "mov eax,10000000h / cdq", ratio 16 at a 100 MHz bus (code 0), a
-# 1.6 GHz Pentium 4 (Dell's PLUS 1.10 multiplies the two for its clock line: 0 MHz)
+# 1.6 GHz Pentium 4 (Dell's PLUS 1.10 multiplies the two for its clock line: 0 MHz). The low
+# word is the range of ratios as Fujitsu Siemens' D1875 reads it: AL the highest, AH how far down
+# it goes, 0 for a locked CPU. With AL = 0 its setup counted below its list of clocks and filled
+# its own code. It then wants the same ratio, AL and AH, in register 2Dh, or sets it and resets
 RDMSR_P4 = bytes.fromhex("66B92C0000000F32")
-RDMSR_P4_PATCH = bytes.fromhex("66B8") + (16 << 24).to_bytes(4, "little") + bytes.fromhex("6699")
+RDMSR_P4_PATCH = (
+    bytes.fromhex("66B8") + (16 << 24 | 16).to_bytes(4, "little") + bytes.fromhex("6699")
+)
+RDMSR_P4_RATIO = bytes.fromhex("66B92D0000000F32")
+RDMSR_P4_RATIO_PATCH = bytes.fromhex("66B8101000006699")  # "mov eax,1010h / cdq"
 # "mov ecx,C001001Ah / rdmsr / or eax,eax / je" (an Athlon's TOP_MEM, which the boot block writes
 # after sizing the DRAM; the emulated CPU does not keep it: k71117 beeps "no memory" for the 0 it
 # reads back): the first two become "mov eax,<end of memory> / cdq". Only where 0 is an error:
@@ -2637,7 +2644,9 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_INSN, self._in, None, 1, 0, UC_X86_INS_IN)
         self.uc.hook_add(UC_HOOK_INSN, self._out, None, 1, 0, UC_X86_INS_OUT)
         self.cpu_brand = CPU_BRANDS.get(host_id)
-        self.cpu_p4_signature = host_id in P4_SIGNATURE_HOSTS
+        # (a SiS 96x with Phoenix is Fujitsu Siemens' D1875, a socket 478 board)
+        self.cpu_p4_signature = host_id in P4_SIGNATURE_HOSTS or self.sis_phoenix
+        self.msr_patches = self.msr_patches or self.sis_phoenix
         # the processor signature in EDX after a reset, where a driver knows which processors
         # the BIOS expects (AMI's cores of about 1995-2000 look it up in their own table: one
         # they do not list is an unknown CPU, whose internal cache allows write-through only);
@@ -6734,6 +6743,11 @@ class BiosEmulator:
                     self.uc.mem_write(at, RDMSR_P4_PATCH)
                     patched = True
                 at = memory.find(RDMSR_P4, at + 1)
+            at = memory.find(RDMSR_P4_RATIO)
+            while 0 <= at < self.msr_patch_end:
+                self.uc.mem_write(at, RDMSR_P4_RATIO_PATCH)
+                patched = True
+                at = memory.find(RDMSR_P4_RATIO, at + 1)
         top_mem = b"\x66\xb8" + self.ram_top.to_bytes(4, "little") + b"\x66\x99"
         for pattern, offset, replacement, end in (
             (P4_RATIO_CMP, 12, b"\x38\xc0", self.msr_patch_end),
@@ -7521,6 +7535,8 @@ class BiosEmulator:
         if waiting and bytes(uc.mem_read((cs << 4) + ip - 2, 2)) == bytes([0xCD, 0x16]):
             ip -= 2
         self.stopped_reason, self.key_polls = "", 0
+        if self.msr_patches and self.cpu_p4_signature:
+            self._patch_msr_reads()  # (a setup unpacked after POST's last step: D1875)
         return self._go((cs << 4) + ip)
 
     def _unfetch(self) -> tuple[int, bytes]:
