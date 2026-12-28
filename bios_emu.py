@@ -1477,6 +1477,11 @@ SCAMP_BANKS = bytes.fromhex("0f090001300a8000f00b0001")
 # POST looks for its host bridge, a 82424TX/ZX of Intel's 420 chipset "Saturn", through PCI
 # mechanism #2: "in ax,dx / cmp ax,0483h" (Intel M4PE)
 SATURN_SCAN = bytes.fromhex("ED3D8304")
+# Intel's 486 board with an attribute RAM (403E): a byte for each 32 KB of the 256 MB address
+# space (bits 3-6 the half and number of its memory bank). While 0C01h bits 0-1 are 1 a write to
+# memory stores the byte of 0C0Dh for its address, while they are 3 it fetches it. From POST's
+# test of it, "mov dx,0C0Dh / xchg al,cl / out dx,al / xchg al,cl / mov [ebx],cl"
+ATTRIBUTE_RAM = bytes.fromhex("BA0D0C86C8EE86C867880B")
 # ALR's Evolution IV (EISA, its own chipset at 0C00h-0C4Fh): register 0C30h bit 0 opens A20,
 # "mov dx,0C30h / in al,dx / or al,1 / out dx,al"
 ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
@@ -1779,6 +1784,7 @@ class BiosEmulator:
     dram_saved: bytes | None
     pit0_status: int | None
     row_hook: int | None
+    attribute_hook: int | None
     alias_writes: dict[int, int]
     shadow_before: list[bool] | None
     prefetched: tuple[int, bytes, bytes] | None
@@ -2102,6 +2108,7 @@ class BiosEmulator:
             "row_hook": 0,
             "aux_hook": 0,
             "alias_hook": 0,
+            "attribute_hook": 0,
         }
         # IRQ 12 for a mouse reply in the 8042 (see _aux_irq); aux_mark: kbc_reads when the
         # last one was raised (once per byte)
@@ -2425,6 +2432,13 @@ class BiosEmulator:
         self.alr = ALR_A20 in full_rom
         if self.alr:
             self.board_chips.update(dict.fromkeys(range(0xC00, 0xC50), Latches()))
+        # (see ATTRIBUTE_RAM; the RAM itself does not take such a write: what it held is kept in
+        # attribute_saved until they end)
+        self.attribute_chip = Latches() if ATTRIBUTE_RAM in full_rom else None
+        self.attributes, self.attribute_saved = bytearray(0x2000), dict[int, bytes]()
+        self.attribute_hook = None
+        if self.attribute_chip:
+            self.board_chips.update(dict.fromkeys(range(0xC01, 0xC0E), self.attribute_chip))
         self.wd76c10 = dict(WD76C10_REGS) if WD76C10_UNLOCK in rom else {}
         self.wd76c10_open, self.wd76c10_toggle = False, 0  # (FC72h: bit 15 flips at each read)
         # the device with the PAM registers and DRAM rows of a host that is not device 0
@@ -2778,6 +2792,10 @@ class BiosEmulator:
             self.row_hook = self.uc.hook_add(
                 UC_HOOK_MEM_WRITE, self._row_write, self.hook_generation["row_hook"], 0, 0x3FFF
             )
+        elif name == "attribute_hook" and self.attribute_chip:
+            self.attribute_hook = self.uc.hook_add(
+                UC_HOOK_MEM_WRITE, self._attribute_write, self.hook_generation["attribute_hook"]
+            )
         else:
             return
         # code translated before (e.g. a wait loop) does not call a new hook: translate again
@@ -2799,6 +2817,37 @@ class BiosEmulator:
             # (440BX: an empty row reads 0; FSC Xpert 6xxx's AMI takes anything else for a
             # row of the wrong DRAM type and resets to try again, for good)
             uc.mem_write(addr, bytes(size) if self.row_shift == 23 else b"\xff" * size)
+
+    def _attribute_write(
+        self, uc: Uc, access: int, addr: int, size: int, value: int, generation: int
+    ) -> None:
+        """Memory writes that reach the attribute RAM (ATTRIBUTE_RAM) instead of the memory."""
+        chip = self.attribute_chip
+        if generation != self.hook_generation["attribute_hook"] or chip is None:
+            return
+        if addr >= 0x10000000:
+            return
+        if chip.read(0xC01) & 2:
+            chip.write(0xC0D, self.attributes[addr >> 15])
+        else:
+            self.attributes[addr >> 15] = chip.read(0xC0D)
+        if addr + size <= self.ram_top:
+            self.attribute_saved.setdefault(addr, bytes(uc.mem_read(addr, size)))
+
+    def _attribute_mode(self, mode: int) -> None:
+        """0C01h was written: bit 0 is the attribute RAM's access, bit 1 alone its use; bit 2
+        opens A20."""
+        self.a20_fast = bool(mode & 4)
+        self._set_a20(self.a20_kbc or self.a20_fast)
+        if mode & 1 and self.attribute_hook is None:
+            self._want_hook("attribute_hook")
+        elif not mode & 1 and self.attribute_hook is not None:
+            for addr, held in self.attribute_saved.items():
+                self.uc.mem_write(addr, held)
+            self.attribute_saved = {}
+            self._park("attribute_hook")
+        if mode & 3 == 2:  # POST sizes the banks one after another at address 0; the emulated
+            self._dram_row0(self.attributes[0] & 0x70 == 0x70)  # memory is the first one
 
     def _dram_row0(self, present: bool) -> None:
         """AMI's DRAM sizing on the 430FX/HX/VX/TX sets the rows before the one it tests to
@@ -6626,6 +6675,8 @@ class BiosEmulator:
         if port == 0xC30 and self.alr:
             self.a20_fast = bool(value & 1)
             self._set_a20(self.a20_kbc or self.a20_fast)
+        if port == 0xC01 and self.attribute_chip:
+            self._attribute_mode(value)
         if port in self.board_chips:
             for i in range(size):  # (a word: index and data, or a 16-bit address)
                 if port + i in self.board_chips:
@@ -7210,6 +7261,7 @@ class BiosEmulator:
                 "row_hook",
                 "aux_hook",
                 "ali_alias_hook",
+                "attribute_hook",
                 "alias_hook",
                 "retired_hooks",
                 "hook_generation",
@@ -7232,6 +7284,7 @@ class BiosEmulator:
         self._retire("dram_hook")
         self._retire("row_hook")
         self._retire("alias_hook")
+        self._retire("attribute_hook")
         self._remove_retired_hooks()
         self._set_a20(state["a20"])
         self.uc.mem_write(0x100000, memory[0x100000:])  # with A20 off this hits low memory,

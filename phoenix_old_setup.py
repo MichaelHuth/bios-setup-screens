@@ -199,13 +199,17 @@ class PhoenixOld:
                     break
                 # (4 MB, as on boards of that time: POST's memory test of 16 MB took 40 s on the
                 # Chaintech ELT-286B and ran out of time under load)
+                # (Intel's 403E sizes its banks through an attribute RAM: 2 or 8 MB, two to a bank)
+                intel_403e = bios_emu.ATTRIBUTE_RAM in image
+                ram_mb, limit = (16, 300_000_000) if intel_403e else (4, 100_000_000)
                 emu = bios_emu.BiosEmulator(
-                    image, cmos=cmos, max_instructions=100_000_000, timer_irq=timer, ram_mb=4
+                    image, cmos=cmos, max_instructions=limit, timer_irq=timer, ram_mb=ram_mb
                 )
                 emu.kbc_reset_in_place = True  # back from protected mode through a CPU reset
                 emu.dma_pages_ext = True  # (the 4.03 M1 POST tests 40xh/4Cxh as page ports)
                 emu.max_seconds = 40
-                emu.boot_without_disk = AUTO_SETUP.encode() in image  # (starts it after that)
+                # (both offer their setup after that)
+                emu.boot_without_disk = AUTO_SETUP.encode() in image or intel_403e
                 screen = emu.run(0xF000, 0xFFF0)
                 if (
                     emu.stopped_reason.startswith("booting")
@@ -226,7 +230,7 @@ class PhoenixOld:
                         emu.press_keys(F1, paced=True)  # (F2 there: factory settings)
                         screen = emu.resume()
                         continue
-                    if emu.boot_without_disk and "to retry boot" in text:
+                    if emu.boot_without_disk and "to retry boot" in text and "F2" not in text:
                         booted = True  # (and no setup offered)
                         break
                     if ANY_KEY.search(text) and emu.stopped_reason in WAITING:

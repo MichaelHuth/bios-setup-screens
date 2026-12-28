@@ -2755,6 +2755,24 @@ def test_a_wd76c10s_register_fc72h_flips_bit_15() -> None:
     assert first ^ second == 0x8000 and first & second & 1
 
 
+def test_an_attribute_ram_takes_memory_writes_in_its_mode() -> None:
+    def out(port: int, value: int) -> bytes:
+        return b"\xba" + struct.pack("<H", port) + b"\xb0" + bytes((value, 0xEE))
+
+    store = b"\xc6\x06\x00\x80"  # mov byte [8000h], ... (its second 32 KB)
+    code = DS0 + store + b"\x11"
+    code += out(0xC01, 1) + out(0xC0D, 0x7F) + store + b"\x22"  # stores 7Fh for them
+    code += out(0xC0D, 0) + out(0xC01, 3) + store + b"\x33"  # fetches it
+    code += b"\xba\x0d\x0c\xec\x88\xc3"  # (to bl)
+    code += out(0xC01, 0) + b"\x88\xd8" + store_al(OUT) + HALT
+    image = bytearray(rom(code))
+    image[0x9000 : 0x9000 + len(bios_emu.ATTRIBUTE_RAM)] = bios_emu.ATTRIBUTE_RAM
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT) == b"\x7f"
+    assert memory(emu, 0x8000) == b"\x11"  # the memory itself did not take them
+
+
 def test_an_smi_through_the_sis_command_port_runs_a_handler_above_1_mb() -> None:
     emu = _sis_phoenix_board(DS0 + b"\xba\x48\xf0\xb0\x01\xee" + store_al(OUT) + HALT)
     emu.smbase = 0xF00000
