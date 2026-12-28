@@ -121,6 +121,8 @@ REFRESH_SLIP = 1021
 # refresh toggles (port 61h bit 4, one per 15 us) in one 55 ms timer tick: a POST counting them
 # between two timer interrupts expects about 1820 cycles (Award 286: "REFRESH TIMING ERROR")
 REFRESH_PER_TICK = 3640
+PIT_TICKS_PER_REFRESH = 0x10000 / REFRESH_PER_TICK
+REFRESH_PER_RTC_CYCLE = REFRESH_PER_TICK / 54.925 / 32.768  # and in one of the RTC's crystal
 # ports written only for an I/O delay (no device here): Gigabyte's KT133 boards write E0h 4096
 # times per bit of a GPIO handshake, others EBh/EDh
 DELAY_PORTS = frozenset((0xE0, 0xEB, 0xED))
@@ -2190,6 +2192,7 @@ class BiosEmulator:
         self.pit_read_high = self.pit_write_high = False
         self.pit2_latch = None  # channel 2's count as latched (43h <- 80h), until read
         self.pit0_access = self.pit2_access = 3  # bytes read and written: 1 low, 2 high, 3 both
+        self.pit2_gate_reads = 0  # port 61h reads when channel 2's gate was opened
         self.pit2_mode = None  # channel 2's mode once set (2 and 3 reload: periodic)
         self.pit_hook, self.pit_active, self.pit_used_in_slice = None, False, False
         # a gate left open with nobody reading the counter: the hook is parked (it costs a call
@@ -2251,6 +2254,8 @@ class BiosEmulator:
         self.irq0_pending, self.irq0_hook = False, None
         self.rtc_pending, self.rtc_flags = False, 0  # RTC periodic interrupt (IRQ 8), register C
         self.rtc_flag_reads = 0  # reads of register C since its flags were last set by time
+        # port 61h reads at the last look at register C, and at its last periodic flag
+        self.rtc_flag_refresh, self.rtc_period_from = 0, 0
         self.rtc_a_reads = 0  # reads of register A (its update-in-progress bit comes and goes)
         self.pit0_count, self.pit0_latch, self.pit0_read_high = 0xFFFF, None, False
         # channel 1 (DRAM refresh): count, reload, access mode (1 low, 2 high, 3 both), latch
@@ -6277,6 +6282,11 @@ class BiosEmulator:
                 uc.emu_stop()
             if self.port61 & 1:  # timer 2 gate open: its output (bit 5) changes as it runs
                 self.port61 ^= 0x20
+                if self.pit2_mode == 0 and (
+                    self.refresh_reads - self.pit2_gate_reads
+                    >= (self.pit_reload or 0x10000) / PIT_TICKS_PER_REFRESH
+                ):  # (a one-shot whose count is over: it stays high, Olivetti PCS-11)
+                    self.port61 |= 0x20
             return self.port61
         if port == 0x40:  # (the timer's counters next: wait loops read them)
             if self.pit0_status is not None:
@@ -6439,7 +6449,7 @@ class BiosEmulator:
                 # their interrupts are on or not: a program polling them sees them come
                 # (Quadtel's setup waits for PF between two looks at its clock)
                 self.rtc_flag_reads += 1
-                if self.rtc_flag_reads % 8 == 0 and self.cmos[0x0A] & 0x0F:
+                if self._rtc_period_over():
                     self.rtc_flags |= 0x40
                 if self.rtc_flag_reads % 64 == 0 and not self.cmos[0x0B] & 0x80:
                     self.rtc_flags |= 0x10
@@ -7369,6 +7379,7 @@ class BiosEmulator:
             self.pit_used_in_slice = self.pit_used_in_slice or self.pit_active
             if opened:
                 self.pit_idle, self.pit_parked = 0, False
+                self.pit2_gate_reads = self.refresh_reads
             if self.pit_active and self.pit_hook is None and not self.pit_parked:
                 self._want_hook("pit_hook")
         elif port in (0x3B4, 0x3D4):
@@ -7540,6 +7551,8 @@ class BiosEmulator:
             self.pit0_write_high = not self.pit0_write_high and self.pit0_access == 3
             if not self.pit0_write_high:  # low and high byte written: the channel counts
                 self.pit0_running = True
+                if self.pit0_mode == 0:  # (one interrupt, a whole count from here)
+                    self.refresh_toggles = 0
         elif port == 0x43 and value >> 6 == 1 and not value & 0x30:  # latch channel 1
             # the refresh counter runs on: each latch sees it further down (the AT timer test
             # loads 0, then FFh, and wants every bit to be seen set, then cleared - Quadtel)
@@ -7602,6 +7615,21 @@ class BiosEmulator:
             self.stopped_reason = "reset"  # CMOS shutdown code it returns from protected mode)
             raise Stop()
         return False
+
+    def _rtc_period_over(self) -> bool:
+        """Whether the clock's periodic flag has come since the last look at register C."""
+        rate = self.cmos[0x0A] & 0x0F
+        looked, self.rtc_flag_refresh = self.rtc_flag_refresh, self.refresh_reads
+        if not rate:
+            return False
+        if looked == self.refresh_reads or rate < 3:  # (nothing else tells the time)
+            return self.rtc_flag_reads % 8 == 0
+        # a loop that counts refresh toggles between two flags (Olivetti PCS-11: "Timer Sync
+        # Error" unless they match): 2 ** (rate - 1) cycles of 32768 Hz
+        if self.refresh_reads - self.rtc_period_from < (1 << rate - 1) * REFRESH_PER_RTC_CYCLE:
+            return False
+        self.rtc_period_from = self.refresh_reads
+        return True
 
     def _kbc_command(self, cmd: int) -> None:
         """8042 keyboard controller commands (port 64h) as POST uses them."""
@@ -8180,7 +8208,10 @@ class BiosEmulator:
                 # and the next tick is a whole tick later, not at once)
                 self.irq0_pending, self.refresh_toggles = False, 0
                 self.irq0_ticks += 1
-                self.irq0_in_service, self.irq0_nested = True, self.irq1_in_service
+                # (an interrupt POST asked for with mode 0 shows in the PIC's registers, see
+                # _in: Olivetti's timer test reads there which one has come)
+                self.irq0_in_service = True
+                self.irq0_nested = self.irq1_in_service or self.pit0_mode == 0
             elif vector == 0x0E:
                 # (its interrupt after a reset: the controller is ready; tvd0509b's AMI looks
                 # at the status once then, and called it a controller failure for ever)

@@ -177,6 +177,42 @@ def test_icls_larger_flash_has_its_own_id_and_parameter_blocks() -> None:
     assert emu.uc.mem_read(0xFA010, 1) == b"\xff" and emu.uc.mem_read(0xF8010, 1) == b"\x34"
 
 
+def test_the_clocks_periodic_flag_keeps_step_with_the_refresh() -> None:
+    # (Olivetti's test: the toggles of port 61h bit 4 while the flag comes 20 times)
+    code = DS0 + b"\x31\xf6\xb9\x14\x00\xe4\x61\x46\xb0\x0c\xe6\x70\xe4\x71\xa8\x40\x74\xf3"
+    code += b"\xe2\xf1\x89\x36" + struct.pack("<H", OUT) + HALT
+    # (xor si,si ; mov cx,20 ; in al,61h ; inc si ; register C ; test al,40h ; jz ; loop)
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.cmos[0x0A] = 0x26  # (1024 Hz)
+    emu.run(0xF000, 0xFFF0)
+    toggles = struct.unpack("<H", emu.uc.mem_read(OUT, 2))[0]
+    assert 19 * 60 < toggles < 20 * 70  # (65 in 976 us)
+
+
+def test_a_one_shot_of_timer_2_leaves_its_output_high() -> None:
+    code = DS0 + b"\xb0\xb0\xe6\x43\x31\xc0\xe6\x42\xe6\x42\xb0\x01\xe6\x61"
+    # (mov al,B0h: mode 0 ; count 0 ; its gate opened ; then port 61h read again and again)
+    code += b"\xb9" + struct.pack("<H", 4001) + b"\xe4\x61\xe2\xfc" + store_al(OUT)
+    code += b"\xe4\x61" + store_al(OUT + 1) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.run(0xF000, 0xFFF0)
+    assert all(value & 0x20 for value in emu.uc.mem_read(OUT, 2))
+
+
+def test_a_one_shot_of_timer_0_is_in_service_in_its_handler() -> None:
+    handler = b"\xb0\x0b\xe6\x20\xe4\x20\xa2" + struct.pack("<H", OUT)  # (OCW3: read ISR)
+    handler += b"\xc6\x06" + struct.pack("<H", OUT + 1) + b"\x01\xb0\x20\xe6\x20\xcf"
+    head = DS0 + b"\xeb" + bytes((len(handler),)) + handler
+    code = head + b"\xbc\x00\x70" + set_vector(8, 0xE000 + len(DS0) + 2)
+    code += b"\xb0\xfe\xe6\x21\xb0\x30\xe6\x43\x31\xc0\xe6\x40\xe6\x40\xfb"
+    # (IRQ 0 let through ; mode 0, count 0 ; sti ; port 61h read until the handler has run)
+    code += b"\xe4\x61\x80\x3e" + struct.pack("<H", OUT + 1) + b"\x01\x75\xf7" + HALT
+    emu = bios_emu.BiosEmulator(rom(code), timer_irq=True)
+    emu.max_seconds = 20
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.mem_read(OUT, 2) == b"\x01\x01"
+
+
 # --- images out of diskettes and programs ------------------------------------------------------
 
 
