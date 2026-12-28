@@ -607,18 +607,20 @@ def test_a_piix4s_gpo_0_turns_acers_flash_over() -> None:
         assert banks(emu) == shown
 
 
-def smm_board(second_cpu: bool = False) -> bios_emu.BiosEmulator:
+def smm_board(
+    second_cpu: bool = False, wait: bytes = bios_emu.ACER_SMI_WAIT
+) -> bios_emu.BiosEmulator:
     """A POST that moves SMBASE from 30000h to 40000h with an SMI through the local APIC, as Acer's
     does, then calls the handler there through port B2h."""
     move = bytes.fromhex("662EC706F8FE00000400")  # mov dword cs:[FEF8h],40000h (SMBASE)
-    move += bytes.fromhex("C606B2045A0FAA")  # mov byte [4B2h],5Ah ; rsm
+    move += b"\xc6\x06" + wait[3:4] + b"\x04\x5a\x0f\xaa"  # mov byte [4B2h],5Ah ; rsm
     serve = b"\xe4\xb2" + store_al(OUT)  # in al,B2h ; mov [OUT],al
     serve += bytes.fromhex("662EC706D4FF341200000FAA")  # mov dword cs:[FFD4h],1234h (ECX) ; rsm
     code = DS0 + bytes.fromhex("66BB0003E0FE")  # mov ebx,FEE00300h
     # mov dword [ebx+10h],01000000h or 0: the processor it goes to
     code += bytes.fromhex("6766C74310000000") + bytes([second_cpu])
     code += bytes.fromhex("66B800020000 67668903 6A401F")  # mov eax,200h ; mov [ebx],eax ; DS = 40h
-    code += bios_emu.ACER_SMI_WAIT + bytes.fromhex("B057E6B2")  # ... ; mov al,57h ; out B2h,al
+    code += wait + bytes.fromhex("B057E6B2")  # ... ; mov al,57h ; out B2h,al
     code += DS0 + b"\x89\x0e" + struct.pack("<H", OUT + 1) + HALT  # mov [OUT+1],cx
     emu = bios_emu.BiosEmulator(rom(code))
     emu.uc.mem_write(0x38000, move)
@@ -3304,6 +3306,29 @@ def test_hippos_latch_at_port_e0h_switches_the_shadow_ram() -> None:
     assert emu._in(emu.uc, 0xE0, 1, None) == 1
 
 
+def test_an_eisa_bridge_clears_the_high_dma_count_with_the_low_one() -> None:
+    emu = bios_emu.BiosEmulator(with_code(0x40000, bios_emu.ESC_FLASH))
+    assert emu.pci_devices[0, 0][2:4] == b"\x50\x12"  # 430HX, and the 82375 of the EISA bus
+    assert emu.pci_devices[11, 0][2:4] == b"\x82\x04"
+    for port, count in ((0x401, 0x01), (0x407, 0x07), (0x4C6, 0xC6), (0x4CE, 0xCE)):
+        ports(emu, (port, 0xA5))
+        assert emu._in(emu.uc, port, 1, None) == 0xA5
+        ports(emu, (count, 0x12))
+        assert emu._in(emu.uc, port, 1, None) == 0
+
+
+def test_an_eisa_bridge_shows_the_flashs_first_64_kb_at_e0000() -> None:
+    code = set_register(0x02, 0x0F) + set_register(0x42, 0x1F) + b"\xea\x04\x00\x00\xe0"
+    image = bytearray(with_code(0x40000, tail=code))
+    image[4 : 4 + 9] = DS0 + b"\xb0\x77" + store_al(OUT)
+    image[13:15] = HALT
+    assert bios_emu.ESC_FLASH in image
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.max_instructions = 10_000
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 1) == b"\x77"
+
+
 def test_a_686lcds_logic_chip_pages_the_flash_and_resets_a_halted_cpu() -> None:
     # F1h bit 0 clear: the multiplier is set, then the CPU halts; the second time POST goes on
     code = b"\xe4\xf1\xa8\x01\x75\x11\xb0\x31\xe6\xf0\xb0\x02\xe6\xfe"
@@ -3329,3 +3354,8 @@ def test_smscs_clock_has_a_second_bank_of_cmos_ram() -> None:
     assert emu._in(emu.uc, 0x71, 1, None) == 0xE7
     ports(emu, (0x3F0, 0x55), (0x3F0, 0xF0), (0x3F1, 0x00), (0x3F0, 0xAA), (0x70, 0x32))
     assert emu._in(emu.uc, 0x71, 1, None) == 0x19
+
+
+def test_acers_second_wait_for_its_smi_handler_is_known() -> None:
+    emu = smm_board(wait=bios_emu.ACER_SMI_WAITS[1])  # (its flag at 0040:00B1, flashm9c)
+    assert emu.smm and emu.smbase == 0x40000 and memory(emu, OUT) == b"\x57"

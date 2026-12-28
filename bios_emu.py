@@ -1029,6 +1029,10 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         devices[(1, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         devices[(pins[1][0] >> 3, pins[1][0] & 7)] = bytearray(b"\xff" * 256)
         return devices
+    if not devices and ESC_FLASH in rom:  # (named nowhere: by the registers POST writes)
+        devices[(0, 0)] = pci_config(0x8086, 0x1250, 0x060000, 3)
+        devices[(11, 0)] = pci_config(0x8086, 0x0482, 0x060200, 5)
+        return devices
     if not devices and FLASH_BANK_PORT in rom:
         # a Siemens Nixdorf PCD-6 (D931): 450KX/GX by the registers POST writes, no ID in the
         # ROM: memory controller at 0:14h, bridge to PCI bus 0 at 0:19h, the ISA bridge at 0:0
@@ -1512,6 +1516,12 @@ PORT92_WAIT = bytes.fromhex("e492a88074fa")
 # mapping). F0h <- 31h sets the CPU's multiplier (FEh): the chip resets the CPU once it halts;
 # F1h bit 0 then keeps POST from doing so again
 LOGIC_CHIP_F0 = bytes.fromhex("b005e6f9b0ffe680f4")
+# the ESC's (82374EB) high byte of a DMA channel's count: port -> controller, count register
+ESC_DMA_COUNTS = {0x401 + 2 * i: (0, 1 + 2 * i) for i in range(4)}
+ESC_DMA_COUNTS |= {0x4C6 + 4 * i: (1, 3 + 2 * i) for i in range(3)}
+# Acer's 430HX board with EISA slots: its boot block opens the ESC's (82374EB) registers behind
+# 22h/23h (02h <- 0Fh) and has it select the flash for E0000-FFFFF (42h <- 1Fh), see _esc_flash
+ESC_FLASH = bytes.fromhex("b002e622b00fe623b042e622b01fe623")
 # "in al,E0h / (two jcxz) / and al,FEh / out E0h,al": a latch that switches the shadow RAM
 # (see _e0_shadow)
 E0_SHADOW = bytes.fromhex("e4e0e300e30024fee6e0")
@@ -1628,11 +1638,13 @@ DELL_SERVER = b"Dell System PowerEdge"  # (the header of the boot block; see del
 # -> the address lines that a 16 MB DIMM (type 4: 11 rows, 9 columns, 2 banks) leaves unused, as
 # in the tables of Acer's POST (ea72c0r0, ec41e0)
 SIS_UNUSED_LINES = {0x0B: (12, 14, 26, 27), 0x0F: (24, 26, 27, 28, 29)}
-# "lock xchg [00B2h],al / cmp al,5Ah / jne $-7" with DS = 0040h: Acer's POST waits so for its SMM
-# handler after an SMI through the local APIC, with which it moves SMBASE. From here on SMIs are
-# real (_smm_switch): it calls services of that handler later. PhoenixBIOS on Fujitsu Siemens
-# D1875 waits with "mov [esi],edx / jp $": the handler clears the parity flag in the saved state
+# "lock xchg [00B2h],al / cmp al,5Ah / jne $-7" with DS = 0040h (flashm9c: 00B1h): Acer's POST
+# waits so for its SMM handler after an SMI through the local APIC, with which it moves SMBASE.
+# From here on SMIs are real (_smm_switch): it calls services of that handler later. PhoenixBIOS
+# on Fujitsu Siemens D1875 waits with "mov [esi],edx / jp $": the handler clears the parity flag
+# in the saved state
 ACER_SMI_WAIT = bytes.fromhex("F08606B2003C5A75F7")
+ACER_SMI_WAITS = (ACER_SMI_WAIT, bytes.fromhex("F08606B1003C5A75F7"))
 PHOENIX_SMI_WAIT = bytes.fromhex("676689167AFE")
 # the state save area of an Intel CPU in SMM, offsets from SMBASE + 8000h
 SMM_SAVED = {
@@ -2281,6 +2293,10 @@ class BiosEmulator:
         # byte then high byte through a flip-flop)
         self.dma_regs = [[0] * 8, [0] * 8]
         self.dma_flipflop = [False, False]
+        # with Intel's EISA bridges (ESC_DMA_COUNTS): cleared by a write to the channel's count
+        self.dma_high: dict[tuple[int, int], int] | None = None
+        if any(c[0:4] == b"\x86\x80\x82\x04" for c in self.pci_devices.values()):
+            self.dma_high = {}
         self.dma_modes = [0] * 4  # the first controller's mode registers (port 0Bh)
         # memory writes from I/O hooks, made between two runs (_dma_request, _eisa_shadow)
         self.mem_writes: list[tuple[int, bytes]] = []
@@ -2340,6 +2356,7 @@ class BiosEmulator:
             self.flash_half = rom[:0x10000]
         # Hippo DCA2's latch at port E0h (E0_SHADOW), 0 after a reset; None: not there
         self.e0_latch: int | None = 0 if E0_SHADOW in rom else None
+        self.esc_flash = ESC_FLASH in full_rom and len(full_rom) == 0x40000
         self.logic_chip = LOGIC_CHIP_F0 in full_rom and len(full_rom) == 0x40000
         self.multiplier_set = 0  # (1: written, the CPU has still to halt; 2: set)
         # HP's chip (HP_CHIP): its index port, the index and its registers (see _hp_write)
@@ -3135,6 +3152,8 @@ class BiosEmulator:
         current = self.dma_regs[ctl][reg]
         if value is None:
             return current >> 8 if high else current & 0xFF
+        if self.dma_high is not None:
+            self.dma_high[register] = 0
         if high:
             self.dma_regs[ctl][reg] = current & 0xFF | (value & 0xFF) << 8
         else:
@@ -3319,6 +3338,13 @@ class BiosEmulator:
         view = self.rom_view[:0x28000] + shown + self.rom_view[0x30000:]
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update((10, 11))
+
+    def _esc_flash(self) -> None:
+        """The ESC's BIOS chip select register (42h) opens E0000-EFFFF: the first 64 KB of a
+        256 KB flash, the code that sets the memory up (flashm9c jumps to E000:0004)."""
+        view = self.rom_view[:0x20000] + self.acc_rom[:0x10000] + self.rom_view[0x30000:]
+        self._shadow_change(lambda: setattr(self, "rom_view", view))
+        self.rom_dirty.update(range(8, 12))
 
     def _e0_shadow(self, value: int) -> None:
         """Hippo DCA2 (OPTi 82C895, AMI 12/15/93), port E0h bit 0: clear reads E0000-FFFFF from
@@ -4756,7 +4782,8 @@ class BiosEmulator:
         if addr != 0xFEE00300 or value >> 8 & 7 != 2:
             return
         code = bytes(uc.mem_read(self._code_address(), 24))
-        if self.smm or ACER_SMI_WAIT in code or code.startswith(PHOENIX_SMI_WAIT):
+        acer_waits = any(wait in code for wait in ACER_SMI_WAITS)
+        if self.smm or acer_waits or code.startswith(PHOENIX_SMI_WAIT):
             if not value >> 18 & 3 and int.from_bytes(uc.mem_read(0xFEE00310, 4), "little") >> 24:
                 return  # (to a second processor, which is not there)
             self.smm = True
@@ -6529,6 +6556,8 @@ class BiosEmulator:
                 self.smbus_buffer_at = (at + 1) % 32
                 return self.smbus_buffer[at] if at < len(self.smbus_buffer) else 0
             return self.smbus[port - self.smbus_base]
+        if self.dma_high is not None and port in ESC_DMA_COUNTS:
+            return self.dma_high.get(ESC_DMA_COUNTS[port], 0)
         if 0x481 <= port <= 0x48F or (
             self.dma_pages_ext and (0x401 <= port <= 0x40F or 0x4C1 <= port <= 0x4CF)
         ):
@@ -7382,6 +7411,8 @@ class BiosEmulator:
             if self.ali_ide[0xF4] == 0x30 and self.ali_ide[0xF8]:
                 self.ali_ide_regs[self.ali_ide[0xF8]] = value & 0xFF
         elif port == 0x23:
+            if self.ali_index == 0x42 and value & 0x0F and self.esc_flash:
+                self._esc_flash()
             self._ali_write(value & 0xFF)
         elif port in (0x24, 0x26) and size == 2 and self.vesuvius is not None:
             if port == 0x24:
@@ -7415,6 +7446,8 @@ class BiosEmulator:
                 self._reset_line()
         elif self.smbus_base is not None and 0 <= port - self.smbus_base < 16:
             self._smbus_write(port - self.smbus_base, value & 0xFF)
+        elif self.dma_high is not None and port in ESC_DMA_COUNTS:
+            self.dma_high[ESC_DMA_COUNTS[port]] = value & 0xFF
         elif 0x481 <= port <= 0x48F or (
             self.dma_pages_ext and (0x401 <= port <= 0x40F or 0x4C1 <= port <= 0x4CF)
         ):
