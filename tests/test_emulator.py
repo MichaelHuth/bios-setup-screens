@@ -419,6 +419,26 @@ def test_ali_hosts_open_their_smram_to_post() -> None:
     assert not emu.smram_open
 
 
+def test_an_aladdin_v_host_has_two_clock_plls_and_its_smram_control_in_55h() -> None:
+    emu = ali_board(0x1541)
+    host = emu.pci_devices[(0, 0)]
+    for reg in (0xF5, 0xF6):  # what v72en2d's POST looks for: ahead from some stage on, then not
+        seen = []
+        for stage in range(0x40):
+            write_config(emu, reg, stage)
+            assert host[reg] & 0x7F == stage
+            seen.append(host[reg] >> 7)
+        first = seen.index(1)
+        last = seen.index(0, first) - 1
+        assert first > 0 and last - first >= 8 and not any(seen[last + 1 :])
+    write_config(emu, 0x55, 0x07)  # SMRAM open at A0000-BFFFF
+    assert emu.smram_open and not emu.smram_at_d000
+    write_config(emu, 0x55, 0x03)  # SMRAM open, its half at B0000 seen at D0000
+    assert emu.smram_at_d000
+    write_config(emu, 0x55, 0x01)
+    assert not emu.smram_at_d000 and not emu.smram_open
+
+
 def test_a_slice_that_ends_after_a_mov_with_f4_in_it_is_no_hlt() -> None:
     code = DS0 + b"\xfa\xb0\x5a" + b"\x8a\xf4" * 1000 + store_al(OUT) + HALT  # (mov dh,ah)
     emu = bios_emu.BiosEmulator(rom(code))

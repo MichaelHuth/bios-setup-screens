@@ -799,6 +799,11 @@ NX450_CODE = b"\xb8\x30\x61\x0f\x09"
 # other ALi host bridges (Aladdin III/IV, Pro/Pro II, TNT2, MAGiK 1): no Aladdin V set for them
 # (the M1531 alone gives the Aladdin IV set: _aladdin_host)
 OTHER_ALI_HOSTS = (0x1511, 0x1521, 0x1531, 0x1621, 0x1631, 0x1632, 0x1644, 0x1646, 0x1661)
+# M1541: the digital PLLs of its SDRAM and AGP clocks, the delay stage in bits 6-0 and in bit 7
+# (read only) whether the feedback clock is ahead of the reference clock. v72en2d looks for the
+# last stage at which it is; the stages themselves depend on the board (here a free choice)
+M1541_PLLS = (0xF5, 0xF6)
+M1541_AHEAD = range(0x10, 0x20)
 # (device, function) -> the configuration register their POST writes the SMBus base to
 CHIP_SMBUS_BAR = {(2, 1): 0x20, (3, 0): 0x80}
 # SiS 96x SMBus registers -> the host model's (VIA/ICH layout): writes and reads
@@ -2321,6 +2326,9 @@ class BiosEmulator:
         )
         self.aladdin_pro = aladdin_host == b"\xb9\x10\x21\x16"  # (M1621: shadow in 84h-87h)
         self.aladdin_shadow = 0x4C if aladdin_host[2:] in (b"\x31\x15", b"\x21\x15") else 0x56
+        self.aladdin_v = aladdin_host == b"\xb9\x10\x41\x15"
+        # the SMRAM control register (0: not one of this kind)
+        self.aladdin_smram = 0x48 if self.aladdin_shadow == 0x4C else 0x55 if self.aladdin_v else 0
         self.m7101_acpi = bytearray(64)  # (the M7101's ACPI ports: _m7101_acpi_offset)
         # the M1561's graphics at bus 1, 0.0: POST writes to its registers through the base in
         # 14h without looking whether it is there (its IDs are not documented: left 0)
@@ -3520,6 +3528,11 @@ class BiosEmulator:
                     4, "little"
                 )
             key = (self.pci_addr >> 11 & 0x1F, self.pci_addr >> 8 & 7)
+            if self.aladdin_v and key == (0, 0):
+                for at in M1541_PLLS:
+                    if reg <= at < reg + size:
+                        stage = cfg[at] & 0x7F
+                        cfg[at] = stage | (0x80 if stage in M1541_AHEAD else 0)
             if device == 0xFFFF and reg <= 0x45 < reg + size:
                 self._flash_pins(cfg[0x45] >> 3 & 3)
             if (
@@ -3557,11 +3570,12 @@ class BiosEmulator:
                 # M1621: A0000-BFFFF read (bit 7) and write (6) from DRAM, open (5-4: 01) to
                 # code outside SMM (v80m2f1's SMM handler went onto the text screen)
                 smram, is_open = 0x83, cfg[0x83] & 0xF0 == 0xD0
-            elif self.aladdin_shadow == 0x4C and key == (0, 0) and reg <= 0x48 < reg + size:
-                # M1521/M1531: SMRAM on (bit 0) and open to code outside SMM (1), seen at
+            elif self.aladdin_smram and key == (0, 0) and reg <= self.aladdin_smram < reg + size:
+                # M1521/M1531/M1541: SMRAM on (bit 0) and open to code outside SMM (1), seen at
                 # A0000-BFFFF (3-2: 01) or its B0000 half at D0000 (00)
-                region = cfg[0x48] & 0x0F
-                smram, is_open = 0x48, region == 7
+                smram = self.aladdin_smram
+                region = cfg[smram] & 0x0F
+                is_open = region == 7
                 if (region == 3) != self.smram_at_d000:
                     self.smram_at_d000 = not self.smram_at_d000
                     self.smram_d000_pending = not self.smram_d000_pending
