@@ -2799,3 +2799,28 @@ def test_old_phoenix_prompts_and_page_hints() -> None:
         assert hint and hint["page"] == "Memory Options Control"
     hint = re.search("PgUp" + phoenix_old_setup.HINT, "PgUp for special options")
     assert hint and hint["what"] == "special"
+
+
+def test_siemens_nixdorfs_pages_are_named_below_cmos_setup() -> None:
+    text = "      CMOS Setup      \n     System Security Options    \n  Time"
+    page = phoenix_old_setup.SNI_PAGE.search(text)
+    assert page and page.group(1) == "System Security Options"
+    assert phoenix_old_setup.in_setup(text)
+    assert not phoenix_old_setup.in_setup("Press F2 for CMOS Setup now")
+
+
+def test_a_pcd_5t_has_its_neptune_host_and_the_eisa_bridge_beside_it() -> None:
+    devices = _board(bios_emu.NX_EISA_ACCESS).pci_devices
+    assert {key: bytes(cfg[:4]) for key, cfg in devices.items()} == {
+        (0, 0): b"\x86\x80\xa3\x04",
+        (1, 0): b"\x86\x80\x82\x04",
+    }
+
+
+def test_a_long_error_beep_is_cut_short() -> None:
+    # the gate open, "mov al,B6h / out 43h,al", the count 4A9h, 24000 changes of its high byte
+    code = b"\xb0\x03\xe6\x61\xb0\xb6\xe6\x43\xb0\xa9\xe6\x42\xb0\x04\xe6\x42\xb9\xc0\x5d"
+    code += bios_emu.BEEP_WAIT + HALT  # (loops back to its first byte)
+    emu = bios_emu.BiosEmulator(rom(code), max_instructions=20_000_000)
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted"

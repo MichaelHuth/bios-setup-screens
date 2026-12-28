@@ -582,6 +582,9 @@ SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
 # AMI's compressed BIOSes for it name no IDs; their boot block addresses device 16's
 # configuration space (or eax,80008000h) to set up the shadow RAM.
 UMC_CHIPSET = [(16, 0, 0x8881, 0x060000), (18, 0, 0x886A, 0x060100)]
+# Siemens Nixdorf PCD-5T (two Pentiums, EISA) sets the 82434NX's memory control register, 57h,
+# through mechanism #2's port C057h; the PCEB's registers go to ports C1xxh, device 1
+NX_EISA_ACCESS = bytes.fromhex("ba57c0ec0c10e6e6ee")
 # chipsets known by the device their boot block addresses (or eax,8000xx00h), for compressed
 # BIOSes whose IDs are only in the unpacked code (or not at all)
 BOOT_ACCESS: dict[bytes, int | str] = {
@@ -601,6 +604,7 @@ BOOT_ACCESS: dict[bytes, int | str] = {
     # (its cache and memory registers 54h, 50h and 52h set through ports C0xxh: Dell
     # PowerEdge EL 5133)
     bytes.fromhex("ba54c0b004eeb250ec24fbee0f09ba52c0ec0c8a24daee"): "430NX",
+    NX_EISA_ACCESS: "430NX EISA",
 }
 # Dell's Workstation 610 (440GX and PIIX4), all but the boot block packed: "mov eax,80003BD0h",
 # the SMBus function of a PIIX4 at 7:3
@@ -619,6 +623,7 @@ PIIX_XBCS = {0x122E: 0x03, 0x7000: 0x03, 0x7110: 0x03}
 # and the 450GX (its memory controller; the PCI bridge, 82454GX, and the SIO.A beside it)
 BOOT_CHIPSETS: dict[str, tuple[tuple[int, int, int, int, int], ...]] = {
     "430NX": ((0, 0, 0x04A3, 0x060000, 0x11), (2, 0, 0x0484, 0x060100, 0x03)),
+    "430NX EISA": ((0, 0, 0x04A3, 0x060000, 0x11), (1, 0, 0x0482, 0x060200, 0x03)),
     "420EX": ((5, 0, 0x0486, 0x060000, 0x01),),
     "450GX": (
         (20, 0, 0x84C5, 0x050000, 0x04),
@@ -1513,6 +1518,9 @@ RAM_TEST_PATCH = RAM_TEST.replace(b"\x0f\xb7\xcb", b"\x0f\xb6\xcf")
 # "push cx / xor cx,cx / loop $ / pop cx / ret": a delay of 65536 rounds, four of them for each
 # byte on AMI MegaPlex's I2C bus (its health monitor); left out
 LONG_DELAY = bytes.fromhex("5133C9E2FE59C3")
+# "in al,42h / in al,42h / cmp al,ah / je / mov ah,al / loop": how long PhoenixBIOS's error beep
+# sounds, 24000 changes of the counter's high byte (half a minute here); cut short
+BEEP_WAIT = bytes.fromhex("E442E44238E074F88AE0E2F4")
 SMI_CX_WAIT = bytes.fromhex("F7D1E304F7D1EBF8")  # (see the software SMI in _out)
 SMI_FLAG_WAIT = bytes.fromhex("26803E2F800175F8")
 # "push E000h / pop ds / call <sum> / or eax,eax": an AMI boot block's dword sum of its ROM,
@@ -7928,6 +7936,9 @@ class BiosEmulator:
                 if 3 <= at < 0xA0000 and uc.mem_read(at - 3, len(LONG_DELAY)) == LONG_DELAY:
                     uc.mem_write(at, b"\x90\x90")
                     _flush_tb(uc)
+                around = bytes(uc.mem_read(max(at - len(BEEP_WAIT) + 1, 0), 2 * len(BEEP_WAIT)))
+                if BEEP_WAIT in around and uc.reg_read(UC_X86_REG_CX) > 1:
+                    uc.reg_write(UC_X86_REG_CX, 1)
                 if self.timer_irq:
                     self._timer_irq()
                 elif loop := self._tick_wait():

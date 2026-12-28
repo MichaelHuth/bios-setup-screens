@@ -52,6 +52,10 @@ PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
 # goes to the next screen
 DELL_SCREEN = re.compile(r"Screen (\d+) of (\d+) +(\S.*?)\s*$", re.M)
 ALT_N = [0x38, 0x31, 0xB1, 0xB8]
+# Siemens Nixdorf's (PCD-5T): "CMOS Setup", the page's name on the next line; the grey PgUp turns
+# them, in a ring (Num Lock is on: the other one types a 9)
+SNI_PAGE = re.compile(r"(?m)^ *CMOS Setup *\n *(\S.*?) *$")
+GREY_PGUP = [0xE0, 0x49, 0xE0, 0xC9]
 # a setup page that names itself on a line of its own ("COMMODORE SETUP UTILITY") or in a
 # box next to its values ("D386WB Configuration Utility"); a POST prompt does neither
 TITLE_LINE = re.compile(
@@ -149,6 +153,7 @@ def in_setup(text: str) -> bool:
     return (
         bool(PAGE.search(text))
         or bool(DELL_SCREEN.search(text))
+        or bool(SNI_PAGE.search(text))
         or SPECIAL in text
         or ONE_PAGE in text
         or bool(TITLE_LINE.search(text))
@@ -202,6 +207,8 @@ class PhoenixOld:
                 # (Intel's 403E sizes its banks through an attribute RAM: 2 or 8 MB, two to a bank)
                 intel_403e = bios_emu.ATTRIBUTE_RAM in image
                 ram_mb, limit = (16, 300_000_000) if intel_403e else (4, 100_000_000)
+                if bios_emu.NX_EISA_ACCESS in image:
+                    limit = 300_000_000  # (long delay loops)
                 emu = bios_emu.BiosEmulator(
                     image, cmos=cmos, max_instructions=limit, timer_irq=timer, ram_mb=ram_mb
                 )
@@ -354,6 +361,16 @@ class PhoenixOld:
                 if not m or int(m.group(1)) != n + 1:
                     break
                 out.append((f"{m.group(3)} ({n + 1}/{count})", screen, reason))
+            return out
+        if SNI_PAGE.search(self.main.text()):
+            out, titles = [], set()
+            for n in range(MAX_PAGES):
+                screen, reason = self.capture(n, GREY_PGUP)
+                page = SNI_PAGE.search(screen.text())
+                if not page or page.group(1) in titles:
+                    break
+                titles.add(page.group(1))
+                out.append((page.group(1), screen, reason))
             return out
         if not PAGE.search(self.main.text()):  # 1.10: the main page and those it names
             out = [(frame_title(self.main) or "Main", self.main, "waiting for a key")]
