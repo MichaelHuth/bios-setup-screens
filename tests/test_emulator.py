@@ -662,6 +662,20 @@ def test_a_pentium_4s_smi_tells_its_revision_and_port_and_can_end_a_wait() -> No
     assert emu.smi_io == 0xB2 << 16 | 1 << 1 | 1  # (one byte)
 
 
+def test_a_handler_with_its_stack_in_the_smram_can_call_the_bios() -> None:
+    post = DS0 + bytes.fromhex("B057E6B2") + HALT  # mov al,57h ; out B2h,al
+    handler = bytes.fromhex("B800A08ED0BC00FC")  # mov ax,A000h ; mov ss,ax ; mov sp,FC00h
+    handler += b"\x9a" + struct.pack("<HH", CODE_AT + len(post), 0xF000)  # call far (a RETF)
+    handler += b"\xc6\x06" + struct.pack("<H", OUT) + b"\x5a\x0f\xaa"  # mov byte [OUT],5Ah ; rsm
+    emu = bios_emu.BiosEmulator(rom(post + b"\xcb"))
+    emu.smm = True
+    emu.uc.mem_write(0x38000, handler)
+    emu.max_instructions = 100_000
+    emu.run(0xF000, 0xFFF0)
+    assert emu.stopped_reason == "halted" and memory(emu, OUT) == b"\x5a"
+    assert emu.vga_read_hook is not None  # (back after RSM: a read loads the VGA's latches)
+
+
 def test_an_smi_to_a_second_processor_does_not_happen() -> None:
     emu = smm_board(second_cpu=True)
     assert not emu.smm and emu.smbase == 0x30000 and memory(emu, 0x4B2) != b"\x5a"

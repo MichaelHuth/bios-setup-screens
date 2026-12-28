@@ -2236,7 +2236,8 @@ class BiosEmulator:
         # characters written over the ROM's fonts since the mode set (their place in plane 2 / 32)
         self.font_loaded: set[int] = set()
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self._vga_write, None, 0xA0000, 0xAFFFF)
-        self.uc.hook_add(UC_HOOK_MEM_READ, self._vga_read, None, 0xA0000, 0xAFFFF)
+        self.vga_read_hook: int | None = None
+        self._hook_planes()
         self.port61 = 0
         self.port63 = 0x10  # bit 4: a keyboard clock line some 386 boards read at 63h
         self.xt_ppi = False  # an XT's 8255 programmed through 63h: port 62h reads its port C
@@ -5047,6 +5048,7 @@ class BiosEmulator:
             for reg, value in read.items():
                 if value != values[reg]:
                     uc.reg_write(reg, value)
+        self._hook_planes()
         _flush_tb(uc)
 
     def _finish_clear(self, at: int) -> None:
@@ -5076,6 +5078,18 @@ class BiosEmulator:
         view = bytes(self.uc.mem_read(0xA0000, size))
         self.uc.mem_write(0xA0000, self.smram_hidden[:size])
         self.smram_hidden = view + self.smram_hidden[size:]
+
+    def _hook_planes(self) -> None:
+        """The read hook of the graphics planes, not there in SMM: Unicorn loses the IP of a
+        RETF (real mode) that reads its CS under a read hook, and a PowerEdge 860's handler
+        has its stack at A000:FC00 and calls the BIOS in F000."""
+        if self.smm_outside is None and self.vga_read_hook is None:
+            self.vga_read_hook = self.uc.hook_add(
+                UC_HOOK_MEM_READ, self._vga_read, None, 0xA0000, 0xAFFFF
+            )
+        elif self.smm_outside is not None and self.vga_read_hook is not None:
+            self.uc.hook_del(self.vga_read_hook)
+            self.vga_read_hook = None
 
     def _smram_in_view(self) -> bool:
         """The SMRAM is seen at A0000 now (open, or in SMM), not the video memory: a handler
@@ -7911,6 +7925,7 @@ class BiosEmulator:
                 "uc",
                 "_low",
                 "_hma",
+                "vga_read_hook",
                 "pit_hook",
                 "irq_hook",
                 "irq0_hook",
@@ -7948,6 +7963,7 @@ class BiosEmulator:
         self.uc.mem_write(0, memory[:0x100000])  # which is then rewritten
         self.__dict__.update({k: copy.deepcopy(v) for k, v in state.items()})
         self.uc.context_restore(cpu)
+        self._hook_planes()
         restored = list(self.protected)
         self.protected = [not p for p in restored]  # force mem_protect to the restored state
         self._protect()
