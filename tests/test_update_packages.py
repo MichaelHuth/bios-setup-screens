@@ -1,0 +1,123 @@
+"""Images out of the makers' update packages (Compaq's Softpaqs, Dell's programs, InstallShield
+cabinets, Sun's patches), each packed here from our own bytes."""
+
+from __future__ import annotations
+
+import io
+import struct
+import zipfile
+import zlib
+
+import pytest
+
+import installshield
+import screen_tools
+import softpaq
+from minirom import HALT, rom
+
+DISKETTE = 1474560
+
+
+# --- Compaq: DCL streams in a ROM file and a QuickRestore diskette ------------------------------
+
+
+def dcl_stream(data: bytes) -> bytes:
+    """The bytes as literals of a DCL stream (binary mode, 1 KB window), with the end code."""
+    bits = "".join("0" + f"{byte:08b}"[::-1] for byte in data) + "1" + "0000000" + "1" * 8
+    bits += "0" * (-len(bits) % 8)
+    return b"\0\x04" + bytes(int(bits[i : i + 8][::-1], 2) for i in range(0, len(bits), 8))
+
+
+def test_a_dcl_stream_tells_its_length() -> None:
+    packed = dcl_stream(b"SETUP" * 9)
+    data, used = softpaq.explode_stream(packed + b"behind", 45)
+    assert data == b"SETUP" * 9
+    assert len(packed) - 3 <= used <= len(packed)
+
+
+def test_a_rom_files_blocks_are_taken_one_behind_the_other() -> None:
+    # (as literals, 00 04 after six bytes come out as 00 04 on a byte boundary with a whole
+    # block behind them: what looks like the start of a stream)
+    first, last = b"\xff" * 6 + b"\0\x04" + b"\xff" * 0xFFF8, rom(HALT)
+    raw = struct.pack("<I", 0x20000).ljust(0x4A, b"\xff")
+    raw += dcl_stream(first + b"\xff" * 16) + b"\xff" * 9 + dcl_stream(last)
+    assert softpaq.rom_image(raw) == first + last
+
+
+def quickrestore(data: bytes) -> bytes:
+    packed = dcl_stream(data)
+    header = bytearray(b"QRST".ljust(0x400, b"\0"))
+    struct.pack_into("<III", header, 0x31D, 0x400, len(packed), zlib.crc32(packed))
+    return bytes(header) + packed
+
+
+def test_a_quickrestore_diskette_is_unpacked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(softpaq, "DISKETTE", 512)
+    disk = bytes(range(256)) * 2
+    assert softpaq.qrst(quickrestore(disk)) == disk
+    assert softpaq.qrst(quickrestore(disk)[:-9]) is None  # (cut short: the CRC-32 differs)
+    assert softpaq.qrst(quickrestore(disk[:-1])) is None
+    assert softpaq.qrst(b"QRST") is None
+
+
+# --- InstallShield 5 and 6 ----------------------------------------------------------------------
+
+
+def cabinet(version: int, files: dict[str, bytes]) -> dict[str, bytes]:
+    """The header and the volumes of a setup: the files packed in two chunks each."""
+    volume, places = bytearray(installshield.MAGIC.ljust(0x40, b"\0")), []
+    for data in files.values():
+        half, at = len(data) // 2, len(volume)
+        for part in (data[:half], data[half:]):
+            coder = zlib.compressobj(9, zlib.DEFLATED, -15)
+            packed = coder.compress(part) + coder.flush()
+            volume += struct.pack("<H", len(packed)) + packed
+        places.append((at, len(volume) - at))
+    count, record = len(files), 0x57 if version == 6 else 0x33
+    records = 4 * count if version == 5 else 0
+    names = records + count * record
+    table, text = bytearray(names), b""
+    for n, (name, (at, stored)) in enumerate(zip(files, places)):
+        length, here = len(files[name]), records + n * record
+        if version == 6:
+            struct.pack_into("<HQQQ", table, here, installshield.PACKED, length, stored, at)
+            struct.pack_into("<I", table, here + 0x3A, names + len(text))
+            struct.pack_into("<H", table, here + 0x55, 2)
+        else:
+            struct.pack_into("<I", table, 4 * n, here)
+            struct.pack_into(
+                "<IIHII", table, here, names + len(text), 0, installshield.PACKED, length, stored
+            )
+            struct.pack_into("<I", table, here + 0x26, at)
+        text += name.encode() + b"\0"
+    header = bytearray(0x240)
+    header[:4] = installshield.MAGIC
+    struct.pack_into("<I", header, 4, version << 12 | 0x01000000)
+    struct.pack_into("<I", header, 0xC, 0x200)
+    struct.pack_into("<I", header, 0x200 + 0xC, 0x40)  # (the table, from the descriptor)
+    struct.pack_into("<I", header, 0x200 + 0x28, count)
+    volumes = {f"data{2 if version == 6 else 1}.cab": bytes(volume)}
+    return {"data1.hdr": bytes(header) + bytes(table) + text} | volumes
+
+
+@pytest.mark.parametrize("version", (5, 6))
+def test_an_installshield_setup_gives_its_flash_image(version: int) -> None:
+    files = {"readme.txt": b"about it", "BIOS.ROM": b"\xff" * 0x10000 + rom(HALT)}
+    parts = cabinet(version, files)
+    found = installshield.members(parts["data1.hdr"])
+    assert [(m.name, m.size) for m in found] == [(n, len(d)) for n, d in files.items()]
+    assert screen_tools._installshield_file(parts) == files["BIOS.ROM"]
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr("Disk1/" + name, data)
+    assert screen_tools._unzipped(held.getvalue()) == files["BIOS.ROM"]
+
+
+def test_a_damaged_installshield_setup_gives_none() -> None:
+    parts = cabinet(6, {"BIOS.ROM": rom(HALT)})
+    assert screen_tools._installshield_file({"data1.hdr": parts["data1.hdr"]}) is None
+    parts["data2.cab"] = parts["data2.cab"][:0x60]
+    assert screen_tools._installshield_file(parts) is None
+    assert screen_tools._installshield_file({"data1.hdr": parts["data1.hdr"][:0x230]}) is None
+    assert screen_tools._installshield_file({}) is None

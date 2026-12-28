@@ -72,6 +72,7 @@ import texasmicro_setup
 import lzh
 import lzexe
 import inno
+import installshield
 import dxp
 import intel_setup
 import icl_setup
@@ -551,6 +552,11 @@ def _seven_zip_image(raw: bytes, depth: int = 0) -> bytes | None:
             for part in {data[i : i + size] for i in range(0, len(data) - size + 1, size)}:
                 if (image := _from_disk(part)) is not None:
                     return image
+        for m in members * (not images):  # (Compaq's QuickRestore diskettes: 686Y2._01)
+            if m.get("Path", "").endswith("._01") and int(m.get("Size") or 0) <= 4 * MAX_ROM:
+                floppy = softpaq.qrst(_seven_zip_member(source, m))
+                if floppy is not None and (image := _from_disk(floppy)) is not None:
+                    return image
         cabs = [
             m
             for m in members
@@ -564,6 +570,15 @@ def _seven_zip_image(raw: bytes, depth: int = 0) -> bytes | None:
             # before the near sizes below, where its Setup.inx is 128 KB and more)
             if (image := _installshield_image(_seven_zip_member(source, cab))) is not None:
                 return image
+        setup = {
+            name: _seven_zip_member(source, m)
+            for m in members * (not images)
+            if (name := _installshield_part(m.get("Path", ""))) is not None
+            and m.get("Size", "").isdigit()
+            and int(m["Size"]) <= 4 * MAX_ROM
+        }
+        if (image := _installshield_file(setup)) is not None:
+            return image
         near = [
             m
             for m in members
@@ -649,6 +664,35 @@ def _installshield_image(cab: bytes) -> bytes | None:
     for vector in re.finditer(rb"\xea..\x00\xf0", out, re.S):
         if (image := _tail_image(bytes(out[: vector.start() + 16]))) is not None:
             return image
+    return None
+
+
+def _installshield_part(path: str) -> str | None:
+    """The name (lower case) of a part of an InstallShield 5/6 cabinet, or None."""
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name if re.fullmatch(r"data1\.hdr|data\d+\.cab", name) else None
+
+
+def _installshield_file(parts: dict[str, bytes]) -> bytes | None:
+    """The flash image among the files of an InstallShield 5/6 setup (its data1.hdr and
+    data*.cab), or None: the largest of a flash chip's size (HP's SP40751: BIOS.ROM), else one
+    with a header or trailer (Dell's R71116: WS340A07.HDR)."""
+    try:
+        files = installshield.members(parts.get("data1.hdr", b""))
+    except ValueError:
+        return None
+    files.sort(key=lambda m: -m.size)
+    for fits in (_flash_size, _near_flash_size):
+        for member in [m for m in files if fits(m.size)]:
+            try:
+                data = installshield.extract(member, parts.get(f"data{member.volume}.cab", b""))
+            except ValueError:
+                continue
+            if _is_program(data):
+                continue
+            image = data if fits is _flash_size else _trimmed(data)
+            if image is not None and _reset_vector(image[-0x10000:]):
+                return image
     return None
 
 
@@ -1266,6 +1310,14 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
                 # (HP's Online ROM Flash for ProLiants: a ROMPaq file, CPQW0201.F03)
                 if (image := softpaq.rom_image(archive.read(rom))) is not None:
                     return image
+            setup = {
+                name: archive.read(i)
+                for i in archive.infolist() * (not images)
+                if (name := _installshield_part(i.filename)) is not None
+                and i.file_size <= 4 * MAX_ROM
+            }
+            if (image := _installshield_file(setup)) is not None:
+                return image
             programs = [
                 i
                 for i in archive.infolist()

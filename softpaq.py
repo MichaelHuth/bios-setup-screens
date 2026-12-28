@@ -14,6 +14,7 @@ at 0Ah).
 from __future__ import annotations
 
 import struct
+import zlib
 
 MAXBITS = 13
 # PKWARE DCL "implode" code tables (as in zlib's contrib/blast): bit lengths, run-length packed
@@ -154,6 +155,11 @@ LIT, LEN, DIST = _table(LITLEN, 256), _table(LENLEN, 16), _table(DISTLEN, 64)
 def explode(data: bytes, size: int) -> bytes:
     """PKWARE DCL "implode" data unpacked, up to size bytes (Compaq's streams have no end
     code: they stop when the output is full)."""
+    return explode_stream(data, size)[0]
+
+
+def explode_stream(data: bytes, size: int) -> tuple[bytes, int]:
+    """(explode()'s bytes, the length of the packed stream read for them)."""
     pos, buf, cnt = 0, 0, 0
 
     def bits(need: int) -> int:
@@ -197,7 +203,7 @@ def explode(data: bytes, size: int) -> bytes:
             raise ValueError("the packed data points before its start")
         for _ in range(length):
             out.append(out[-dist])
-    return bytes(out[:size])
+    return bytes(out[:size]), pos
 
 
 def diskette(raw: bytes) -> bytes | None:
@@ -215,6 +221,22 @@ def diskette(raw: bytes) -> bytes | None:
         return explode(raw[offset : offset + csize - 1], size)
     except ValueError:
         return None
+
+
+def qrst(raw: bytes) -> bytes | None:
+    """The diskette in a file of Compaq's QuickRestore ("QRST", version 5: 686Y2._01 of SP18790),
+    or None: at 31Dh the offset, length and CRC-32 of its data, one DCL stream."""
+    if not raw.startswith(b"QRST") or len(raw) < 0x335:
+        return None
+    offset, length, crc = struct.unpack_from("<III", raw, 0x31D)
+    packed = raw[offset : offset + length]
+    if not packed or zlib.crc32(packed) != crc:
+        return None
+    try:
+        image = explode(packed, DISKETTE)
+    except ValueError:
+        return None
+    return image if len(image) == DISKETTE else None
 
 
 def tracks(raw: bytes) -> bytes | None:
@@ -260,17 +282,20 @@ def rom_image(data: bytes) -> bytes | None:
             return image
     # (a 256 KB ROM can also be one stream per 64 KB, each behind a copy of the header:
     # MONSTE50.D8A, TRIGGRC1.093)
-    image = b""
-    for start in range(0x20, len(data) - 2):
-        if data[start] > 1 or not 4 <= data[start + 1] <= 6:
-            continue
+    image, start = b"", 0x20
+    while start < len(data) - 2:
+        part, packed = b"", 1
         want = min(0x10000, size - len(image))
-        try:
-            part = explode(data[start:], want)
-        except ValueError:
+        if data[start] <= 1 and 4 <= data[start + 1] <= 6:
+            try:
+                part, packed = explode_stream(data[start:], want)
+            except ValueError:
+                pass
+        if len(part) != want:
+            start += 1
             continue
-        if len(part) == want:
-            image += part
-            if len(image) == size:
-                return image if image[-16] in (0xEA, 0xE9) else None
+        # (on behind the block: its packed bytes can look like a block's start too)
+        image, start = image + part, start + packed
+        if len(image) == size:
+            return image if image[-16] in (0xEA, 0xE9) else None
     return None
