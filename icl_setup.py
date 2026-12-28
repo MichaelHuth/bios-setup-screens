@@ -14,6 +14,11 @@ And on the ErgoPro x453/x653 (B56, version 1.33, 256 KB):
   the Super I/O chip (MemoryBus); without them it stops with three beeps;
 - a controller in the power supply, on pins of the chip's other port, is not there: POST says so
   and goes on.
+
+Before that ICL had another one of its own (Icl1992Setup; board AC41224, "ROM BIOS #18", version
+2.15 of 1992): not packed, a menu bar of five pages. Its POST tests the memory above 1 MB without
+opening the A20 gate it had closed at the keyboard controller, so on its board the gate is open
+from elsewhere; behind a closed one the test overwrites POST's own stack.
 """
 
 from __future__ import annotations
@@ -28,12 +33,19 @@ FIRST_MODULE = 0x50  # its address on the bus
 SPACE = [0x39, 0xB9]
 RIGHT = [0xE0, 0x4D, 0xE0, 0xCD]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
+INS = [0xE0, 0x52, 0xE0, 0xD2]
+MARK_1992, PROMPT_1992 = b"International Computers Limited 1992", "<Ins> for setup mode"
+PAGES_1992 = ["Basic", "User", "Enhanced", "Security", "Info"]
 PROMPT, MENUS = "to enter setup mode", ["User", "Admin", "Info"]
 WAITING = ("waiting for a key", "polling the keyboard")
 
 
 def is_icl(rom: bytes) -> bool:
     return rom.startswith(bios_emu.ICL_MARK)
+
+
+def is_icl_1992(rom: bytes) -> bool:
+    return MARK_1992 in rom and PROMPT_1992.encode() in rom
 
 
 def _words(screen: Screen, row: int) -> list[str]:
@@ -144,3 +156,34 @@ class IclSetup:
     def _press(self, keys: list[int]) -> Screen:
         self.emu.press_keys(keys, paced=True)
         return self.emu.resume()
+
+
+class Icl1992Setup:
+    def __init__(self, rom: bytes):
+        if not is_icl_1992(rom):
+            raise ValueError("not ICL's own BIOS of 1992")
+        emu = bios_emu.BiosEmulator(
+            rom,
+            cmos=ami_setup.default_cmos(),
+            max_instructions=2_000_000_000,
+            timer_irq=True,
+            ram_mb=4,
+        )
+        emu.a20_fast = True
+        emu.hooking_video_rom()
+        emu.kbc_reset_in_place = True
+        screen = emu.run(0xF000, 0xFFF0)
+        if PROMPT_1992 in screen.text():
+            emu.press_keys(INS, paced=True)
+            screen = emu.resume()
+        if _words(screen, 0)[: len(PAGES_1992)] != PAGES_1992:
+            raise ValueError(f"ICL's setup did not start (stopped: {emu.stopped_reason})")
+        self.emu, self.main = emu, screen
+
+    def screens(self) -> list[tuple[str, Screen, str]]:
+        """[(page, screen, stop reason)]: the pages of the menu bar."""
+        out = [(PAGES_1992[0], self.main, self.emu.stopped_reason)]
+        for page in PAGES_1992[1:]:
+            self.emu.press_keys(RIGHT, paced=True)
+            out.append((page, self.emu.resume(), self.emu.stopped_reason))
+        return out

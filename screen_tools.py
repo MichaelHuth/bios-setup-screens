@@ -56,9 +56,11 @@ import dell_setup
 import dtk_setup
 import intelbio
 import intelexp_setup
+import microtec_setup
 import mylex_setup
 import novell_setup
 import ncr_setup
+import olivetti_setup
 import prompt_setup
 import pulldown_setup
 import quadtel_setup
@@ -2016,6 +2018,12 @@ def _setup_screens(
                 return _surepath_screens(path, raw, pages)
             if icl_setup.is_icl(raw):  # Fujitsu ICL's own BIOS (ErgoPro, 1996-97)
                 return _icl_screens(path, raw, pages)
+            if icl_setup.is_icl_1992(raw):  # and ICL's of 1992 (board AC41224)
+                return _icl_1992_screens(path, raw, pages)
+            if olivetti_setup.is_olivetti(raw):  # Olivetti's own (PCS-11, 1993)
+                return _olivetti_screens(path, raw, pages)
+            if microtec_setup.is_microtec(raw):  # Microtec's own (Brazil, 1992)
+                return _microtec_screens(path, raw, pages)
             if whizpro_setup.is_whizpro(raw):  # Whizpro (Broadcom RX815), read from the ROM
                 return _whizpro_screens(path, raw, pages)
             if insyde_scu_setup.is_insyde_scu(raw):  # Insyde's SCU (notebooks), from the ROM
@@ -2777,6 +2785,50 @@ def _icl_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, memory, "
         "drives and devices are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
+def _icl_1992_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(icl_setup.Icl1992Setup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "ICL's own BIOS of 1992 with its resident setup, captured by running the whole ROM in "
+        "an x86 emulator (POST stops at its errors and names Ins)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, memory, "
+        "drives and devices are what POST found in the emulator. The odd characters in the "
+        "frame's lower edge are the ROM's own. Images are attached."
+    )
+    return result
+
+
+def _microtec_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(microtec_setup.MicrotecSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        'Microtec\'s own BIOS (Brazil, 286, 1992) with its "Menu de Utilitarios" in '
+        "Portuguese, captured by running the whole ROM in an x86 emulator (POST stops at the "
+        "CMOS error and names F2)"
+    )
+    result["note"] = (
+        "Values are what the two setups showed for an invalid CMOS. The PC is emulated: "
+        "memory, drives and ports are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
+def _olivetti_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(olivetti_setup.OlivettiSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Olivetti's own BIOS (PCS-11, 386SX, 1993) with its Built-in Set-up, one page of "
+        "pictures, captured by running the whole ROM in an x86 emulator (F1 at POST's errors)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: memory, "
+        "drives and the coprocessor are what POST found in the emulator. Images are attached."
     )
     return result
 

@@ -11,12 +11,15 @@ import bios_emu
 import dxp
 import icl_setup
 import insyde_scu_setup
+import microtec_setup
+import olivetti_setup
 import rbsu_setup
 import screen_tools
 import surepath_setup
 import whizpro_setup
 from builders import lha_module
 from minirom import DS0, HALT, OUT, rom, set_vector, store_al
+from minirom import text as shown
 from textscreen import Screen
 
 ICL = bios_emu.ICL_MARK
@@ -211,6 +214,41 @@ def test_a_one_shot_of_timer_0_is_in_service_in_its_handler() -> None:
     emu.max_seconds = 20
     emu.run(0xF000, 0xFFF0)
     assert emu.uc.mem_read(OUT, 2) == b"\x01\x01"
+
+
+# --- three makers' own setups of 1992 and 1993 --------------------------------------------------
+
+
+def test_the_makers_own_bioses_are_told_by_their_texts() -> None:
+    icl = image_of(0x20000, mark=icl_setup.MARK_1992 + b"  " + icl_setup.PROMPT_1992.encode())
+    microtec = image_of(0x10000, mark=microtec_setup.MARK + microtec_setup.MENU.encode())
+    olivetti = image_of(0x20000, mark=olivetti_setup.MARK + olivetti_setup.DIAGNOSTICS)
+    tellers = (icl_setup.is_icl_1992, microtec_setup.is_microtec, olivetti_setup.is_olivetti)
+    for image, right in ((icl, 0), (microtec, 1), (olivetti, 2), (image_of(0x20000), -1)):
+        assert [tell(image) for tell in tellers] == [n == right for n in range(3)]
+
+
+def test_olivettis_keyboard_controller_has_the_switches_and_answers_the_error() -> None:
+    emu = olivetti_setup._Emulator(rom(DS0 + shown(b"Press F1 to continue") + HALT))
+    emu._kbc_command(olivetti_setup.READ_SWITCHES)
+    assert emu.kbc_queue == [olivetti_setup.SWITCHES]
+    emu.kbc_queue = []
+    emu._kbc_command(olivetti_setup.KEYBOARD_ENABLE)
+    assert not emu.kbc_queue  # (no error yet)
+    emu.run(0xF000, 0xFFF0)
+    emu._kbc_command(olivetti_setup.KEYBOARD_ENABLE)
+    assert emu.kbc_queue == olivetti_setup.F1
+    emu.kbc_queue = []
+    emu._kbc_command(olivetti_setup.KEYBOARD_ENABLE)
+    assert not emu.kbc_queue
+
+
+def test_microtecs_keyboard_reports_once_that_it_is_well() -> None:
+    emu = microtec_setup._Emulator(rom(HALT))
+    for expected in ([microtec_setup.TEST_PASSED], []):
+        emu.kbc_queue = []
+        emu._kbc_command(microtec_setup.KEYBOARD_ENABLE)
+        assert emu.kbc_queue == expected
 
 
 # --- images out of diskettes and programs ------------------------------------------------------
