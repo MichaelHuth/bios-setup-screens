@@ -109,6 +109,7 @@ FONT_BLOCKS = [0, 0x4000, 0x8000, 0xC000, 0x2000, 0x6000, 0xA000, 0xE000]  # its
 SHADOW_BASE = 0xC0000
 ALI_P54C = b"PCI/ISA P54C BIOS"  # (Acer: see _ali_pam)
 TIMER_SLICE = 500_000  # instructions between two timer interrupts (with timer_irq)
+_REGISTER = re.compile(r"\be?([abcd])[xlh]\b")  # AL, AH, AX and EAX are one: "a"
 # without timer_irq: slices spent in one loop that only an interrupt can end (_tick_wait) before
 # it gets timer ticks, and the instructions between two of them then
 TICK_WAIT_SLICES, TICK_WAIT_SLICE = 3, 20_000
@@ -1516,6 +1517,9 @@ PORT92_WAIT = bytes.fromhex("e492a88074fa")
 # mapping). F0h <- 31h sets the CPU's multiplier (FEh): the chip resets the CPU once it halts;
 # F1h bit 0 then keeps POST from doing so again
 LOGIC_CHIP_F0 = bytes.fromhex("b005e6f9b0ffe680f4")
+# "mov al,14h / out 23h,al / (call: delay) / mov al,9 / out 23h,al": the key, written to index
+# FFh of 22h/23h, of an unidentified 486 chipset (Acer's 486-v6-bios); its shadow RAM: _key_shadow
+KEY_1409 = re.compile(rb"\xB0\x14\xE6\x23\xE8..\xB0\x09\xE6\x23", re.DOTALL)
 # the ESC's (82374EB) high byte of a DMA channel's count: port -> controller, count register
 ESC_DMA_COUNTS = {0x401 + 2 * i: (0, 1 + 2 * i) for i in range(4)}
 ESC_DMA_COUNTS |= {0x4C6 + 4 * i: (1, 3 + 2 * i) for i in range(3)}
@@ -2336,6 +2340,12 @@ class BiosEmulator:
         # of the ALi model (a1320v15, w1380 and other M6117 boards: 15h written and read
         # until its low bits are clear, for ever while locked)
         self.m6117_unlocked = False
+        # registers of the chipset with KEY_1409. 0Ch: Acer's POST uses no shadow RAM when bits
+        # 7-5 (the revision, it seems) are 0
+        self.key_regs: bytearray | None = None
+        if KEY_1409.search(rom):
+            self.key_regs = bytearray(256)
+            self.key_regs[0x0C] = 0x20
         self.neat = self.not_neat = False  # C&T NEAT shadow RAM on (see _ali_write)
         # UMC UM8498F behind 28h/2Ah, found by its unlock (see _um8498_out): 0 locked, 2 open
         self.um8498_phase, self.um8498_index, self.um8498_regs = 0, 0, bytearray(256)
@@ -4390,7 +4400,31 @@ class BiosEmulator:
         if not self.pci_used:
             self._shadow_change(lambda: setattr(self, "pci_used", True))
 
+    def _key_shadow(self) -> None:
+        """Shadow RAM of the chipset with KEY_1409: registers 08h-0Bh for C0000, D0000, E0000
+        and F0000, bits 0-3 a 16 KB block each, bit 4 read from RAM, bit 5 write to RAM (how
+        POST uses them: 20h, the ROM copied onto itself, then 10h)."""
+        assert self.key_regs is not None
+        pam = bytearray(7)
+        for k in range(12):
+            reg = self.key_regs[8 + k // 4]
+            if reg >> k % 4 & 1:
+                pam[1 + k // 2] |= (reg >> 4 & 3) << (k % 2 * 4)
+        if self.key_regs[0x0B] & 0x0F:  # (POST switches its four blocks together)
+            pam[0] = self.key_regs[0x0B] & 0x30
+        if not self.pam_valid or self.pam_base != 0x100:
+            self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
+        self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), pam))
+        if not self.pci_used:
+            self._shadow_change(lambda: setattr(self, "pci_used", True))
+
     def _ali_write(self, value: int) -> None:
+        if self.key_regs is not None:
+            if self.ali_index != 0xFF:
+                self.key_regs[self.ali_index] = value
+            if 8 <= self.ali_index <= 0x0B:
+                self._key_shadow()
+            return
         if self.scat:
             self.scat_regs[self.ali_index] = value
             if 0x49 <= self.ali_index <= 0x4D:
@@ -6348,6 +6382,8 @@ class BiosEmulator:
             return self.um8498_regs[self.um8498_index]
         if port == 0x23 and self.cpu_cyrix and self.ali_index == 0xFE:
             return 0x1B  # DIR0, the processor's own ID: a Cx486DX2 (18dstn2a looks it up)
+        if port == 0x23 and self.key_regs is not None:
+            return self.key_regs[self.ali_index]
         if port == 0x23 and self.scat:
             if self.ali_index > 0x4F and self.ali_index != 1:
                 return 0xFF
@@ -8040,9 +8076,10 @@ class BiosEmulator:
         self._raise_irq0()
 
     def _tick_wait(self) -> int:
-        """The address of the loop the program is in, if it only looks at memory with interrupts
-        on and IRQ 0 or the clock's IRQ 8 let through ("sti / cmp byte [m],n / je $-7"): a wait
-        for the interrupt's handler (Supermicro 370SSE+; 3388-1 tests both). Else 0."""
+        """The address of the loop the program is in, if it only looks at memory (or a register:
+        486-v6-bios counts ticks in DL) with interrupts on and IRQ 0 or the clock's IRQ 8 let
+        through ("sti / cmp byte [m],n / je $-7"): a wait for the interrupt's handler
+        (Supermicro 370SSE+; 3388-1 tests both). Else 0."""
         uc = self.uc
         if (
             not uc.reg_read(UC_X86_REG_EFLAGS) & 0x200
@@ -8052,19 +8089,26 @@ class BiosEmulator:
         ):
             return 0
         at = pc = self._code_address()
-        looks = False
-        for _ in range(8):  # from here to the jump back, and round to here again
+        looks, in_memory = False, False
+        compared: set[str] = set()
+        written: set[str] = set()
+        for _ in range(28):  # from here to the jump back, and round to here again
             insn = next(self.disasm.disasm(bytes(uc.mem_read(at, 16)), at), None)
             if insn is None:
                 return 0
             name = insn.mnemonic
-            if name in ("cmp", "test") and "[" in insn.op_str:
-                looks = True
+            if name in ("cmp", "test"):
+                looks, in_memory = True, in_memory or "[" in insn.op_str
+                compared.update(_REGISTER.findall(insn.op_str))
+            elif name in ("inc", "mov") and "[" not in insn.op_str:  # (counting meanwhile)
+                written.update(_REGISTER.findall(insn.op_str.split(",")[0]) or "?")
             elif name.startswith("j") and insn.op_str.startswith("0x"):
                 target = int(insn.op_str, 16)
                 if pc - 24 <= target <= at and name != "jcxz":
                     at = target
                     if looks and target <= pc:
+                        if written and (in_memory or "?" in written or written & compared):
+                            return 0
                         return target
                     continue
             elif name not in ("sti", "nop", "pause"):

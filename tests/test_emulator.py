@@ -3356,6 +3356,30 @@ def test_smscs_clock_has_a_second_bank_of_cmos_ram() -> None:
     assert emu._in(emu.uc, 0x71, 1, None) == 0x19
 
 
+def test_the_chipset_with_the_key_14h_09h_shadows_by_16_kb_blocks() -> None:
+    key = bytes.fromhex("b014e623e80000b009e623")
+    emu = bios_emu.BiosEmulator(with_code(0x20000, key))
+    ports(emu, (0x22, 0xFF), (0x23, 0x14), (0x23, 0x09), (0x22, 0x0B), (0x23, 0x2F))
+    assert emu.pci_used and list(emu.pam) == [0x20, 0, 0, 0, 0, 0, 0]
+    ports(emu, (0x22, 0x0B), (0x23, 0x1F), (0x22, 0x08), (0x23, 0x13))
+    assert list(emu.pam) == [0x10, 0x11, 0, 0, 0, 0, 0]
+    assert emu._in(emu.uc, 0x23, 1, None) == 0x13
+
+
+@pytest.mark.parametrize("counts", [b"", b"\x66\x41\x8a\xc2\x90"])  # inc ecx ; mov al,dl ; nop
+def test_a_wait_for_ticks_counted_in_a_register_ends(counts: bytes) -> None:
+    handler = CODE_AT + 0x80
+    loop = b"\x80\xfa\x04\x73" + bytes((len(counts) + 2,)) + counts  # cmp dl,4 ; jae out
+    loop += b"\xeb" + bytes((0x100 - len(loop) - 2,))
+    code = DS0 + b"\xbc\x00\x04" + set_vector(8, handler) + b"\x30\xd2"  # xor dl,dl
+    code += b"\xb0\xfe\xe6\x21\xfb" + loop + b"\x88\x16" + struct.pack("<H", OUT) + HALT
+    code = code.ljust(0x80, b"\x90") + b"\xfe\xc2\xb0\x20\xe6\x20\xcf"  # inc dl ; EOI ; iret
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.max_instructions = 20_000_000
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT, 1) == b"\x04"
+
+
 def test_acers_second_wait_for_its_smi_handler_is_known() -> None:
     emu = smm_board(wait=bios_emu.ACER_SMI_WAITS[1])  # (its flag at 0040:00B1, flashm9c)
     assert emu.smm and emu.smbase == 0x40000 and memory(emu, OUT) == b"\x57"

@@ -1323,3 +1323,17 @@ def test_micro_firmwares_image_ends_in_front_of_the_second_boot_block() -> None:
     raw = program + b"\x55" * 0x90 + main + b"\x66" * 0x80 + main[-0x2000:]
     assert screen_tools._unzipped(raw) == b"\xff" * 0x8000 + main
     assert screen_tools._micro_firmware_image(raw[:-1] + b"\x00") is None
+
+
+def test_acers_first_setup_menu_is_read_from_its_frame() -> None:
+    menu = Screen()
+    rows = ["╒" + "═" * 78 + "╕", "BIOS Setup Utility", "╞" + "═" * 78 + "╡", ""]
+    rows += ["System Configuration Setup", "", "System Security Setup"]
+    rows += ["╞" + "═" * 78 + "╡", "F1  = Help, Esc = Exit", "╘" + "═" * 78 + "╛"]
+    for row, text in enumerate(rows):
+        line = text if len(text) == 80 else "│" + (" " * 25 + text).ljust(78) + "│"
+        for col, ch in enumerate(line.encode("cp437")):
+            menu.put(col, row, ch, 0x1F)
+    assert acer_setup.has_menu(menu.text())
+    assert acer_setup.menu_entries(menu) == ["System Configuration Setup", "System Security Setup"]
+    assert not acer_setup.has_menu("── Setup Utility ──")

@@ -35,6 +35,7 @@ LOAD_DEFAULTS = "Load Setup Default Settings"
 # each entry one page scrolled with PgDn, its title in the frame of row 1
 UTILITY = "Setup Utility"
 LOAD_DEFAULT = "Load Default Settings"
+FIRST_MENU = re.compile(r"╒═+╕ *\n│ +BIOS Setup Utility +│ *\n╞")
 # the prompts for setup and their keys: Acer's own, Fujitsu's boards by Acer (r01-f1f2), Acer's
 # server board dx34r111, IBM's board by Acer (v72en2d, after the errors of a CMOS never set)
 PROMPTS = {
@@ -78,14 +79,23 @@ def page_title(screen: Screen) -> tuple[str, int, int]:
         if m:
             return m.group(1).strip(), int(m.group(2)), MAX_PAGES
         m = re.search(r"│\s*(\S.*?)\s*│", line)
-        if m and m.group(1) != "BIOS Utility":
+        if m and m.group(1) not in ("BIOS Utility", "BIOS Setup Utility"):
             return m.group(1).strip(), 1, 1
     return "", 0, 0
+
+
+def has_menu(text: str) -> bool:
+    """Acer's "BIOS Utility", or its first form in one frame with the title "BIOS Setup Utility"
+    (486-v6-bios of 1992); not the later "Setup Utility" (UTILITY)."""
+    return "BIOS Utility" in text or bool(FIRST_MENU.match(text))
 
 
 def menu_entries(screen: Screen) -> list[str]:
     """The main menu's entries: the lines between the title frame and the help frame."""
     lines = screen.text().split("\n")
+    if FIRST_MENU.match(screen.text()):
+        end = next((i for i, line in enumerate(lines) if i > 2 and "╞" in line), len(lines))
+        return [text for line in lines[3:end] if (text := line.strip("│ "))]
     start = next((i + 1 for i, line in enumerate(lines) if "╘" in line), len(lines))
     out = []
     for line in lines[start:]:
@@ -410,7 +420,7 @@ class AcerSetup:
             else:
                 raise
         self.emu = emu
-        self.utility = UTILITY in screen.text() and "BIOS Utility" not in screen.text()
+        self.utility = UTILITY in screen.text() and not has_menu(screen.text())
         self.boxed = not self.utility and box_title(screen) == BOX_MENU
         if self.boxed:
             screen = self._keys([F5, LEFT, ENTER])  # [Yes] (left of [No]) to the defaults
@@ -493,11 +503,13 @@ class AcerSetup:
             screen = emu.resume()
         utility = UTILITY in screen.text() and "BIOS Utility" not in screen.text()
         if "Press any key to continue" in screen.text() or (
-            (utility or "WARNING" in screen.text()) and "automatically configured" in screen.text()
-        ):  # the errors POST configured, in a box over the menu (hiding half of x5-r01b4's)
+            (utility or "WARNING" in screen.text())
+            and re.search(r"automatically[\s│]+configured", screen.text())
+        ):  # the errors POST configured, in a box over the menu (hiding half of x5-r01b4's;
+            # 486-v6-bios breaks the line there)
             emu.press_keys(SPACE, paced=True)
             screen = emu.resume()
-        if "BIOS Utility" not in screen.text() and UTILITY in screen.text():
+        if not has_menu(screen.text()) and UTILITY in screen.text():
             entries = utility_entries(screen)
             if not entries:
                 raise ValueError(f"the Acer setup did not start (stopped: {emu.stopped_reason})")
@@ -505,7 +517,7 @@ class AcerSetup:
         if box_title(screen) == BOX_MENU and box_entries(screen):
             return emu, screen, [entry for entry, _ in box_entries(screen)]
         entries = menu_entries(screen)
-        if "BIOS Utility" not in screen.text() or not entries:
+        if not has_menu(screen.text()) or not entries:
             raise ValueError(f"the Acer setup did not start (stopped: {emu.stopped_reason})")
         return emu, screen, entries
 
