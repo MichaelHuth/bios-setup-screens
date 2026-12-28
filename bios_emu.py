@@ -576,6 +576,12 @@ SIS_CHIPSETS = {
 
 
 # two SiS host bridges' IDs as in configuration space
+# VIA south bridge's general purpose inputs (PM I/O 48h-4Bh): pulled up, no jumper set. AMI on
+# naraa-108 (VT82C686) reads 49h bit 2 low as its manufacturing mode (no error pause, no setup).
+# Two are low, as those boards must have them: 49h bit 3 (halley32 goes into its recovery when
+# it and 48h bit 2 are high) and 4Ah bit 5 (the VT693 board CBVC105E reads it high as "set the
+# clock generator", does so, resets the board and asks again, forever).
+VIA_GPI = b"\xff\xf7\xdf\xff"
 # The clock generator (SMBus 69h) as a block read gives it: [0] the byte count (0: 8 bytes), then
 # byte 0 on. Byte 6 is the vendor (low nibble 1: ICS), byte 7 the device (28h). MSI's 6398 takes
 # its settings from a table by these two, or by the vendor 8 (Cypress) alone; for an unknown
@@ -6281,10 +6287,7 @@ class BiosEmulator:
             data = bytes(self._ich_gpio_byte(off + i) for i in range(n)) + b"\xff" * (size - n)
             return int.from_bytes(data, "little")
         if (base := self._via_pm_base()) and 0x48 <= port - base < 0x4C:
-            # VIA general purpose inputs (PM I/O 48h-4Bh) low: AMI on the VT693 board
-            # CBVC105E reads 4Ah bit 5 high as "set the clock generator", does so, resets
-            # the board and asks again, forever
-            return 0
+            return int.from_bytes(VIA_GPI[port - base - 0x48 :][:size], "little")
         if port == 0xF3 and self.acc_regs is not None:
             return self.acc_regs[self.acc_index]
         if port == 0x1EF:  # (Award 3.03 on an HT101/102 board stops at POST code 03 on FFh)

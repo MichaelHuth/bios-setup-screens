@@ -2885,6 +2885,18 @@ def test_the_clock_generator_names_its_vendor_and_device() -> None:
     assert data == [0, 0, 0, 0, 0, 0, 0x01, 0x28]  # (byte 6: ICS, byte 7: the device; 6398)
 
 
+def test_a_via_south_bridges_general_purpose_inputs_are_pulled_up() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x1106, 0x0686)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.pci_addr = 0x80000000 | 7 << 11 | 4 << 8 | 0x48
+    emu._pci_write(0xCFC, 2, 0x0801)  # the power management base, 800h
+    assert emu._in(emu.uc, 0x849, 1, None) & 0x04  # (naraa-108: low is manufacturing mode)
+    assert emu._in(emu.uc, 0x84A, 1, None) == 0xDF  # (CBVC105E: bit 5 low)
+    assert emu._in(emu.uc, 0x848, 2, None) & 0x804 == 0x004  # (halley32: both high is recovery)
+    assert emu._in(emu.uc, 0x848, 4, None) == 0xFFDFF7FF
+
+
 def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
     titled = bytearray(rom(HALT))
     titled[0x8000:0x8014] = b"SIMPLE SETUP UTILITY"
