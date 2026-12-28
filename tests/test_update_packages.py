@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+import dellpfs
 import delllz
 import installshield
 import screen_tools
@@ -91,6 +92,46 @@ def test_a_dell_lz_diskette_is_taken_only_whole(monkeypatch: pytest.MonkeyPatch)
     assert delllz.disk_image(b"no such diskette") is None
     monkeypatch.setattr(screen_tools, "_from_disk", lambda img: img[:16])
     assert screen_tools._diskette_program(dell_lz(DISKETTE, disk)) == disk[:16]
+
+
+# --- Dell: PFS containers -----------------------------------------------------------------------
+
+
+def pfs(entries: list[tuple[bytes, bytes]]) -> bytes:
+    body = b""
+    for data, metadata in entries:
+        sizes = struct.pack("<4I", len(data), 3, len(metadata), 5)
+        body += bytes(16) + struct.pack("<I", 1) + bytes(20) + sizes + bytes(16)
+        body += data + b"sig" + metadata + b"msign"
+    return dellpfs.PFS + struct.pack("<II", 1, len(body)) + body
+
+
+def section(container: bytes) -> bytes:
+    mark = b"\xaa\xee\xaa\x76\x1b\xec\xbb\x20\xf1\xe6\x51"
+    return bytes(4) + mark + b"\x99" + zlib.compress(container)
+
+
+def chunk(address: int, data: bytes) -> tuple[bytes, bytes]:
+    return bytes(dellpfs.CHUNK_HEADER) + data, struct.pack("<Q", address).ljust(25, b"\0")
+
+
+def test_a_pfs_containers_chunks_go_to_their_addresses() -> None:
+    top = 1 << 32
+    low, high = b"\x11" * 0x10000, rom(HALT)
+    bios = pfs([chunk(top - 0x10000, high), chunk(top - 0x180000, low)])
+    raw = b"MZ program" + section(b"something else") + section(pfs([(b"notes", b""), (bios, b"")]))
+    image = dellpfs.image(raw)
+    assert image is not None and len(image) == 0x200000
+    assert image[0x80000:0x90000] == low and image[-0x10000:] == high
+    assert image[:0x80000] == b"\xff" * 0x80000
+    assert screen_tools._unzipped(raw) == image
+
+
+def test_a_pfs_container_without_chunks_gives_its_firmware_volumes() -> None:
+    whole = b"_FVH".rjust(44, b"\0").ljust(0x100000, b"\xff")
+    assert dellpfs.image(section(pfs([(b"notes", b""), (whole, b"")]))) == whole
+    assert dellpfs.image(section(pfs([(b"notes", b"")]))) is None
+    assert dellpfs.image(b"no container") is None
 
 
 # --- InstallShield 5 and 6 ----------------------------------------------------------------------

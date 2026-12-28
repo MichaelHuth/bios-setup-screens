@@ -72,6 +72,7 @@ import texasmicro_setup
 import lzh
 import lzexe
 import delllz
+import dellpfs
 import inno
 import installshield
 import dxp
@@ -1208,6 +1209,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             "probably fetched an error or info page instead of the file"
         )
     if not program and (image := _snipac(raw)) is not None:  # (Fujitsu-Siemens .OCF)
+        return image
+    if program and (image := dellpfs.image(raw)) is not None:  # (Dell's UEFI updates)
         return image
     # (a ZIP may start with "PK00", a spanning marker before the first entry: ASRock 775i65PE-M)
     if raw.startswith((b"PK\x03\x04", b"PK00PK\x03\x04")) or (
