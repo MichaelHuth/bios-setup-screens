@@ -1308,6 +1308,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
         return image
     if program and (image := _biofile_image(raw)) is not None:
         return image
+    if program and (image := _micro_firmware_image(raw)) is not None:
+        return image
     if program and (image := _dell_update(raw)) is not None:
         return image
     if program and (image := _diskette_program(raw)) is not None:
@@ -1581,6 +1583,23 @@ def _biofile_image(raw: bytes) -> bytes | None:
         if INTEL_PART.search(m[1].decode()):
             parts.append(raw[m.start() + 32 : m.start() + 32 + size])
     return _intel_bio(parts) if parts else None
+
+
+def _micro_firmware_image(raw: bytes) -> bytes | None:
+    """The image in Micro Firmware's PhoenixBIOS upgrades (INSTALL.EXE, 1998), or None: behind
+    the program a header of 90h bytes and the BIOS without its empty start, then a header of
+    80h bytes and the boot block, the BIOS's last 8 KB, once more."""
+    pages, last = int.from_bytes(raw[4:6], "little"), int.from_bytes(raw[2:4], "little")
+    start = pages * 0x200 - (0x200 - last if last else 0) + 0x90
+    main = raw[start:-0x2080]
+    if (
+        not 0x10000 <= len(main) <= 0x20000
+        or len(main) % 0x1000
+        or main[-0x2000:] != raw[-0x2000:]
+        or not _reset_vector(main[-0x10000:])
+    ):
+        return None
+    return main.rjust(0x20000, b"\xff")
 
 
 def _dell_update(raw: bytes) -> bytes | None:

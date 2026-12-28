@@ -1506,6 +1506,9 @@ ATTRIBUTE_RAM = bytes.fromhex("BA0D0C86C8EE86C867880B")
 # ALR's Evolution IV (EISA, its own chipset at 0C00h-0C4Fh): register 0C30h bit 0 opens A20,
 # "mov dx,0C30h / in al,dx / or al,1 / out dx,al"
 ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
+# Phoenix's access to a register of a VLSI VL82C48x: "out FBh,al / out ECh,al / xchg al,ah /
+# in al,EDh / xchg al,ah / out F9h,al" (FBh opens and F9h closes the registers)
+VL48X_ACCESS = bytes.fromhex("E6FBE6EC86E0E4ED86E0E6F9")
 # "mov ax,E000h / mov es,ax / mov ds,ax / xor di,di / xor si,si / mov cx,8000h / rep movsw": POST
 # copies E0000 onto itself into the shadow RAM (VLSI's 486 chips, CompuAdd LP486MS)
 E000_COPY = bytes.fromhex("B800E08EC08ED833FF33F6B90080F3A5")
@@ -1910,6 +1913,10 @@ class BiosEmulator:
         self.vl82c480 = b"82C480" in rom
         if self.vl82c480:
             self.ec_regs[0x19] = 0
+        self.vl48x_shadow = VL48X_ACCESS in full_rom
+        if self.vl48x_shadow:  # (values after a reset as in 86Box's vl82c480.c)
+            self.ec_regs = dict.fromkeys((*range(0x01, 0x1A), *range(0x20, 0x25)), 0)
+            self.ec_regs |= {0x00: 0x90, 0x01: 0xFF, 0x02: 0x8A, 0x03: 0x88, 0x06: 0x1B, 0x08: 0x38}
         # VLSI SCAMP: the memory configuration (register 3 bits 0-3), as POST sizes the banks
         self.scamp, self.scamp_mode = SCAMP_BANKS in rom, 0
         # I/O bases taken from configuration registers, looked up on every port access: kept
@@ -4379,6 +4386,25 @@ class BiosEmulator:
 
         self._shadow_change(shadow_on)
 
+    def _vl48x_shadow(self) -> None:
+        """VLSI VL82C48x shadow RAM (as in 86Box's vl82c480.c): registers 0Fh to 12h are the
+        64 KB from C0000, D0000, E0000 and F0000, two bits for each 16 KB, bit 0 writes and
+        bit 1 reads the RAM. F0000 is one piece here."""
+
+        def bits(pair: int) -> int:  # (PAM order: bit 0 reads, bit 1 writes)
+            return (pair >> 1 & 1) | (pair & 1) << 1
+
+        blocks = [bits(self.ec_regs[0x0F + b // 4] >> 2 * (b % 4)) for b in range(16)]
+        pam = [(blocks[12] & blocks[13] & blocks[14] & blocks[15]) << 4] + [0] * 6
+        for b in range(12):
+            pam[1 + b // 2] |= blocks[b] << 4 * (b & 1)
+
+        def shadow_on() -> None:
+            self.pam[0:7] = pam
+            self.pci_used = True
+
+        self._shadow_change(shadow_on)
+
     def _via_shadow(self) -> None:
         """VIA VT82C496G and VT82C570M shadow RAM (Teknor PCI-935; the registers as in Ralf
         Brown's port list): 30h is C0000-CFFFF and 31h
@@ -6718,6 +6744,17 @@ class BiosEmulator:
         if port == 0xEC and size == 1:
             self.ec_index, self.ec_seen = value & 0xFF, True
             return
+        if port == 0xED and size == 1 and self.ec_index == 0x19 and self.vl82c480:
+            # cache size 111b: the cache's data RAM in place of the DRAM, for POST to size it
+            # (Quadtel at F000:8435, which clears it then) - there is none on this board
+            self.ec_regs[0x19] = value & 0xFF
+            self._dram_row0(value & 7 != 7)
+        if port == 0xED and size == 1 and self.vl48x_shadow:
+            if self.ec_index in self.ec_regs and self.ec_index:
+                self.ec_regs[self.ec_index] = value & 0xFF
+                if 0x0F <= self.ec_index <= 0x12:
+                    self._vl48x_shadow()
+            return
         if port == 0xED and self.ec_index == 0x11:
             self.ec_index = None
             self._e000_rom(value & 0xFF)
@@ -6725,11 +6762,6 @@ class BiosEmulator:
         if port == 0xED and size == 1 and self.ec_index == 3 and self.scamp:
             self.scamp_mode = value & 0x0F
             self._dram_row0(self.scamp_mode not in (0x0A, 0x0B))  # (only banks 2 and 3: empty)
-        if port == 0xED and size == 1 and self.ec_index == 0x19 and self.vl82c480:
-            # cache size 111b: the cache's data RAM in place of the DRAM, for POST to size it
-            # (Quadtel at F000:8435, which clears it then) - there is none on this board
-            self.ec_regs[0x19] = value & 0xFF
-            self._dram_row0(value & 7 != 7)
         if port == 0xED and size == 1 and self.ec_index == 4:
             self.ec_regs[self.ec_index] = value & 0xFF
         if self.sio_bridge is not None and size > 1 and self._sio_timer_port(port):

@@ -1313,3 +1313,13 @@ def test_dells_image_with_packed_texts_ends_in_front_of_dells_trailer(
     monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
     monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
     assert screen_tools._dell_lzexe_image(b"") == image
+
+
+def test_micro_firmwares_image_ends_in_front_of_the_second_boot_block() -> None:
+    main = bytearray(b"\x90" * 0x18000)
+    main[-0x2000:] = bytes(range(256)) * 0x20
+    main[-16:] = b"\xea\x5b\xe0\x00\xf003/20/98\x00\xfc\x9b"
+    program = b"MZ\xe0\x01\x02\x00".ljust(0x3E0, b"\x01")
+    raw = program + b"\x55" * 0x90 + main + b"\x66" * 0x80 + main[-0x2000:]
+    assert screen_tools._unzipped(raw) == b"\xff" * 0x8000 + main
+    assert screen_tools._micro_firmware_image(raw[:-1] + b"\x00") is None

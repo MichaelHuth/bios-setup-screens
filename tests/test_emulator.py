@@ -2994,3 +2994,20 @@ def test_a_winbios_starts_again_with_a_valid_cmos(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(ValueError, match="POST did not finish"):
         winbios_setup.WinBios(bytes(image))
     assert tried[0] == ami_setup.bad_cmos() and tried[-1] == ami_setup.default_cmos()
+
+
+def test_the_vl82c48xs_registers_show_the_shadow_ram() -> None:
+    rom = bytearray(b"\x11" * 0x20000)
+    rom[0x100 : 0x100 + len(bios_emu.VL48X_ACCESS)] = bios_emu.VL48X_ACCESS
+
+    def out(index: int, value: int) -> bytes:
+        return bytes([0xB0, index, 0xE6, 0xEC, 0xB0, value, 0xE6, 0xED])
+
+    # E0000 written and read, D0000 only written; then the register reads back
+    code = out(0x11, 0xFF) + out(0x10, 0x55) + b"\xb8\x00\xe0\x8e\xd8\xc6\x06\x00\x00\x5a"
+    code += b"\xa0\x00\x00\x88\xc3\xb8\x00\xd0\x8e\xd8\xc6\x06\x00\x00\x5b\xe4\xed\x88\xc7\xf4"
+    rom[0x10000 : 0x10000 + len(code)] = code
+    emu = bios_emu.BiosEmulator(bytes(rom))
+    emu.run(0xF000, 0)
+    assert emu.uc.reg_read(bios_emu.UC_X86_REG_BX) == 0x555A
+    assert emu._reads_ram(8) and not emu._reads_ram(4)
