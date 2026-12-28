@@ -177,8 +177,8 @@ INTEL_PCI = {
 # for messages about boards whose POST cannot run here
 EMULATED = (
     "only Intel chipsets are: 430FX/HX/VX/TX, 440FX/BX, 810, 845, 865 and 875 with "
-    "PIIX or ICH south bridges, the SiS 5597 and 85C496, the ALi M1489, M6117 and Aladdin IV, V "
-    "and Pro II, the UMC "
+    "PIIX or ICH south bridges, the SiS 5511, 5597 and 85C496, the ALi M1217, M1489, M6117 and "
+    "Aladdin IV, V and Pro II, the UMC "
     "8881/8886, and VIA chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south "
     "bridge, loosely)"
 )
@@ -570,12 +570,14 @@ def _spd(mb: int, pc133: bool = False) -> bytes:
 # answers as device 5 (IDSEL AD16)
 SIS_CHIPSETS = {
     0x5597: [(0, 0, 0x5597, 0x060000), (1, 0, 0x0008, 0x060100), (1, 1, 0x5513, 0x010180)],
+    0x5511: [(0, 0, 0x5511, 0x060000), (1, 0, 0x0008, 0x060100), (1, 1, 0x5513, 0x01018A)],
     0x0496: [(5, 0, 0x0496, 0x060000)],
 }
 
 
 # two SiS host bridges' IDs as in configuration space
 SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
+SIS_5511, SIS_5597 = b"\x39\x10\x11\x55", b"\x39\x10\x97\x55"
 
 
 # UMC 486 chipset (UM8881F host bridge, UM8886 ISA bridge): device, function, ID, class.
@@ -2432,7 +2434,7 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
-        if self.pci_devices.get((0, 0), b"")[0:4] in (b"\x39\x10\x97\x55", SIS_630):
+        if self.pci_devices.get((0, 0), b"")[0:4] in (SIS_5511, SIS_5597, SIS_630):
             # SiS 5597: its shadow registers are 70h-76h (see _pci_write), 59h-5Fh are others
             # (a 530's POST writes 40h to 5Ch, which looked like no Intel PAM: all plain RAM);
             # the 630's are 70h-73h
@@ -3919,12 +3921,14 @@ class BiosEmulator:
                 pam = [fields[12] << 4] + [fields[b] | fields[b + 1] << 4 for b in range(0, 12, 2)]
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
             return
-        if host is not None and host[0:4] == b"\x39\x10\x97\x55":
-            if reg <= 0x76 and 0x70 < reg + size and self.pam_valid:  # SiS 5597 (as 5571)
-                # 70h-75h: C0000-EFFFF, one register per 32 KB; per 16 KB half a read bit
+        if host is not None and host[0:4] in (SIS_5511, SIS_5597):
+            base = 0x80 if host[0:4] == SIS_5511 else 0x70
+            if reg <= base + 6 and base < reg + size and self.pam_valid:  # SiS 5597 (as 5571)
+                # 70h-75h (5511: 80h-85h, 86h; as in 86Box's sis_5511_h2p.c):
+                # C0000-EFFFF, one register per 32 KB; per 16 KB half a read bit
                 # (80h lower, 08h upper: from RAM) and a write bit (20h, 02h: to RAM); 76h:
                 # F0000-FFFFF, bit 7 read, bit 5 write. (POST sets A0h, copies, then 80h.)
-                regs = host[0x70:0x77]
+                regs = host[base : base + 7]
 
                 def sis_bits(byte: int) -> int:  # read (80h) and write (20h) as PAM bits 0 and 1
                     return (1 if byte & 0x80 else 0) | (2 if byte & 0x20 else 0)
@@ -7204,10 +7208,13 @@ class BiosEmulator:
             0xD0: [0xDD | (2 if self.a20_kbc else 0)],
             0xE0: [0x00],
             0xCA: [self.kbc_mode],
-            # AMI: set / clear an output pin (a speed switch), answered with a byte that
-            # PNTHI-07's WinBIOS 95 waits for and ignores
+            # AMI: set / clear an output pin (a speed switch, on AIO45 one around the accesses
+            # to the flash chip), answered with a byte that PNTHI-07's WinBIOS 95 and AIO45's
+            # POST wait for and ignore
             0xC4: [0x00],
+            0xC5: [0x00],
             0xCC: [0x00],
+            0xCD: [0x00],
             0xD5: [0x41],  # (AST's controller: POST beeps its fatal code without it)
             # Tulip's Phoenix (cat28f010) asks its controller with 80h / 96h and waits for a
             # byte: 80h bit 7 clear, nothing to set up (with 97h/9Ah); 96h bit 7 set, no

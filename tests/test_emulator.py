@@ -11,6 +11,7 @@ import types
 import pytest
 import unicorn
 
+import ami_easy_setup
 import ami_hiflex_setup
 import ami_setup
 import bios_emu
@@ -2847,3 +2848,25 @@ def test_page_titles_between_rows_of_asterisks() -> None:
     assert title and title.group(1) == "Advanced CMOS setup"
     title = phoenix_old_setup.TITLE.search("   ** Standard System Parameters **   ")
     assert title and title.group(1) == "Standard System Parameters"
+
+
+def test_a_sis_5511_has_its_shadow_registers_at_80h_to_86h() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x1039, 0x5511)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    ids = {at: struct.unpack_from("<H", cfg, 2)[0] for at, cfg in emu.pci_devices.items()}
+    assert ids == {(0, 0): 0x5511, (1, 0): 0x0008, (1, 1): 0x5513}
+    write_config(emu, 0x76, 0x80)  # (a DRAM bank's size here)
+    assert emu.pam[0] == 0x00
+    write_config(emu, 0x86, 0xA0)  # F0000-FFFFF read from and written to the RAM
+    write_config(emu, 0x84, 0xAA)  # E0000-E7FFF too
+    assert emu.pam_valid and emu.pam[0] == 0x30 and emu.pam[5] == 0x33
+    assert "SiS 5511" in bios_emu.EMULATED
+
+
+def test_a_keyboard_controllers_pin_commands_are_answered() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    for command in (0xC4, 0xC5, 0xCC, 0xCD):  # (C5h / CDh: aio45, around its flash chip)
+        emu.kbc_queue = []
+        emu._kbc_command(command)
+        assert emu.kbc_queue == [0x00]
