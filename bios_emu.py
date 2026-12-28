@@ -209,6 +209,9 @@ STRAPS = {
     # its table wrote it 0 with mask F0h, a read-only status there)
     0x0009: {0x90: (0x0F, 0x01)},
     0x4409: {0xE8: (0xFF, 0x40)},
+    # (KM400, also sold as KM266 Pro, F6h, the chip's revision: k7vm3's boot block halts with
+    # code A0h below 80h)
+    0x3205: {0xF6: (0xFF, 0x80)},
 }  # (VX855 D0F4 E8h: Wyse Cx0's TrustedCore sets up its
 # memory pool only above 30h; meaning unknown)
 # bits that start an action and read 0 once it is done (845: 57h bit 1 starts the buffer

@@ -2909,6 +2909,15 @@ def test_an_athlons_top_mem_reads_as_the_end_of_memory() -> None:
     assert memory(emu, OUT, 4) == struct.pack("<I", 32 << 20)
 
 
+def test_a_km400s_revision_register_holds_80h() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8008] = struct.pack("<HHHH", 0x1106, 0x3205, 0x1106, 0x3177)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert bytes(emu.pci_devices[(0, 0)][0:4]) == b"\x06\x11\x05\x32"
+    write_config(emu, 0xF6, 0x00)  # (read-only)
+    assert emu.pci_devices[(0, 0)][0xF6] == 0x80
+
+
 def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
     titled = bytearray(rom(HALT))
     titled[0x8000:0x8014] = b"SIMPLE SETUP UTILITY"
