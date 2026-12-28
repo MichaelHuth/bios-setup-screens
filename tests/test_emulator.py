@@ -2872,6 +2872,19 @@ def test_a_keyboard_controllers_pin_commands_are_answered() -> None:
         assert emu.kbc_queue == [0x00]
 
 
+def test_the_clock_generator_names_its_vendor_and_device() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    emu.smbus_base = 0x400
+    emu._smbus_write(4, 0xD3)  # a block read, byte by byte
+    emu._smbus_write(2, 0x54)
+    assert emu.smbus[5] == 8
+    data = [emu.smbus[7]]
+    for _ in range(7):
+        emu._smbus_write(0, 0x80)  # (BYTE_DONE cleared: the next one)
+        data.append(emu.smbus[7])
+    assert data == [0, 0, 0, 0, 0, 0, 0x01, 0x28]  # (byte 6: ICS, byte 7: the device; 6398)
+
+
 def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
     titled = bytearray(rom(HALT))
     titled[0x8000:0x8014] = b"SIMPLE SETUP UTILITY"

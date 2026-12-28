@@ -576,6 +576,11 @@ SIS_CHIPSETS = {
 
 
 # two SiS host bridges' IDs as in configuration space
+# The clock generator (SMBus 69h) as a block read gives it: [0] the byte count (0: 8 bytes), then
+# byte 0 on. Byte 6 is the vendor (low nibble 1: ICS), byte 7 the device (28h). MSI's 6398 takes
+# its settings from a table by these two, or by the vendor 8 (Cypress) alone; for an unknown
+# chip it reads behind the end of that table and overwrites its own code.
+CLOCK_CHIP = bytes(7) + b"\x01\x28" + bytes(247)
 SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
 SIS_5511, SIS_5597 = b"\x39\x10\x11\x55", b"\x39\x10\x97\x55"
 
@@ -5605,7 +5610,7 @@ class BiosEmulator:
             # (MSI's 850 boards 50h and 52h, others 50h and 51h)
             self.spd.setdefault(address, self.rdram.spd())
         if address == 0x69 and address not in self.smbus_devices:
-            self.smbus_devices[address] = bytearray(256)  # the clock generator, always there
+            self.smbus_devices[address] = bytearray(CLOCK_CHIP)  # always there
         eeprom = self.spd.get(address, self.smbus_devices.get(address))
         if (
             eeprom is None
