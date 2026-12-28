@@ -1244,6 +1244,16 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
             if not images and caps:  # (before the programs beside it: ASUS H81M-K's
                 # BIOSRenamer.exe gave a 64 KB PE section as the image)
                 return _capsule_body(archive.read(max(caps, key=lambda i: i.file_size)))
+            # Dell's .HDR, before the programs beside it (the PowerEdge 2500's package: 128 KB of
+            # one of them ended like a ROM)
+            for header in [i for i in archive.infolist() if i.filename.upper().endswith(".HDR")] * (
+                not images
+            ):
+                if header.file_size > 4 * MAX_ROM:
+                    continue
+                data = archive.read(header)
+                if data.startswith(b"$RBU") and (image := _trimmed(data)) is not None:
+                    return image
             if not images and nested:
                 for inner in sorted(archive.infolist(), key=lambda i: -i.file_size):
                     if inner.file_size > MAX_ROM:

@@ -245,6 +245,7 @@ SELF_CLEARING = {
     0x84C5: dict.fromkeys((0xC2, 0xC3, 0xC6, 0xC7), 0xFF),  # (450GX: errors, cleared by a 1)
     0x84C4: dict.fromkeys((0x71, 0xC4, 0xC5, 0xC6, 0xC7), 0xFF),
     0x0009: {0x7B: 0x08},  # (ServerWorks CNB20LE: polled after writing 01h/0Ah, der4231)
+    0x0008: {0x7B: 0x08},  # (and the CNB20HE after 1Ah, PowerEdge 2500)
 }  # (AMD-751: 5Ah bit 7 starts
 # the SDRAM mode register set)
 # revision IDs of the steppings that were sold (some BIOSes stop on earlier ones; else 1)
@@ -1002,6 +1003,14 @@ def _aladdin_host(rom: bytes, devices: dict[tuple[int, int], bytearray]) -> int 
     return None
 
 
+def registered_sdram_spd(mb: int) -> bytes:
+    """SPD EEPROM of a registered PC133 DIMM with ECC, as server boards take them."""
+    spd = bytearray(_spd(mb, pc133=True))
+    spd[6], spd[11], spd[21] = 72, 0x02, 0x1F  # 72 bits, ECC, registered with a PLL
+    spd[63] = sum(spd[:63]) & 0xFF
+    return bytes(spd)
+
+
 def _dimm_spd(host_id: int, ram_mb: int) -> bytes:
     """The SPD EEPROM of the DIMM that a board with this host takes."""
     if host_id == 0x0017:
@@ -1618,6 +1627,12 @@ RAM_TEST_PATCH = RAM_TEST.replace(b"\x0f\xb7\xcb", b"\x0f\xb6\xcf")
 # "push cx / xor cx,cx / loop $ / pop cx / ret": a delay of 65536 rounds, four of them for each
 # byte on AMI MegaPlex's I2C bus (its health monitor); left out
 LONG_DELAY = bytes.fromhex("5133C9E2FE59C3")
+# "mov cx,[00EAh] / xchg bx,bx (3x) / nop / loop $ / pop cx / pop ds / ret": the delay of 0.1 ms on
+# the PowerEdge 2500, with the count that POST has measured against the timer; its waits (0.5 s
+# before and after the keyboard's reset, 1 s for the disks) took three minutes here; left out
+DELL_DELAY = bytes.fromhex("8B0EEA0087DB87DB87DB90E2FE591FC3")
+# "rep stosd es:[edi]" in 16-bit code: how a PowerEdge clears its RAM (see _finish_clear)
+CLEAR_RAM = bytes.fromhex("F36667AB")
 # "in al,42h / in al,42h / cmp al,ah / je / mov ah,al / loop": how long PhoenixBIOS's error beep
 # sounds, 24000 changes of the counter's high byte (half a minute here); cut short
 BEEP_WAIT = bytes.fromhex("E442E44238E074F88AE0E2F4")
@@ -4071,6 +4086,7 @@ class BiosEmulator:
             return
         if self.serverworks and (self.pci_addr & 0x80FFFFFC) == 0x80000070 and port == 0xCFF:
             self._serverworks_shadow(value & 0xFF)
+        if self.serverworks:  # (59h-5Fh are something else there: PowerEdge 2500 writes 58h)
             return
         if self.far_host and (self.pci_addr & 0x80FFFF00) == self.far_host and cfg is not None:
             if reg <= 0x5F and 0x58 < reg + size:
@@ -4922,6 +4938,27 @@ class BiosEmulator:
                 if value != values[reg]:
                     uc.reg_write(reg, value)
         _flush_tb(uc)
+
+    def _finish_clear(self, at: int) -> None:
+        """The rest of a "rep stosd" that clears RAM above 1 MB, done at once: Unicorn runs it
+        dword by dword (half a minute for 64 MB). Protected mode only: the segment's base is
+        that of its descriptor."""
+        uc = self.uc
+        if uc.mem_read(at, len(CLEAR_RAM)) != CLEAR_RAM or not uc.reg_read(UC_X86_REG_CR0) & 1:
+            return
+        _, table, limit, _ = uc.reg_read(UC_X86_REG_GDTR)
+        selector = uc.reg_read(UC_X86_REG_ES) & 0xFFFC
+        if not 0 < selector < limit or uc.reg_read(UC_X86_REG_EFLAGS) & 0x400:
+            return
+        entry = uc.mem_read(table + selector, 8)
+        edi, ecx = uc.reg_read(UC_X86_REG_EDI), uc.reg_read(UC_X86_REG_ECX)
+        start = int.from_bytes(entry[2:5] + entry[7:8], "little") + edi
+        count = min(ecx, (self.ram_top - start) // 4)
+        if start < 0x110000 or count <= 0:
+            return
+        uc.mem_write(start, struct.pack("<I", uc.reg_read(UC_X86_REG_EAX)) * count)
+        uc.reg_write(UC_X86_REG_EDI, edi + 4 * count)
+        uc.reg_write(UC_X86_REG_ECX, ecx - count)
 
     def _swap_smram(self) -> None:
         """The other side of A0000-BFFFF comes into view: the SMRAM or the video memory."""
@@ -8423,6 +8460,11 @@ class BiosEmulator:
                 if 3 <= at < 0xA0000 and uc.mem_read(at - 3, len(LONG_DELAY)) == LONG_DELAY:
                     uc.mem_write(at, b"\x90\x90")
                     _flush_tb(uc)
+                if self.dell_server:
+                    if uc.mem_read(at - 11, len(DELL_DELAY)) == DELL_DELAY:
+                        uc.mem_write(at, b"\x90\x90")
+                        _flush_tb(uc)
+                    self._finish_clear(at)
                 around = bytes(uc.mem_read(max(at - len(BEEP_WAIT) + 1, 0), 2 * len(BEEP_WAIT)))
                 if BEEP_WAIT in around and uc.reg_read(UC_X86_REG_CX) > 1:
                     uc.reg_write(UC_X86_REG_CX, 1)

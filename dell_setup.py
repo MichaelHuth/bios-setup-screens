@@ -25,6 +25,7 @@ import bios_emu
 import dell_server
 from textscreen import Screen
 
+SPACE = [0x39, 0xB9]
 F2 = [0x3C, 0xBC]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 ENTER = [0x1C, 0x9C]
@@ -164,7 +165,10 @@ class DellSetup:
         emu.io_reads[0xC50] = 0x00  # the chipset heat sink is fitted (OptiPlex GX270)
         emu.max_seconds = 150
         screen = emu.run(0xF000, 0xFFF0)
-        emu.press_keys(F2)
+        if server is None:
+            emu.press_keys(F2)
+        else:  # (Space skips the rest of the memory test, a minute or more)
+            emu.press_keys(F2 + SPACE, paced=True)
         for _ in range(40):
             if emu.stopped_reason not in WAITING or IN_SETUP in screen.text():
                 break

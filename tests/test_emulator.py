@@ -3,10 +3,12 @@ through the 8042 and an INT 09h handler, CMOS, the timer, resets and the run lim
 
 from __future__ import annotations
 
+import io
 import re
 import struct
 import time
 import types
+import zipfile
 
 import pytest
 import unicorn
@@ -1759,6 +1761,21 @@ def test_a_dell_rbu_image_loses_its_header_and_trailer() -> None:
     assert screen_tools._trimmed(data) == bytes(image)
     # (without the signature only a whole header or a whole trailer is cut)
     assert screen_tools._trimmed(b"XXXX" + data[4:]) is None
+
+
+def test_a_dell_rbu_image_comes_before_the_programs_beside_it() -> None:
+    def rom_part(fill: int) -> bytes:
+        image = bytearray(bytes((fill,)) * 0x10000)
+        image[-16] = 0xEA
+        return bytes(image)
+
+    inner, package = io.BytesIO(), io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as archive:
+        archive.writestr("part.bin", rom_part(1))
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("setup.zip", inner.getvalue())
+        archive.writestr("BIOS.HDR", b"$RBU" + bytes(0x50) + rom_part(2) + bytes(8))
+    assert screen_tools._unzipped(package.getvalue()) == rom_part(2)
 
 
 def test_an_alis_m1429_shadow_ram_has_its_own_registers() -> None:
