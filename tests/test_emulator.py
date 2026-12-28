@@ -3023,3 +3023,64 @@ def test_an_optis_registers_are_reached_with_a15_set() -> None:
     emu.run(0xF000, 0)
     assert emu.opti_regs[0x26] == 0x11 and emu._reads_ram(0)
     assert emu.uc.reg_read(bios_emu.UC_X86_REG_EBX) & 0xFF == 0x11
+
+
+def test_a_supercore_host_sizes_and_shadows_the_memory() -> None:
+    rom = bytearray(b"\x11" * 0x20000)
+    at = 0x100
+    for part in bios_emu.SUPERCORE_ACCESS:
+        rom[at : at + len(part)] = part
+        at += 0x40
+    emu = bios_emu.BiosEmulator(bytes(rom), ram_mb=4)
+    assert emu.pci_devices[(0, 0)][:4] == b"\x04\x10\x05\x00"
+
+    def write(reg: int, size: int, value: int) -> None:
+        emu.pci_addr = 0x80000000 | reg & 0xFC
+        emu._pci_write(0xCFC + (reg & 3), size, value)
+
+    write(0x5C, 1, 0x01)
+    write(0x58, 2, 0x3333)  # bank 0 as 128 MB: the 4 MB are seen again in it
+    assert emu.row_aliased == 128 << 20 and emu.dram_saved is None
+    write(0x58, 2, 0x3330)
+    assert emu.row_aliased == 0
+    write(0x5C, 1, 0x02)  # bank 1 alone: empty
+    assert emu.dram_saved is not None
+    write(0x68, 2, 0xAAFF)  # E0000 read and written in the RAM, F0000 only read
+    assert emu.pam[5:7] == [0x33, 0x33] and emu.pam[0] == 0x10
+    emu.pci_addr = 0x8000005C
+    assert emu._in(emu.uc, 0xCFC, 1, None) == 0x02  # (not Intel's PAM registers there)
+
+
+def test_a_vectras_port_98h_shows_the_banks_of_its_flash() -> None:
+    rom = bytearray(b"".join(bytes([n]) * 0x10000 for n in range(4)))
+    rom[0x3F000 : 0x3F000 + len(bios_emu.VECTRA_BANKS)] = bios_emu.VECTRA_BANKS
+    rom[0x30000:0x30005] = b"\xb0\x82\xe6\x98\xf4"
+    emu = bios_emu.BiosEmulator(bytes(rom))
+    emu.run(0xF000, 0)
+    assert emu.uc.mem_read(0xFFFF0100, 1) == b"\x01"  # (82h: A17 turned over)
+    assert emu.uc.mem_read(0xFFFC0100, 1) == b"\x02"
+
+
+def test_hps_setup_starts_behind_its_note() -> None:
+    title = "HP VECTRA PC      Setup D.08.005                F1=Help On/Off\n"
+    assert not phoenix_old_setup.in_setup(title + "Press <Enter> to continue.")
+    assert phoenix_old_setup.in_setup(title + "  Memory Cache . . . . Off")
+    assert not phoenix_old_setup.in_setup("HP VECTRA PC\n <Continue=F1> <Setup=F2>")
+
+
+def test_hps_setup_page_is_read_to_its_last_entry() -> None:
+    class Page:
+        def __init__(self, *lines: str) -> None:
+            self.lines = ("HP VECTRA PC   Setup D.08.005",) + lines
+
+        def text(self) -> str:
+            return "\n".join(self.lines)
+
+    pages = [Page(" A . . 1", " B . . 2"), Page(" B . . 2", " C . . 3"), Page(" C . . 3")]
+    old = object.__new__(phoenix_old_setup.PhoenixOld)
+    old.main = pages[0]  # type: ignore[assignment]
+    old.capture = lambda n, key=None: (pages[min(n, 2)], "")  # type: ignore
+    assert [title for title, _, _ in old.screens()] == [
+        "HP Vectra PC Setup",
+        "HP Vectra PC Setup (2)",
+    ]

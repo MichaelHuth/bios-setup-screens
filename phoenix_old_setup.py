@@ -56,6 +56,10 @@ ALT_N = [0x38, 0x31, 0xB1, 0xB8]
 # them, in a ring (Num Lock is on: the other one types a 9)
 SNI_PAGE = re.compile(r"(?m)^ *CMOS Setup *\n *(\S.*?) *$")
 GREY_PGUP = [0xE0, 0x49, 0xE0, 0xC9]
+# Hewlett-Packard's own (Vectra VL series 3): "HP VECTRA PC      Setup D.08.005", one long page
+# that PgDn scrolls; a note of what it corrected comes first
+HP_SETUP = re.compile(r"HP VECTRA .*\bSetup [A-Z]\.[\d.]+")
+HP_NOTE = "Press <Enter> to continue"
 # a setup page that names itself on a line of its own ("COMMODORE SETUP UTILITY") or in a
 # box next to its values ("D386WB Configuration Utility"); a POST prompt does neither
 TITLE_LINE = re.compile(
@@ -160,6 +164,7 @@ def in_setup(text: str) -> bool:
         or bool(BOX_TITLE.search(text))
         or bool(XT_SETUP.search(text))
         or AUTO_SETUP in text
+        or (bool(HP_SETUP.search(text)) and HP_NOTE not in text)
     )
 
 
@@ -254,6 +259,10 @@ class PhoenixOld:
                         continue
                     if in_setup(text) or emu.stopped_reason not in WAITING:
                         break
+                    if HP_SETUP.search(text):
+                        emu.press_keys(ENTER, paced=True)
+                        screen = emu.resume()
+                        continue
                     if "any key" in text.lower():  # the corrected errors (ALR: no word of
                         # setup on that page)
                         emu.press_keys(SPACE, paced=True)
@@ -363,6 +372,17 @@ class PhoenixOld:
                 if not m or int(m.group(1)) != n + 1:
                     break
                 out.append((f"{m.group(3)} ({n + 1}/{count})", screen, reason))
+            return out
+        if HP_SETUP.search(self.main.text()):
+            out = []
+            entries: set[str] = set()
+            for n in range(MAX_PAGES):
+                screen, reason = self.capture(n)
+                shown = {line for line in screen.text().split("\n") if " . " in line}
+                if shown <= entries:  # (its end: the last line alone)
+                    break
+                entries |= shown
+                out.append(("HP Vectra PC Setup" + (f" ({n + 1})" if n else ""), screen, reason))
             return out
         if SNI_PAGE.search(self.main.text()):
             out, titles = [], set()

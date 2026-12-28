@@ -625,6 +625,13 @@ BOOT_ACCESS: dict[bytes, int | str] = {
 # Dell's Workstation 610 (440GX and PIIX4), all but the boot block packed: "mov eax,80003BD0h",
 # the SMBus function of a PIIX4 at 7:3
 BX_BOOT_ACCESS = bytes.fromhex("66b8d03b0080")
+# VLSI's VL82C59x "SuperCore": the memory banks' sizes and enable bits in its registers 58h and
+# 5Ch, "mov eax,80000058h / out dx,eax / mov dx,0CFCh / mov ax,3333h" and "mov eax,8000005Ch"
+# (HP Vectra VL series 3)
+SUPERCORE_ACCESS = (
+    bytes.fromhex("66b85800008066efbafc0cb83333"),
+    bytes.fromhex("66b85c00008066efbafc0c66b8"),
+)
 # Western Digital's WD76C10 (386SX/286 boards with the WD7600 set): word registers at ports
 # xx72h with their values after a reset, open only while DAh is in the lock register, F073h
 WD76C10_UNLOCK = bytes.fromhex("ba73f0b0daee")  # "mov dx,F073h; mov al,DAh; out dx,al"
@@ -1221,6 +1228,11 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         # M768VMR's VIA board)
         return _via_devices(rom)  # (before the boot block patterns: Zida 5DLX, VIA VT82C586,
         # has UMC's "or eax, 80008000h" in its boot block)
+    if not found and all(code in rom for code in SUPERCORE_ACCESS):
+        return {
+            (0, 0): pci_config(0x1004, 0x0005, 0x060000, 0),
+            (1, 0): pci_config(0x1004, 0x0006, 0x060100, 0),
+        }
     for code, chipset in BOOT_ACCESS.items() if not found else ():
         if code in rom:
             if chipset in BOOT_CHIPSETS:
@@ -1512,6 +1524,10 @@ VL48X_ACCESS = bytes.fromhex("E6FBE6EC86E0E4ED86E0E6F9")
 # "mov ax,E000h / mov es,ax / mov ds,ax / xor di,di / xor si,si / mov cx,8000h / rep movsw": POST
 # copies E0000 onto itself into the shadow RAM (VLSI's 486 chips, CompuAdd LP486MS)
 E000_COPY = bytes.fromhex("B800E08EC08ED833FF33F6B90080F3A5")
+# HP Vectra VL series 3: port 98h bits 0-1 turn over the flash's address lines A16 and A17,
+# "in al,98h / and al,F8h / or al,82h / out 98h,al". POST reads its setup and other modules at
+# FFFF0000h, where it shows one 64 KB bank of the 256 KB after the other
+VECTRA_BANKS = bytes.fromhex("e49824f80c82e698")
 # Phoenix's BCPCHP block naming a chipset's ports: an OPTi's 22h and 24h, used as 8022h and
 # 8024h (the chip does not decode A15)
 OPTI_ALIAS = bytes.fromhex("22802480")
@@ -2537,7 +2553,13 @@ class BiosEmulator:
         # Acer's "PCI/ISA P54C BIOS" (V50LC, R02-E1): its ALi host bridge shadows through a mask
         # of 16 KB blocks in 4Ch/4Dh and a direction in 4Ah bits 1-2 (read off
         # POST's own use, the ID is a guess)
+        # (see VECTRA_BANKS: the four 64 KB banks of the flash and the one shown at the top)
+        self.vectra_flash = full_rom if VECTRA_BANKS in full_rom else b""
+        self.vectra_lines = 0
         self.ali_shadow: bytearray | None = None
+        self.supercore = self.pci_devices.get((0, 0), b"")[0:4] == b"\x04\x10\x05\x00"
+        if self.supercore:  # (its shadow registers: see _supercore_write)
+            self.pam_base, self.pam_valid = 0x100, True
         if ALI_P54C in rom:
             bridge = bytearray(256)
             bridge[0:4] = bytes([0xB9, 0x10, 0x11, 0x15])
@@ -3173,6 +3195,26 @@ class BiosEmulator:
             pam[1 + block // 2] |= (mode if on else 0) << 4 * (block & 1)
         pam[0] = (mode if cfg[0x4D] >> 4 else 0) << 4
         return bytes(pam)
+
+    def _supercore_write(self, host: bytearray, reg: int, size: int) -> None:
+        """VLSI VL82C591 (the registers as in 86Box's vl82c59x.c): 66h to 69h are the shadow
+        RAM of C0000, D0000, E0000 and F0000, two bits for each 16 KB, bit 0 writes and bit 1
+        reads it. The memory is bank 0: 5Ch bit 0 turns it on, 58h bits 0-1 and 3 are its size."""
+        if reg <= 0x69 and 0x65 < reg + size:
+
+            def bits(b: int) -> int:  # (PAM order: bit 0 reads, bit 1 writes)
+                pair = host[0x66 + b // 4] >> 2 * (b % 4)
+                return (pair >> 1 & 1) | (pair & 1) << 1
+
+            pam = [(bits(12) & bits(13) & bits(14) & bits(15)) << 4] + [0] * 6
+            for b in range(12):
+                pam[1 + b // 2] |= bits(b) << 4 * (b & 1)
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), pam))
+        if reg <= 0x5C and 0x57 < reg + size:
+            on = bool(host[0x5C] & 1)
+            top = 0x200000 << 2 * (host[0x58] & 3) + (host[0x58] >> 3 & 1)
+            self._dram_row0(on)
+            self.row_aliased = top if on and top > self.ram_top else 0
 
     def _serverworks_shadow(self, value: int) -> None:
         """ServerWorks CNB20 host register 73h: high nibble F0000-FFFFF, low nibble E0000-EFFFF,
@@ -3895,6 +3937,9 @@ class BiosEmulator:
             if reg <= 0x4D and 0x4A < reg + size:
                 ali = self._ali_pam(self.ali_shadow)
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(ali)))
+            return
+        if self.supercore and host is not None:
+            self._supercore_write(host, reg, size)
             return
         if self.aladdin and host is not None:
             if self.artx_vga is not None:  # M1561 (read off its BIOS's DRAM sizing and shadow
@@ -6753,6 +6798,13 @@ class BiosEmulator:
     def _out(self, uc: Uc, port: int, size: int, value: int, _user: object) -> None:
         if self.opti_alias and port in (0x8022, 0x8024):
             port &= 0xFF
+        if port == 0x98 and size == 1 and len(self.vectra_flash) == 0x40000:
+            if (lines := value & 3) != self.vectra_lines:
+                self.vectra_lines = lines
+                banks = (self.vectra_flash[(b ^ lines) << 16 :][:0x10000] for b in range(4))
+                self.mem_writes.append((0xFFFC0000, b"".join(banks)))
+                uc.emu_stop()  # (_go writes it and continues right after this instruction)
+            return
         if port == 0xEC and size == 1:
             self.ec_index, self.ec_seen = value & 0xFF, True
             return
