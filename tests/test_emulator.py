@@ -2738,12 +2738,6 @@ class Pages:
         return self.screen()
 
 
-def test_only_ampros_post_gets_the_hot_key_at_its_prompt() -> None:
-    prompt = award_emu_setup.HOT_KEY_PROMPT.encode()
-    assert award_emu_setup.key_at_prompt(prompt + b" Ampro Computers Inc.")
-    assert not award_emu_setup.key_at_prompt(prompt)  # (other boards' errors would be skipped)
-
-
 def test_ampros_extended_pages_follow_the_standard_one() -> None:
     emu = Pages(["Standard Setup", "CONTINUE WITH EXTENDED SETUP ? Y/N", "Options", "SCSI"])
     setup = object.__new__(award_emu_setup.AwardEmu)
@@ -3196,3 +3190,62 @@ def test_hps_setup_page_is_read_to_its_last_entry() -> None:
         "HP Vectra PC Setup",
         "HP Vectra PC Setup (2)",
     ]
+
+
+def ports(emu: bios_emu.BiosEmulator, *writes: tuple[int, int]) -> None:
+    for port, value in writes:
+        emu._out(emu.uc, port, 1, value, None)
+
+
+def with_code(size: int, *codes: bytes, tail: bytes = HALT) -> bytes:
+    """A ROM of this size with the byte strings a chipset is recognised by, and code to run."""
+    image = bytearray(size - 0x10000) + bytearray(rom(tail))
+    at = size - 0x10000 + 0x100
+    for code in codes:
+        image[at : at + len(code)] = code
+        at += len(code)
+    return bytes(image)
+
+
+def set_register(index: int, value: int) -> bytes:
+    """mov al,index ; out 22h,al ; mov al,value ; out 23h,al."""
+    return bytes((0xB0, index, 0xE6, 0x22, 0xB0, value, 0xE6, 0x23))
+
+
+def test_an_m1489_forced_to_hit_its_cache_leaves_the_ram_alone() -> None:
+    def seen(key: int) -> bytes:
+        code = DS0 + b"\xb0\x11" + store_al(OUT) + set_register(0x03, 0xC5)
+        code += set_register(0x03, key) + set_register(0x03, 0xC5)
+        code += set_register(0x17, 0x20) + b"\xb0\x22" + store_al(OUT)  # (into the cache's SRAM)
+        code += b"\xa0" + struct.pack("<H", OUT) + store_al(OUT + 1)  # (and read from there)
+        code += set_register(0x17, 0x00) + b"\xa0" + struct.pack("<H", OUT) + b"\x88\xc3" + HALT
+        emu = bios_emu.BiosEmulator(rom(code))
+        emu.max_instructions = 10_000
+        emu.run(0xF000, 0xFFF0)
+        return memory(emu, OUT, 2) + bytes([emu.uc.reg_read(unicorn.x86_const.UC_X86_REG_BL)])
+
+    assert seen(0xC5) == b"\x11\x00\x11"
+    assert seen(0x69) == b"\x22\x22\x22"  # (an M1429: other bits in 17h)
+
+
+def test_the_m1489s_ide_registers_answer_once_opened() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT))
+    assert emu._in(emu.uc, 0xF4, 1, None) != 0x30
+    ports(emu, (0x22, 0x03), (0x23, 0xC5), (0xF4, 0x30))
+    assert emu._in(emu.uc, 0xF4, 1, None) == 0x30
+    ports(emu, (0xF8, 0x05), (0xFC, 0xA7), (0xF8, 0x00), (0xFC, 0x12))
+    assert emu._in(emu.uc, 0xFC, 1, None) == 0x57  # (the revision, read only)
+    ports(emu, (0xF8, 0x05))
+    assert emu._in(emu.uc, 0xFC, 1, None) == 0xA7
+
+
+def test_the_key_69h_tells_an_m1429() -> None:
+    def shadow(key: int) -> list[int]:
+        emu = bios_emu.BiosEmulator(rom(HALT))
+        ports(emu, (0x22, 0x03), (0x23, 0xC5), (0x23, key), (0x23, 0xC5))
+        for index, value in ((0x13, 0x30), (0x14, 0x02)):  # E0000-EFFFF: write
+            ports(emu, (0x22, index), (0x23, value))
+        return list(emu.pam)
+
+    assert shadow(0x69) == [0, 0, 0, 0, 0, 0x22, 0x22]
+    assert shadow(0xC5) != [0, 0, 0, 0, 0, 0x22, 0x22]

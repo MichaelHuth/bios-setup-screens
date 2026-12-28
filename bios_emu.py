@@ -2295,6 +2295,10 @@ class BiosEmulator:
         # an ALi M1429, whose shadow registers mean something else (_ali_shadow): known by
         # the entry for C0000 in PhoenixBIOS 4.0's table of shadow registers
         self.ali_m1429 = M1429_SHADOW in rom
+        # its IDE part: ID port F4h (30h opens it), index F8h, data FCh; 00h its revision
+        self.ali_ide = {0xF4: 0xFF, 0xF8: 0}
+        self.ali_ide_regs = bytearray([0x57, 0x02]) + bytearray(254)
+        self.ali_under_cache = b""  # RAM while the L2 cache takes all cycles (M1489)
         # 13h <- C5h (ALi M6117's unlock): its registers read back as written, nothing else
         # of the ALi model (a1320v15, w1380 and other M6117 boards: 15h written and read
         # until its low bits are clear, for ever while locked)
@@ -4298,6 +4302,8 @@ class BiosEmulator:
             return
         if self.ali_index == 0x03:
             self.ali_unlocked = value == 0xC5
+            if value == 0x69 and self.ali:  # (key of a second register bank, 80h up, that the
+                self.ali_m1429 = True  # M1489 does not have: AMIBIOS 10/10/94 of 05CK5429)
             if self.ali_unlocked and not self.ali:
                 # from now on the ROM is read-only as on the board (POST probes the flash
                 # chip with JEDEC commands at E5555h/E2AAAh/E0000h, which would otherwise
@@ -4342,9 +4348,22 @@ class BiosEmulator:
 
                 self._shadow_change(neat_on)
             return
+        if self.ali_index == 0x17 and not self.ali_m1429:  # (there: other cache bits)
+            self._ali_cache_test(self.ali_regs[0x17], value)
         self.ali_regs[self.ali_index] = value
         if self.ali_index in (0x13, 0x14):
             self._ali_shadow()
+
+    def _ali_cache_test(self, old: int, new: int) -> None:
+        """ALi M1489 register 17h bit 5, "force L2 cache hit": memory cycles then end in the
+        cache's SRAM. AMI writes its test pattern from address 0 up that way; the RAM below
+        still holds the interrupt vectors when the bit is cleared (Cardinal, AMIBIOS 0625)."""
+        if new & ~old & 0x20:
+            self.ali_under_cache = bytes(self.uc.mem_read(0, 0xA0000))
+        elif old & ~new & 0x20 and self.ali_under_cache:
+            self.mem_writes.append((0, self.ali_under_cache))
+            self.ali_under_cache = b""
+            self.uc.emu_stop()
 
     def _ali_low_alias(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
@@ -6220,6 +6239,8 @@ class BiosEmulator:
             if self.ali_index > 0x4F and self.ali_index != 1:
                 return 0xFF
             return self.scat_regs[self.ali_index] & (0x3F if self.ali_index == 0x45 else 0xFF)
+        if self.ali and port in (0xF4, 0xF8, 0xFC) and self.ali_ide[0xF4] == 0x30:
+            return self.ali_ide.get(port, self.ali_ide_regs[self.ali_ide[0xF8]])
         if port == 0x23 and (self.ali_unlocked or self.sis471 or self.m6117_unlocked):
             return self.ali_regs[self.ali_index]  # (SiS 85C471: read back as written)
         if port == 0x26 and size == 2 and self.vesuvius is not None:
@@ -7249,6 +7270,11 @@ class BiosEmulator:
             self._um8498_out(port, value & 0xFF)
         elif port == 0x22:
             self.ali_index = value & 0xFF
+        elif self.ali and port in (0xF4, 0xF8):
+            self.ali_ide[port] = value & 0xFF
+        elif self.ali and port == 0xFC:
+            if self.ali_ide[0xF4] == 0x30 and self.ali_ide[0xF8]:
+                self.ali_ide_regs[self.ali_ide[0xF8]] = value & 0xFF
         elif port == 0x23:
             self._ali_write(value & 0xFF)
         elif port in (0x24, 0x26) and size == 2 and self.vesuvius is not None:
