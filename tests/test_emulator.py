@@ -3513,3 +3513,52 @@ def test_only_siemens_nixdorfs_early_award_starts_with_a_wrong_checksum(
         with pytest.raises(ValueError):
             award_emu_setup.AwardEmu(bytes(image))
         assert first[0] == cmos
+
+
+def test_a_timer_tick_not_taken_is_lost_when_mode_0_begins() -> None:
+    emu = bios_emu.BiosEmulator(rom(HALT), timer_irq=True)
+    emu._out(emu.uc, 0x43, 1, 0x36, None)  # mode 3: its output goes high
+    assert emu.irq0_pending
+    emu._out(emu.uc, 0x43, 1, 0x30, None)  # mode 0: low until the count ends
+    assert not emu.irq0_pending
+
+
+@pytest.mark.parametrize(
+    "access, count, passes, ticked",
+    [(1, 0x2C, 44, 1), (1, 0xFF, 12, 0), (1, 0xFF, 200, 1), (3, 0x08, 40, 1), (3, 0x0800, 40, 0)],
+)
+def test_a_short_count_of_mode_0_ends_after_its_clocks(
+    access: int, count: int, passes: int, ticked: int
+) -> None:
+    code = DS0 + b"\xbc\x00\x70\x30\xdb" + set_vector(8, 0xE100)  # sp = 7000h ; bl = 0
+    code += b"\xb0\xfe\xe6\x21\xb0" + bytes([access << 4]) + b"\xe6\x43"
+    for byte in struct.pack("<H", count)[: 1 if access == 1 else 2]:
+        code += b"\xb0" + bytes([byte]) + b"\xe6\x40"
+    code += b"\xfb"  # sti
+    code += b"\xb9" + struct.pack("<H", passes) + b"\x90\x90\xe2\xfc"  # nop ; nop ; loop
+    code += b"\xfa\x88\xd8" + store_al(OUT) + HALT
+    image = bytearray(rom(code))
+    image[0xE100:0xE103] = b"\xfe\xc3\xcf"  # inc bl ; iret
+    emu = bios_emu.BiosEmulator(bytes(image), timer_irq=True)
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT) == bytes([ticked])
+
+
+def test_an_interrupt_above_1fh_goes_through_the_programs_own_idt() -> None:
+    # protected mode (GDT: code F0000, data 0), INT 20h through a 286 trap gate to F000:E100,
+    # which writes 5Ah to OUT and halts
+    gdt, idt, handler = 0xE200, 0xE300, 0xE100
+    code = b"\x2e\x0f\x01\x16" + struct.pack("<H", 0xE280)  # lgdt cs:[E280h]
+    code += b"\x2e\x0f\x01\x1e" + struct.pack("<H", 0xE288)  # lidt cs:[E288h]
+    code += b"\xb8\x01\x00\x0f\x01\xf0\xea"  # mov ax,1 ; lmsw ax ; jmp far 8:next
+    code += struct.pack("<HH", CODE_AT + len(code) + 4, 8)
+    code += b"\xb8\x10\x00\x8e\xd8\x8e\xd0\xbc\x00\x70\xcd\x20" + HALT  # ds, ss = 10h ; int 20h
+    image = bytearray(rom(code))
+    image[handler : handler + 7] = b"\xc6\x06\x00\x05\x5a" + HALT
+    image[gdt + 8 : gdt + 24] = bytes.fromhex("ffff00000f9b0000 ffff000000930000")
+    image[idt + 0x100 : idt + 0x108] = struct.pack("<HHBBH", handler, 8, 0, 0x87, 0)
+    image[0xE280:0xE286] = struct.pack("<HI", 0x17, 0xF0000 + gdt)
+    image[0xE288:0xE28E] = struct.pack("<HI", 0x1FF, 0xF0000 + idt)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.run(0xF000, 0xFFF0)
+    assert memory(emu, OUT) == b"\x5a"

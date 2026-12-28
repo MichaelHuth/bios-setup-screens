@@ -2295,6 +2295,8 @@ class BiosEmulator:
         # and a raised IRQ 0 waiting until the PIC and the CPU accept it
         self.pit0_mode, self.pit0_running, self.pit0_write_high = None, False, False
         self.irq0_pending, self.irq0_hook = False, None
+        self.pit0_short = 0  # instructions until a count of mode 0 below 100h is over
+        self.pit0_low = 0  # low byte of a two-byte count
         self.rtc_pending, self.rtc_flags = False, 0  # RTC periodic interrupt (IRQ 8), register C
         self.rtc_flag_reads = 0  # reads of register C since its flags were last set by time
         # port 61h reads at the last look at register C, and at its last periodic flag
@@ -2970,6 +2972,7 @@ class BiosEmulator:
             )
         elif name == "irq0_hook" and (
             self.irq0_pending
+            or self.pit0_short
             or self.rtc_pending
             or (self.fdc_pending and self.fdc_dor & 0x08 and not self.pic_mask & 0x40)
         ):
@@ -5410,7 +5413,7 @@ class BiosEmulator:
             self.cpu_reset_pending = True
             uc.emu_stop()
             return
-        if intno < 0x20 and r(UC_X86_REG_CR0) & 1 and self._deliver_pm(uc, intno):
+        if r(UC_X86_REG_CR0) & 1 and self._deliver_pm(uc, intno):
             return
         if intno == 8 and r(UC_X86_REG_CR0) & 1 and self.kbc_reset_in_place:
             # the double fault has no usable gate either, so the CPU shuts down and the board
@@ -7656,15 +7659,32 @@ class BiosEmulator:
             self.pit0_mode, self.pit0_running, self.pit0_write_high = value >> 1 & 7, False, False
             if self.pit0_mode & 3 in (2, 3):
                 self._raise_irq0()
+            elif self.pit0_mode == 0:
+                # the output goes low: a tick from before that was not taken yet is lost (the
+                # Aptiva 2144's POST masks IRQ 0 with one pending and then tests mode 0)
+                self.irq0_pending = False
+            self.pit0_short = 0
         elif port == 0x40 and not self.timer_irq:
             self._pit0_load(value & 0xFF)
         elif port == 0x40 and self.timer_irq and self.pit0_mode is not None:
             self._pit0_load(value & 0xFF)
+            count = (value & 0xFF) << (0 if self.pit0_access == 1 else 8)
+            if self.pit0_access == 3:
+                count |= self.pit0_low
             self.pit0_write_high = not self.pit0_write_high and self.pit0_access == 3
-            if not self.pit0_write_high:  # low and high byte written: the channel counts
+            if self.pit0_write_high:
+                self.pit0_low = value & 0xFF
+            else:  # low and high byte written: the channel counts
                 self.pit0_running = True
                 if self.pit0_mode == 0:  # (one interrupt, a whole count from here)
                     self.refresh_toggles = 0
+                    if 0 < count < 0x100:
+                        # (over long before a slice is: about an instruction for each clock.
+                        # Microtec's POST wants 2Ch to end within 44 passes of a loop, and
+                        # FFh not within 12; early Award loads 0008h in its test for
+                        # unexpected interrupts)
+                        self.pit0_short = count
+                        self._want_hook("irq0_hook")
         elif port == 0x43 and value >> 6 == 1 and not value & 0x30:  # latch channel 1
             # the refresh counter runs on: each latch sees it further down (the AT timer test
             # loads 0, then FFh, and wants every bit to be seen set, then cleared - Quadtel)
@@ -8271,7 +8291,7 @@ class BiosEmulator:
         return 0
 
     def _raise_irq0(self) -> None:
-        self.irq0_pending, self.refresh_toggles = True, 0
+        self.irq0_pending, self.refresh_toggles, self.pit0_short = True, 0, 0
         self._want_hook("irq0_hook")
 
     def _irq0(self, uc: Uc, address: int, size: int, generation: int) -> None:
@@ -8285,6 +8305,10 @@ class BiosEmulator:
                 self.wanted_hooks.add("no_hook")
                 uc.emu_stop()
             return
+        if self.pit0_short:
+            self.pit0_short -= 1
+            if not self.pit0_short:
+                self.pit0_running, self.irq0_pending = False, True
         if self.irq0_rests and (
             self.pic_mask & 1
             or uc.reg_read(UC_X86_REG_CR0) & 1
@@ -8306,7 +8330,8 @@ class BiosEmulator:
         elif self.fdc_pending and not self.pic_mask & 0x40 and self.fdc_dor & 0x08:
             vector = 0x0E
         else:
-            if not (self.irq0_pending or self.rtc_pending):  # only a masked IRQ 6 is left
+            if not (self.irq0_pending or self.rtc_pending or self.pit0_short):
+                # only a masked IRQ 6 is left
                 self._retire("irq0_hook")
             return
         cs = uc.reg_read(UC_X86_REG_CS)
@@ -8330,7 +8355,7 @@ class BiosEmulator:
                 self.fdc_pending, self.fdc_waking = False, 0
             else:
                 self.rtc_pending, self.rtc_flags = False, 0xC0  # IRQF + periodic flag
-            if not (self.irq0_pending or self.rtc_pending or self.fdc_pending):
+            if not (self.irq0_pending or self.rtc_pending or self.fdc_pending or self.pit0_short):
                 self._retire("irq0_hook")
 
     def _go(self, begin: int) -> Screen:
