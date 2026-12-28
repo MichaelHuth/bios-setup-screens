@@ -11,6 +11,7 @@ Worked out on the Dimension 3000 (A03):
 - the memory test polls the keyboard; F2 pressed there starts setup once POST is done;
 - the setup is one list ("↑↓ to select") in a frame that scrolls with Down; an entry
   showing <ENTER> opens a box of its own, Esc closes it;
+- the PowerEdge 1600SC has the same setup in a single frame (its board: dell_server);
 - the OptiPlex GX270 stops with "Chipset heat sink not detected" unless port C50h (a Super
   I/O input) reads 0.
 """
@@ -21,6 +22,7 @@ import re
 
 import ami_setup
 import bios_emu
+import dell_server
 from textscreen import Screen
 
 F2 = [0x3C, 0xBC]
@@ -42,20 +44,30 @@ PAGES = re.compile(r"Page 1 of (\d+)")
 def is_dell_phoenix(rom: bytes) -> bool:
     """(WorkStation 610 has the version string packed, as the paged ones, but this setup;
     OptiPlex E1 of 1998 has Dell's mark packed too, not its system name)"""
+    if dell_server.devices(rom) is not None:  # (its version string is packed)
+        return True
     whole = b"Phoenix ROM BIOS PLUS Version 1.10" in rom or bios_emu.BX_BOOT_ACCESS in rom
     dell = bios_emu.DELL_MARK in rom or b"Dell System " in rom
     return whole and dell and ALT_P_HELP not in rom
 
 
 def list_rows(screen: Screen) -> list[str]:
-    """The rows of the setup's list: the lines inside the double frame (scroll bar left out)."""
+    """The rows of the setup's list: the lines inside the double frame (scroll bar left out), or
+    the single one of the PowerEdge below the two boxes with the processor and the version."""
     lines = screen.text().split("\n")
-    start = next((i + 1 for i, line in enumerate(lines) if line.startswith("╔")), len(lines))
+    start = next(
+        (
+            i + 1
+            for i, line in enumerate(lines)
+            if line.startswith("╔") or line.startswith("┌") and "┬" not in line
+        ),
+        len(lines),
+    )
     rows = []
     for line in lines[start:]:
-        if line.startswith("╚"):
+        if line.startswith(("╚", "└")):
             break
-        rows.append(line.strip("║ ").rstrip(SCROLLBAR).strip())
+        rows.append(line.strip("║│ ").rstrip(SCROLLBAR).strip())
     return rows
 
 
@@ -116,6 +128,7 @@ class DellSetup:
     def __init__(self, rom: bytes):
         if not is_dell_phoenix(rom):
             raise ValueError("not Dell's Phoenix ROM BIOS PLUS 1.10")
+        server = dell_server.devices(rom)
         # (64 MB: with less POST still sizes 64 MB and reports memory errors)
         emu = bios_emu.BiosEmulator(
             rom,
@@ -123,7 +136,10 @@ class DellSetup:
             max_instructions=900_000_000,
             timer_irq=True,
             ram_mb=64,
+            devices=server,
         )
+        if server is not None:
+            dell_server.fit(emu)
         emu.kbc_reset_in_place = True  # (the shutdown test resets the CPU)
         emu.cf9_resets_in_place = 4  # (WorkStation 610: a hard reset in the boot block)
         # PM1 status bit 8, the power button: the WorkStation 610 switches itself off again
@@ -134,7 +150,7 @@ class DellSetup:
         # CPUID 2: a Northwood (Unicorn's own: "Intel Unknown Processor", "unknown")
         if emu.cpu_brand is not None and "Pentium(R) 4" in emu.cpu_brand:
             emu.cpu_p4_signature = emu.msr_patches = True
-        emu.io_reads = {0xC50: 0x00}  # the chipset heat sink is fitted (OptiPlex GX270)
+        emu.io_reads[0xC50] = 0x00  # the chipset heat sink is fitted (OptiPlex GX270)
         emu.max_seconds = 150
         screen = emu.run(0xF000, 0xFFF0)
         emu.press_keys(F2)
@@ -199,7 +215,9 @@ class DellSetup:
             if not entry.endswith("<ENTER>"):
                 continue
             self.emu.restore(self.start)
-            screen = self._keys([DOWN] * index + [ENTER])
-            if screen.text() != self.main.text():
+            selected = self._keys([DOWN] * index).text()
+            screen = self._keys([ENTER])
+            # (nothing opens for a list without entries: Boot Sequence with no drive)
+            if screen.text() not in (selected, self.main.text()):
                 out.append((entry.split(" ..")[0].strip(), screen, self.emu.stopped_reason))
         return [(title, screen, reason or "waiting for a key") for title, screen, reason in out]

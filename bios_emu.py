@@ -949,7 +949,7 @@ def _champion_devices() -> dict[tuple[int, int], bytearray]:
     return devices
 
 
-def _grand_champion_devices() -> dict[tuple[int, int], bytearray]:
+def grand_champion_devices() -> dict[tuple[int, int], bytearray]:
     """ServerWorks Grand Champion SL: the host 1166:0017 with its DDR training engine in function
     1, the CSB6 south bridge at 0Fh and a PCI VGA card (the functions the boot block sets up; it
     writes the CSB6's IDs into the subsystem IDs)."""
@@ -996,7 +996,7 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
     host or an ALi/ULi M1563-family south bridge is that chipset's instead."""
     devices = _named_devices(rom)
     if GRAND_CHAMPION in rom:
-        return _grand_champion_devices()
+        return grand_champion_devices()
     if NX450_CODE in rom:  # the MIOC at 0:10h, the PCI bridge to bus 0 (PXB) at 0:12h
         devices.pop((0, 0), None)
         devices.pop((1, 0), None)
@@ -1564,14 +1564,15 @@ PHOENIX_CPU_SEARCH = re.compile(
     rb"\xbe(..)\x81\xfe..\x73\x0b\x2e\x38\x44\x02\x74\x0a\x83\xc6\x07\xeb\xef\xb8\x45\x00\xeb\xe7",
     re.S,
 )
-# "test byte es:[edi],1 (or 2) / je done / cmp dword es:[esi],0 / jne $-15": Dell's Phoenix 1.10
-# moves SMBASE through an SMI to itself and waits for the handler to clear a flag in SMRAM
-# (or for the APIC timer at FEE00390h to run out, which it takes for a failure): the je
-# becomes a jmp (Dimension 3000)
+# "test byte es:[edi],1 (or 2; AH: PowerEdge 1600SC) / je done / cmp dword es:[esi],0 / jne
+# $-15": Dell's Phoenix 1.10 moves SMBASE through an SMI to itself and waits for the handler to
+# clear a flag in SMRAM (or for the APIC timer at FEE00390h to run out, which it takes for a
+# failure): the je becomes a jmp (Dimension 3000)
 DELL_SMI_WAIT = re.compile(
-    rb"\x26\x67\xf6\x07[\x01\x02]\x74.\x66\x26\x67\x83\x3e\x00\x75\xf1", re.S
+    rb"\x26\x67(?:\xf6\x07[\x01\x02]|\x84\x27)(\x74).\x66\x26\x67\x83\x3e\x00\x75[\xf1\xf2]", re.S
 )
 DELL_MARK = b"DELLXBIOS"
+DELL_SERVER = b"Dell System PowerEdge"  # (the header of the boot block; see dell_server)
 # the largest DRAM type of a SiS 530 (0Bh: 13 rows, 10 columns, 4 internal banks) and 630 (0Fh)
 # -> the address lines that a 16 MB DIMM (type 4: 11 rows, 9 columns, 2 banks) leaves unused, as
 # in the tables of Acer's POST (ea72c0r0, ec41e0)
@@ -2071,6 +2072,7 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_MEM_READ, self._open_bus_read, None, self.ram_top, 0xFFEFFFFF)
         self.smi_flag_wait = SMI_FLAG_WAIT in hints + rom
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self._apic_smi, None, 0xFEE00300, 0xFEE00303)
+        self.dell_server = DELL_SERVER in full_rom
         # Time passes while a program polls the BIOS tick counter (0040:006C), as if the
         # timer interrupt were running, so "wait N ticks" delay loops come to an end
         self.tick_reads = 0
@@ -3619,6 +3621,8 @@ class BiosEmulator:
     def _hard_reset(self) -> None:
         """What a hard reset does to the chipset, where a POST looks for it."""
         self.kbc_command_byte &= ~0x04  # the 8042 too: a cold start for POST
+        if self.dell_server and 0xF0 in self.board_chips:
+            self.board_chips[0xF0].write(0xF0, 0)  # (see dell_server)
         if (isa := self.pci_devices.get((7, 0))) is not None:
             isa[0x4E] = PIIX_XBCS.get(int.from_bytes(isa[2:4], "little"), isa[0x4E])
         pb = self.pci_devices.get((25, 0))
@@ -3778,6 +3782,9 @@ class BiosEmulator:
             if key == (1, 0) and self.sis630 and reg <= 0x75 < reg + size:
                 # a SiS 630's SMBus host: in the ACPI space, laid out as the 96x's
                 self.smbus_base = (cfg[0x75] << 8) + 0x80 if cfg[0x75] else None
+            if self.dell_server and key == (15, 0) and reg <= 0x91 and 0x90 < reg + size:
+                # the CSB5's SMBus base
+                self.smbus_base = int.from_bytes(bytes(cfg[0x90:0x92]), "little") & 0xFFF0 or None
             smbus_bar = SMBUS_FUNCTIONS.get(key)
             if key == (2, 3) and cfg is not self._piix4_function():
                 smbus_bar = None
@@ -4548,7 +4555,8 @@ class BiosEmulator:
             self.smm = True
             self._smi()
             return
-        if not (self.smi_flag_wait or DELL_MARK in self.acc_rom):  # (the wait comes after it)
+        # (the wait comes after the SMI)
+        if not (self.smi_flag_wait or self.dell_server or DELL_MARK in self.acc_rom):
             return
         if DELL_SMI_WAIT.search(bytes(uc.mem_read(0, 0x100000))):
             self.smi_ack_pending = self.flush_pending = True
@@ -7899,7 +7907,7 @@ class BiosEmulator:
                         self.smi_ack_pending = False
                         memory = bytes(uc.mem_read(0, 0x100000))
                         for m in DELL_SMI_WAIT.finditer(memory):
-                            uc.mem_write(m.start() + 5, b"\xeb")
+                            uc.mem_write(m.start(1), b"\xeb")
                     _flush_tb(uc)
                     if not self.stopped_reason:  # stopped only for this: go on from here
                         remaining -= 1000
