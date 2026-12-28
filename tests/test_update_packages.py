@@ -215,4 +215,6 @@ def test_two_makers_own_bioses_are_named() -> None:
     assert "IBM's own" in screen_tools._unsupported_family(ibm)
     assert "SurePath" in screen_tools._unsupported_family(ibm + b"SurePath")
     general = b"\0 Embedded BIOS (tm) Version "
-    assert "General Software" in screen_tools._unsupported_family(general)
+    assert "knows no setup program" in screen_tools._unsupported_family(general)
+    appliance = screen_tools._unsupported_family(general + b"Whistle InterJet")
+    assert "no setup program was found" in appliance

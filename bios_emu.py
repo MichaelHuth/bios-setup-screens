@@ -1595,6 +1595,12 @@ ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
 # Phoenix's access to a register of a VLSI VL82C48x: "out FBh,al / out ECh,al / xchg al,ah /
 # in al,EDh / xchg al,ah / out F9h,al" (FBh opens and F9h closes the registers)
 VL48X_ACCESS = bytes.fromhex("E6FBE6EC86E0E4ED86E0E6F9")
+# IBM's own BIOS (PS/1 2133A): "out ECh,al / out 4Fh,al / in al,EDh / out 4Fh,al / and al,C0h /
+# or al,9 / out EDh,al" (4Fh is its delay port), the first register POST sets
+VL48X_IBM = bytes.fromhex("E6ECE64FE4EDE64F24C00C09E6ED")
+# IBM's own BIOS (Aptiva 2144): its table for the shadow RAM of F0000 in register FC2Fh (port,
+# bits kept, bits set, mode): off, written, read, both
+IBM_FC2F = bytes.fromhex("2FFC00402FFE02412FFD01422FFF0343")
 # "mov ax,E000h / mov es,ax / mov ds,ax / xor di,di / xor si,si / mov cx,8000h / rep movsw": POST
 # copies E0000 onto itself into the shadow RAM (VLSI's 486 chips, CompuAdd LP486MS)
 E000_COPY = bytes.fromhex("B800E08EC08ED833FF33F6B90080F3A5")
@@ -1934,6 +1940,7 @@ class BiosEmulator:
     ali_alias_hook: int | None
     dram_hook: int | None
     dram_saved: bytes | None
+    dram_hidden: int  # the end of the memory that _dram_row0 hides
     pit0_status: int | None
     row_hook: int | None
     attribute_hook: int | None
@@ -2024,13 +2031,16 @@ class BiosEmulator:
         # back too the Commodore PC 50 counted 32 MB on its board instead of 1 MB
         self.ec_regs: dict[int, int] = {}
         # VLSI VL82C480: its cache control register reads back as well
-        self.vl82c480 = b"82C480" in rom
+        self.ibm_vl48x = VL48X_IBM in full_rom
+        self.vl82c480 = b"82C480" in rom or self.ibm_vl48x
         if self.vl82c480:
             self.ec_regs[0x19] = 0
-        self.vl48x_shadow = VL48X_ACCESS in full_rom
+        self.vl48x_shadow = VL48X_ACCESS in full_rom or self.ibm_vl48x
         if self.vl48x_shadow:  # (values after a reset as in 86Box's vl82c480.c)
             self.ec_regs = dict.fromkeys((*range(0x01, 0x1A), *range(0x20, 0x25)), 0)
             self.ec_regs |= {0x00: 0x90, 0x01: 0xFF, 0x02: 0x8A, 0x03: 0x88, 0x06: 0x1B, 0x08: 0x38}
+        # the registers at FC20h of the chipset with IBM_FC2F, by port and index (_fc_shadow)
+        self.fc_regs: dict[tuple[int, int], int] | None = {} if IBM_FC2F in full_rom else None
         # VLSI SCAMP: the memory configuration (register 3 bits 0-3), as POST sizes the banks
         self.scamp, self.scamp_mode = SCAMP_BANKS in rom, 0
         # I/O bases taken from configuration registers, looked up on every port access: kept
@@ -2170,6 +2180,9 @@ class BiosEmulator:
         # neither ready nor track 0 (Novell's ATterminal offers its setup only at an error:
         # "601-Diskette error")
         self.fdc_no_drive = False
+        # the drives on the cable otherwise: recalibrating another one never finds track 0
+        # (abnormal end, seek end, equipment check), as IBM's POST looks for drive B
+        self.fdc_drives = 4
         self.fdc_waking = 0  # status reads after the reset that still find it not ready
         # a restart through the keyboard controller resets only the CPU (MR BIOS restarts POST
         # that way); otherwise it stops the run as "reset", for a new POST
@@ -2282,7 +2295,7 @@ class BiosEmulator:
         self.ali_alias_hook = None
         # DRAM row 0 set to size 0 (ROW_SIZED_HOSTS): the memory reads as nothing meanwhile,
         # what it held is put back when the row returns
-        self.dram_hook, self.dram_saved = None, None
+        self.dram_hook, self.dram_saved, self.dram_hidden = None, None, 0
         self.row_aliased = 0  # end of DRAM row 0 while the RAM is seen again in it (0: off)
         # bytes written to it there, by RAM address, until the RAM itself is written; only for
         # ALi hosts, whose sizing writes the same cell through several of its addresses
@@ -3005,7 +3018,7 @@ class BiosEmulator:
                 self._absent_dram,
                 self.hook_generation["dram_hook"],
                 0,
-                self.ram_top - 1,
+                self.dram_hidden - 1,
             )
         elif name == "row_hook" and self.row_aliased:
             self.row_hook = self.uc.hook_add(
@@ -3068,18 +3081,20 @@ class BiosEmulator:
         if mode & 3 == 2:  # POST sizes the banks one after another at address 0; the emulated
             self._dram_row0(self.attributes[0] & 0x70 == 0x70)  # memory is the first one
 
-    def _dram_row0(self, present: bool) -> None:
+    def _dram_row0(self, present: bool, end: int | None = None) -> None:
         """AMI's DRAM sizing on the 430FX/HX/VX/TX sets the rows before the one it tests to
         size 0, so that the row starts at address 0. The emulated memory is row 0: while that
         has size 0 the others are tested, which are empty (54TDP: all 8 rows were taken for
-        populated ones, 8 x 128 MB)."""
+        populated ones, 8 x 128 MB). end: only the memory below it is hidden."""
         if not present and self.dram_saved is None:
-            self.dram_saved = bytes(self.uc.mem_read(0, self.ram_top))
+            self.dram_hidden = self.ram_top if end is None else min(end, self.ram_top)
+            self.dram_saved = bytes(self.uc.mem_read(0, self.dram_hidden))
             self._want_hook("dram_hook")
         elif present and self.dram_saved is not None:
             saved, self.dram_saved = self.dram_saved, None
             self.uc.mem_write(0, saved[:0xA0000])
-            self.uc.mem_write(0x100000, saved[0x100000:])
+            if len(saved) > 0x100000:
+                self.uc.mem_write(0x100000, saved[0x100000:])
             self._park("dram_hook")
 
     def _remove_retired_hooks(self) -> None:
@@ -4340,17 +4355,19 @@ class BiosEmulator:
             return
         cmd, self.fdc_cmd = self.fdc_cmd, []
         drive = cmd[1] & 3 if len(cmd) > 1 else 0
+        absent = drive >= self.fdc_drives
         if code == 0x04:  # sense drive status: ready, two sides, track 0
             self.fdc_results = [
                 (
                     drive
-                    if self.fdc_no_drive
+                    if self.fdc_no_drive or absent
                     else 0x28 | (0x10 if not self.fdc_pcn[drive] else 0) | drive
                 )
             ]
         elif code in (0x07, 0x0F):  # recalibrate / seek: done, IRQ 6
             self.fdc_pcn[drive] = cmd[2] if code == 0x0F else 0
-            self.fdc_st0 = (0x48 if self.fdc_no_drive else 0x20) | drive
+            lost = 0x70 if absent and code == 0x07 else 0x20
+            self.fdc_st0 = (0x48 if self.fdc_no_drive else lost) | drive
             # (the reset's "ready changed" results not yet sensed are gone: AMI's 1994 POST
             # senses one after the reset, then reads C1h for its recalibrate and beeps)
             self.fdc_reset_sense = 0
@@ -4742,6 +4759,27 @@ class BiosEmulator:
         pam = [(blocks[12] & blocks[13] & blocks[14] & blocks[15]) << 4] + [0] * 6
         for b in range(12):
             pam[1 + b // 2] |= blocks[b] << 4 * (b & 1)
+
+        def shadow_on() -> None:
+            self.pam[0:7] = pam
+            self.pci_used = True
+
+        self._shadow_change(shadow_on)
+
+    def _fc_register(self, port: int) -> tuple[int, int]:
+        """The register behind a port at FC20h: FC2Eh is one of several, chosen with FC22h."""
+        return port, (self.fc_regs or {}).get((0xFC22, 0), 0) if port == 0xFC2E else 0
+
+    def _fc_shadow(self) -> None:
+        """Shadow RAM of the chipset with registers at FC20h (IBM Aptiva 2144, unidentified; as
+        its POST uses them): FC2Eh, with FC22h as its index 0 to 2, is the 64 KB from C0000,
+        D0000 and E0000, two bits for each 16 KB, bit 0 reads and bit 1 writes the RAM; the
+        same bits of FC2Fh are F0000."""
+        regs = self.fc_regs or {}
+        pam = [(regs.get((0xFC2F, 0), 0) & 3) << 4]
+        for index in range(3):
+            value = regs.get((0xFC2E, index), 0)
+            pam += [value & 3 | value << 2 & 0x30, value >> 4 & 3 | value >> 2 & 0x30]
 
         def shadow_on() -> None:
             self.pam[0:7] = pam
@@ -6342,6 +6380,8 @@ class BiosEmulator:
             return self.sio_timer
         if port in self.board_chips:
             return self.board_chips[port].read(port)
+        if self.fc_regs is not None and 0xFC20 <= port <= 0xFC2F and size == 1:
+            return self.fc_regs.get(self._fc_register(port), 0)
         if self.bank_chip and port in (0x26, 0x27):
             return self.bank_index if port == 0x26 else self.bank_regs[self.bank_index]
         if self.hp_port and size == 1 and port - self.hp_port in (0, 1):
@@ -7197,9 +7237,10 @@ class BiosEmulator:
             return
         if port == 0xED and size == 1 and self.ec_index == 0x19 and self.vl82c480:
             # cache size 111b: the cache's data RAM in place of the DRAM, for POST to size it
-            # (Quadtel at F000:8435, which clears it then) - there is none on this board
+            # (Quadtel at F000:8435, which clears it then) - there is none on this board.
+            # Above 512 KB the DRAM stays: IBM's POST has its stack at 8000:8000 meanwhile
             self.ec_regs[0x19] = value & 0xFF
-            self._dram_row0(value & 7 != 7)
+            self._dram_row0(value & 7 != 7, 0x80000)
         if port == 0xED and size == 1 and self.vl48x_shadow:
             if self.ec_index in self.ec_regs and self.ec_index:
                 self.ec_regs[self.ec_index] = value & 0xFF
@@ -7223,6 +7264,11 @@ class BiosEmulator:
             self._set_a20(self.a20_kbc or self.a20_fast)
         if port == 0xC01 and self.attribute_chip:
             self._attribute_mode(value)
+        if self.fc_regs is not None and 0xFC20 <= port <= 0xFC2F and size == 1:
+            self.fc_regs[self._fc_register(port)] = value & 0xFF
+            if port >= 0xFC2E:
+                self._fc_shadow()
+            return
         if port in self.board_chips:
             for i in range(size):  # (a word: index and data, or a 16-bit address)
                 if port + i in self.board_chips:
@@ -7847,6 +7893,10 @@ class BiosEmulator:
                 value, [0xFA]
             )
             self.reply_grace = max(self.reply_grace, self.keyboard_grace)
+            if self.ibm_vl48x or self.fc_regs is not None:
+                # (IBM's POST throws away what is in the output buffer while it waits for the
+                # controller to take the byte: the acknowledgement comes after that)
+                self.kbc_busy = 2
 
     # --- snapshots --------------------------------------------------------------------------
 

@@ -79,6 +79,7 @@ import inno
 import installshield
 import dxp
 import intel_setup
+import ibm_setup
 import icl_setup
 import surepath_setup
 import insyde_scu_setup
@@ -2053,6 +2054,8 @@ def _setup_screens(
                 return _insyde_scu_screens(path, raw, pages)
             if rbsu_setup.is_rbsu(raw):  # HP's RBSU (ProLiant servers), from the ROM
                 return _rbsu_screens(path, raw, pages)
+            if ibm_setup.is_ibm(raw):  # IBM's own (PS/1, Aptiva; 1993-94)
+                return _ibm_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
                 return _tandon_screens(path, raw, pages)
             if chips_setup.is_chips_scat(raw):  # C&T's own BIOS for SCAT 286 boards
@@ -2187,11 +2190,16 @@ UNSUPPORTED_FAMILIES = [
     ),
     (
         b"(C) COPYRIGHT IBM CORPORATION 1981, 199",  # (Aptiva 2144, PS/1 2133A)
-        "IBM's own BIOS of its home PCs (PS/1 and Aptiva, about 1993-94): the texts of its setup "
-        "are packed in the ROM and its POST needs hardware the emulator does not have",
+        "IBM's own BIOS of its home PCs (about 1993-94) on a chipset the emulator does not know: "
+        "the texts of its setup are packed in the ROM",
     ),
     (
-        b"Embedded BIOS (tm) Version",  # (Whistle InterJet)
+        b"Whistle InterJet",  # (every text of its ROM is readable; its POST runs)
+        "the Whistle InterJet's firmware (General Software's Embedded BIOS, a small DOS and a "
+        "network boot loader); no setup program was found in it",
+    ),
+    (
+        b"Embedded BIOS (tm) Version",
         "General Software's Embedded BIOS (appliances and embedded PCs, 1990s): this reader "
         "knows no setup program of it",
     ),
@@ -2806,6 +2814,26 @@ def _tandon_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "Values are what the setup showed for an empty CMOS. The PC is emulated: memory, "
         "drives and devices are what POST found in the emulator. Images are attached."
     )
+    return result
+
+
+def _ibm_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(ibm_setup.IbmSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "IBM's own BIOS of its home PCs (PS/1 and Aptiva, 1993-94) with its Configuration "
+        "Utility, captured by running the whole ROM in an x86 emulator (POST offers it after "
+        "the errors it reports for a CMOS with a wrong checksum)"
+    )
+    result["note"] = (
+        "Values are the defaults POST wrote for a CMOS with a wrong checksum. The PC is "
+        "emulated: CPU, memory (4 MB), drives and ports are what POST found in the emulator. "
+    )
+    post = getattr(screens, "post", None)
+    if post is not None and " 104 " in post.text():
+        # (POST reads above a segment's limit, which the emulator does not check)
+        result["note"] += "The error 104 that POST shows is the emulator's, not the board's. "
+    result["note"] += "Images are attached."
     return result
 
 

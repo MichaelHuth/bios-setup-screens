@@ -9,6 +9,7 @@ import pytest
 
 import bios_emu
 import dxp
+import ibm_setup
 import icl_setup
 import insyde_scu_setup
 import microtec_setup
@@ -510,3 +511,66 @@ def test_intels_own_workstation_firmware_is_named() -> None:
 def test_icl_is_told_by_its_first_bytes() -> None:
     assert icl_setup.is_icl(image_of(0x20000, start=ICL))
     assert not icl_setup.is_icl(image_of(0x20000, mark=ICL))
+
+
+def test_ibms_serial_and_parallel_ports_answer_where_their_registers_put_them() -> None:
+    chip = ibm_setup.Pc8733x()
+    chip.write(0x398, 0)
+    chip.write(0x399, 0x03)  # the parallel port and the first serial one
+    chip.write(0x398, 1)
+    chip.write(0x399, 0x09)  # at 3BCh and 3E8h
+    assert chip.bases() == (0x3BC, 0x3E8, 0)
+    for port in (0x3BC, 0x3EF, 0x3F8, 0x378):
+        chip.write(port, 0x5A)
+    assert [chip.read(p) for p in (0x3BC, 0x3EF, 0x3F8, 0x378)] == [0x5A, 0x5A, 0xFF, 0xFF]
+    chip.write(0x3E9, 0xFF)  # interrupt enable: four bits; line status: nothing to send
+    assert (chip.read(0x3E9), chip.read(0x3ED)) == (0x0F, 0x60)
+    chip.write(0x3EB, 0x80)  # the divisor stands apart
+    chip.write(0x3E9, 0x12)
+    assert chip.read(0x3E9) == 0x12
+    chip.write(0x3EB, 0x03)
+    assert chip.read(0x3E9) == 0x0F
+
+    aptiva = ibm_setup.AptivaIo()
+    for index, value in ((0xC0, 0x0E), (0xC1, 0x0A)):
+        aptiva.write(0x108, index)
+        aptiva.write(0x109, value)
+    assert aptiva.bases() == (0x378, 0x3F8, 0x2E8)
+
+
+def ibm_pages(keys: list[str], pages: int) -> ibm_setup.IbmSetup:
+    """A setup of that many pages, on the first one; keys: what was pressed."""
+
+    class Pages:
+        stopped_reason = "polling the keyboard"
+        at = 1
+
+        def press_keys(self, codes: list[int]) -> None:
+            keys.append(next(k for k, v in ibm_setup.SCANCODES.items() if v == codes))
+            self.at = min(self.at + 1, pages)
+
+        def resume(self) -> Screen:
+            screen = Screen()
+            screen.write(0, 0, f"Configuration Utility   Page {self.at} of {pages}".encode(), 7)
+            return screen
+
+    setup = ibm_setup.IbmSetup.__new__(ibm_setup.IbmSetup)
+    emu = Pages()
+    setup.emu, setup.screen = emu, emu.resume()  # type: ignore[assignment]
+    return setup
+
+
+def test_ibms_setup_is_read_page_by_page() -> None:
+    keys: list[str] = []
+    names = [name for name, _, _ in ibm_pages(keys, 3).screens()]
+    title = "Configuration Utility"
+    assert names == [title, f"{title} (2)", f"{title} (3)"]
+    assert keys == ["pgdn", "pgdn"]
+
+
+def test_ibms_bios_needs_a_chipset_the_emulator_knows() -> None:
+    text = b"(C) COPYRIGHT IBM CORPORATION 1981, 1994"
+    assert ibm_setup.is_ibm(text + bios_emu.VL48X_IBM)
+    assert ibm_setup.is_ibm(text + bios_emu.IBM_FC2F)
+    assert not ibm_setup.is_ibm(text)
+    assert not ibm_setup.is_ibm(bios_emu.IBM_FC2F)

@@ -147,6 +147,11 @@ def test_a_recalibrate_after_one_reset_sense_reports_its_seek() -> None:
     fdc(0x07, 0x00)
     fdc(0x08)
     assert results() == [0x48, 0]
+    emu.fdc_no_drive, emu.fdc_drives = False, 1  # (drive A only)
+    for drive, st0 in ((0, 0x20), (1, 0x71)):  # B: abnormal end, seek end, no track 0
+        fdc(0x07, drive)
+        fdc(0x08)
+        assert results() == [st0, 0]
 
 
 def test_the_timer_counts_down() -> None:
@@ -3513,6 +3518,57 @@ def test_only_siemens_nixdorfs_early_award_starts_with_a_wrong_checksum(
         with pytest.raises(ValueError):
             award_emu_setup.AwardEmu(bytes(image))
         assert first[0] == cmos
+
+
+def test_ibms_ps1_has_its_shadow_ram_and_a_keyboard_that_answers_later() -> None:
+    def ibm(marker: bytes) -> bios_emu.BiosEmulator:
+        image = bytearray(b"\x11" * 0x20000)
+        image[0x100 : 0x100 + len(marker)] = marker
+        return bios_emu.BiosEmulator(bytes(image))
+
+    emu = ibm(bios_emu.VL48X_IBM)
+    emu._out(emu.uc, 0xEC, 1, 0x11, None)
+    emu._out(emu.uc, 0xED, 1, 0xFF, None)
+    assert emu._in(emu.uc, 0xED, 1, None) == 0xFF
+    assert emu.vl48x_shadow
+    # the acknowledgement is not there yet while POST empties the output buffer
+    for one, seen in ((emu, [0, 0, 1]), (ibm(b""), [1, 1, 1])):
+        one._out(one.uc, 0x60, 1, 0xFF, None)
+        assert [one._in(one.uc, 0x64, 1, None) & 1 for _ in range(3)] == seen
+
+
+def test_the_vl82c480s_cache_hides_no_more_than_512_kb_of_the_dram() -> None:
+    # [9000:0] and [600h] written before and read while the cache answers; [9000:2] written then
+    code = DS0 + b"\xb8\x00\x90\x8e\xc0\x26\xc7\x06\x00\x00\x34\x12"
+    code += b"\xc7\x06\x00\x06\x55\x55\xb0\x19\xe6\xec\xb0\x07\xe6\xed"
+    code += b"\x26\x8b\x1e\x00\x00\x8b\x0e\x00\x06\x26\xc7\x06\x02\x00\x78\x56"
+    code += b"\xb0\x19\xe6\xec\xb0\x00\xe6\xed" + HALT
+    image = bytearray(rom(code))
+    image[0x9000:0x9006] = b"82C480"
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.reg_read(bios_emu.UC_X86_REG_BX) == 0x1234
+    assert emu.uc.reg_read(bios_emu.UC_X86_REG_CX) == 0xFFFF
+    assert memory(emu, 0x90000, 4) == b"\x34\x12\x78\x56" and memory(emu, 0x600, 2) == b"\x55\x55"
+
+
+def test_the_aptivas_chipset_shows_its_shadow_ram() -> None:
+    image = bytearray(b"\x11" * 0x20000)
+    image[0x100:0x110] = bios_emu.IBM_FC2F
+    emu = bios_emu.BiosEmulator(bytes(image))
+
+    def out(port: int, value: int) -> None:
+        emu._out(emu.uc, port, 1, value, None)
+
+    out(0xFC22, 2)  # E0000: 32 KB read and written, 32 KB read only
+    out(0xFC2E, 0x5F)
+    out(0xFC22, 0)  # C0000: off
+    out(0xFC2E, 0x00)
+    out(0xFC2F, 0x02)  # F0000: only written
+    assert list(emu.pam) == [0x20, 0, 0, 0, 0, 0x33, 0x11]
+    out(0xFC22, 2)
+    assert (emu._in(emu.uc, 0xFC2E, 1, None), emu._in(emu.uc, 0xFC2F, 1, None)) == (0x5F, 2)
+    assert bios_emu.BiosEmulator(rom(HALT)).fc_regs is None
 
 
 def test_a_timer_tick_not_taken_is_lost_when_mode_0_begins() -> None:
