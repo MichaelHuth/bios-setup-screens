@@ -124,6 +124,8 @@ REFRESH_PER_TICK = 3640
 DELAY_PORTS = frozenset((0xE0, 0xEB, 0xED))
 CMOS_POLLS = 2_000_000  # reads of one CMOS register in a row that stop a run (cmos_polls)
 BEEPS = 200  # beeps that stop a run: POST beeping its error for ever (AMI's error-beep loop)
+# "mov ebx,8000C854h" with a return address in SP: the 450KX's bridge at 0:19h, before there is RAM
+ORION_BOOT = bytes.fromhex("66bb54c80000bc")
 TRENT_MARK = b"@(#)Apricot VT/GTB+ BIOS"  # Apricot's Trent (IBM's SurePath core)
 ICL_MARK = b"OKICL1"  # the start of Fujitsu ICL's own BIOS (ErgoPro)
 # "in al,61h" twice in a row: both reads fall into one 15 us refresh period (ICL ErgoPro e452:
@@ -991,6 +993,14 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         # a Siemens Nixdorf PCD-6 (D931): 450KX/GX by the registers POST writes, no ID in the
         # ROM: memory controller at 0:14h, bridge to PCI bus 0 at 0:19h, the ISA bridge at 0:0
         devices[(0, 0)] = pci_config(0x8086, 0x0484, 0x060100)
+        devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
+        devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
+        return devices
+    if not devices and ORION_BOOT in rom:
+        # Dell's Dimension XPS Pro (1996, Intel's Express BIOS): 450KX and PIIX3 (at device 2) by
+        # the registers its boot block writes; no ID in the ROM, its body is packed
+        devices[(2, 0)] = pci_config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(2, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
         devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
         return devices

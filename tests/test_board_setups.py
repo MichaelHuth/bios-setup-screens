@@ -8,6 +8,7 @@ import struct
 import pytest
 
 import bios_emu
+import dxp
 import icl_setup
 import screen_tools
 import surepath_setup
@@ -37,6 +38,24 @@ def test_two_reads_of_port_61h_in_a_row_see_the_same_refresh_bit() -> None:
     assert (first ^ second) & 0x10  # (with a toggle for each read the second never changed)
 
 
+@pytest.mark.parametrize(
+    ("start", "mark", "ids"),
+    (
+        (ICL, b"", {(0, 0): 0x7030, (12, 0): 0x7000, (12, 1): 0x7010}),
+        (b"", bios_emu.TRENT_MARK, {(0, 0): 0x1250, (7, 0): 0x7000, (7, 1): 0x7010}),
+        (
+            b"",
+            bios_emu.ORION_BOOT,
+            {(2, 0): 0x7000, (2, 1): 0x7010, (0x14, 0): 0x84C5, (0x19, 0): 0x84C4},
+        ),
+    ),
+)
+def test_boards_whose_rom_names_no_pci_id_have_their_chipset(
+    start: bytes, mark: bytes, ids: dict[tuple[int, int], int]
+) -> None:
+    emu = bios_emu.BiosEmulator(image_of(0x20000, start=start, mark=mark))
+    found = {at: struct.unpack_from("<HH", cfg) for at, cfg in emu.pci_devices.items()}
+    assert found == {at: (0x8086, device) for at, device in ids.items()}
 
 
 def test_icls_flash_takes_commands_and_its_mode_set_notes_a_color_display() -> None:
@@ -91,10 +110,46 @@ def test_an_ergopro_diskette_gives_the_image_whose_post_runs(
     assert screen_tools._from_disk(b"") == files["B56.BIN"]
 
 
+def test_the_dimension_xps_pros_image_has_the_regular_bios_on_top(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    blocks = [bytearray(bytes([n]) * 0x10000) for n in range(1, 5)]
+    blocks[2][:9] = b"DELLBIOS\0"
+    blocks[2][0xFFF0:0xFFF5] = b"\xea\x5b\xe0\x00\xf0"
+    blocks[3][0xFFF0:0xFFF5] = b"\xea\x5b\xc0\x00\xf0"  # (starts the recovery only)
+    data = b"program" + b"".join(blocks) + bios_emu.DELL_MARK
+    monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
+    monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
+    first, second, third, fourth = blocks
+    assert screen_tools._dell_lzexe_image(b"") == second + first + fourth + third
 
 
+def dxp_track(data: bytes, used: list[int]) -> bytes:
+    """A track as Disk eXPress packs it, all literals: 16 byte values, each with a 4-bit code."""
+    bits = f"{len(data):016b}"  # the symbols before the next trees
+    # the tree of the code lengths' codes: 0 for "not used", 1 for "4 bits" (symbols 0 and 6)
+    bits += f"{7:05b}" + "001" + "000" * 2 + "00" + "000" * 3 + "001"
+    bits += f"{256:09b}" + "".join("1" if value in used else "0" for value in range(256))
+    bits += f"{0:04b}{0:04b}"  # no distances
+    bits += "".join(f"{used.index(b):04b}" for b in data)
+    bits += "1" * (-len(bits) % 8)
+    packed = int(bits, 2).to_bytes(len(bits) // 8, "big") + b"\xff" * 40  # (no trees behind it)
+    return struct.pack("<H", len(packed)) + packed
 
 
+def test_a_disk_express_image_is_found_by_its_first_sector_alone() -> None:
+    sector = bytearray(b"\xf6" * 512)
+    sector[11:24] = struct.pack("<HBHBHHBH", 512, 1, 1, 2, 16, 18, 0xF0, 1)
+    sector[24:28] = struct.pack("<HH", 9, 2)
+    sector[32:36] = bytes(4)
+    sector[510:] = b"\x55\xaa"
+    disk = bytes(sector) + bytes(range(16)) * 32 * 17
+    disk = bytes(b if b in sector else 0xF6 for b in disk)
+    used = sorted(set(disk))
+    used = sorted(used + list(range(0x20, 0x20 + 16 - len(used))))
+    tracks = [dxp_track(disk[at : at + 512 * 9], used) for at in (0, 512 * 9)]
+    program = b"MZ" + b"\0" * 0xFFE
+    assert dxp.disk_image(program + b"".join(tracks)) == disk
 
 
 # --- Apricot's Trent: IBM SurePath Setup -------------------------------------------------------

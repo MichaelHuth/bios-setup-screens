@@ -1,6 +1,6 @@
 """Unpack a Disk eXPress (DXP 2.x, Albert J. Shan) self-extracting diskette image (Dell's
-BIOS update diskettes of about 2002, OptiPlex GX240), worked out from the self-extractor's
-code; the files are data, never run.
+BIOS update diskettes of about 1996-2002: Dimension XPS Pro, OptiPlex GX240), worked out from
+the self-extractor's code; the files are data, never run.
 
 Returns the raw diskette image (boot sector first, zero padded to the size the
 boot sector's BPB describes), or raises ValueError for images this code does
@@ -322,10 +322,10 @@ def disk_image(raw: bytes) -> bytes:
         try:
             if size == 1:
                 continue
-            probe = (
+            probe = (  # (the boot sector only: behind the track's end the stream is over)
                 raw[p + 2 : p + 2 + size]
                 if size >= MAX_TRACK
-                else _Dec(raw[p + 2 : p + 2 + size] + b"\x00\x00", 0).track(0x4000)
+                else _Dec(raw[p + 2 : p + 2 + size] + b"\x00\x00", 0).track(512)
             )
         except Exception:
             continue

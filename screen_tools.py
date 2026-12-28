@@ -1535,6 +1535,16 @@ def _dell_lzexe_image(raw: bytes) -> bytes | None:
             if start >= 0 and slot[:1] == b"\xe9" and slot[3:] == b"\xff" * 13:
                 return data[start : start + size]
     for m in re.finditer(b"DELLBIOS\0", data):  # (OptiPlex 560L: Intel's core, 128 KB)
+        at = m.start()
+        if (
+            at >= 0x20000
+            and data[at + 0xFFF0 : at + 0xFFF5] == b"\xea\x5b\xe0\x00\xf0"
+            and data[at + 0x1FFF0 : at + 0x1FFF5] == b"\xea\x5b\xc0\x00\xf0"
+        ):
+            # (Dimension XPS Pro: 256 KB, whose last 64 KB only recover from a diskette; the
+            # regular BIOS has each pair of 64 KB the other way round)
+            blocks = [data[at + n : at + n + 0x10000] for n in (-0x10000, -0x20000, 0x10000, 0)]
+            return b"".join(blocks)
         if data[m.start() + 0x1FFF0 : m.start() + 0x1FFF5] == b"\xea\x5b\xe0\x00\xf0":
             # (the F000 half first, as its module table has it; the other half ends in the
             # recovery boot block, whose short POST only boots a diskette)
