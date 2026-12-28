@@ -25,6 +25,7 @@ import phoenix_setup
 import prompt_setup
 import quadtel_setup
 import screen_tools
+import winbios_setup
 from minirom import CODE_AT, DS0, HALT, OUT, putc, rom, set_vector, store_al, text
 from textscreen import Screen
 
@@ -2955,3 +2956,41 @@ def test_typing_starts_at_a_post_code() -> None:
     assert emu.irq_hook is None
     emu._out(emu.uc, 0x80, 1, 0x37, None)
     assert emu.irq_hook is not None and emu.hw_keys == [0x53, 0xD3]
+
+
+def test_ami_setups_start_with_a_wrong_cmos_checksum(monkeypatch: pytest.MonkeyPatch) -> None:
+    good, bad = ami_setup.default_cmos(), ami_setup.bad_cmos()
+    assert [i for i in range(128) if good[i] != bad[i]] == [0x2F]
+    first = []
+    original = bios_emu.BiosEmulator.__init__
+
+    def noted(self: bios_emu.BiosEmulator, *args: object, **kwargs: object) -> None:
+        first.append(kwargs["cmos"])
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "__init__", noted)
+    titles = (ami_easy_setup.TITLE, ami_hiflex_setup.TITLES[0])
+    for title, driver in zip(titles, (ami_easy_setup.AmiEasySetup, ami_hiflex_setup.AmiHiFlex)):
+        image = bytearray(rom(HALT))
+        image[0x8000 : 0x8000 + len(title)] = title
+        image[0x9000:0x9008] = struct.pack("<HHHH", 0x8086, 0x7190, 0x8086, 0x7110)
+        with pytest.raises(ValueError, match="did not start"):
+            driver(bytes(image))
+        assert first[0] == bad  # (so that POST puts the BIOS's own defaults in)
+        first.clear()
+
+
+def test_a_winbios_starts_again_with_a_valid_cmos(monkeypatch: pytest.MonkeyPatch) -> None:
+    tried = []
+    original = bios_emu.BiosEmulator.__init__
+
+    def noted(self: bios_emu.BiosEmulator, *args: object, **kwargs: object) -> None:
+        tried.append(kwargs["cmos"])
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "__init__", noted)
+    image = bytearray(rom(HALT))
+    image[0:8] = b"AMIBIOSC"
+    with pytest.raises(ValueError, match="POST did not finish"):
+        winbios_setup.WinBios(bytes(image))
+    assert tried[0] == ami_setup.bad_cmos() and tried[-1] == ami_setup.default_cmos()

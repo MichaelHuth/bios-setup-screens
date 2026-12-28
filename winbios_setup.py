@@ -173,14 +173,24 @@ def _in_setup(screen: Screen) -> bool:
 
 
 class WinBios:
-    def __init__(self, rom: bytes, host_id: int = 0):
+    def __init__(self, rom: bytes):
         self.kind = winbios_kind(rom)
         if not self.kind:
             raise ValueError("not an AMI WinBIOS image")
         self.rom = rom
+        # with a wrong checksum POST puts the BIOS's defaults in (with a valid one it kept our
+        # bytes, odd port addresses among them); a few get through with a valid one only (a778,
+        # dge9161, 101199)
+        try:
+            self._start(rom, ami_setup.bad_cmos())
+        except ValueError:
+            self._start(rom, ami_setup.default_cmos())
+
+    def _start(self, rom: bytes, cmos: bytes, host_id: int = 0) -> None:
+        """Runs POST up to the setup."""
+        first_cmos = cmos
         # some boards reset once at power-on (Supermicro P5MMS: CMOS 7Fh bit 0 set, then a
         # reset through CF9h): POST again with the CMOS it left
-        cmos = ami_setup.default_cmos()
         try:  # the chipset's PCI IDs may be only in the compressed modules (Tyan S1563S)
             modules = ami.extract(rom)[1]
         except Exception:
@@ -262,8 +272,7 @@ class WinBios:
                 if not host_id and (0, 0) not in emu.pci_devices:
                     # (no chipset found, its IDs packed: POST again on a 430FX, 5280-v101's
                     # "INTEL-FX", whose POST cleared F0000 as plain RAM and ran into it)
-                    # pylint: disable-next=non-parent-init-called
-                    self.__init__(rom, HOST_430FX)  # type: ignore[misc]
+                    self._start(rom, first_cmos, HOST_430FX)
                     return
                 raise ValueError(f"POST did not finish: {emu.stopped_reason}")
             runtime = bytes(emu.uc.mem_read(0xF0000, 0x10000))

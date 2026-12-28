@@ -49,6 +49,13 @@ def default_cmos() -> bytes:
     return bytes(c)
 
 
+def bad_cmos() -> bytes:
+    """The same with a wrong checksum: POST then puts the BIOS's own defaults in. (With a valid
+    one it keeps what the setup's "optimal settings" leave alone too: no drives.)"""
+    c = default_cmos()
+    return c[:0x2F] + bytes((c[0x2F] ^ 0xFF,)) + c[0x30:]
+
+
 def find_entry(rom: bytes) -> int:
     m = ENTRY.search(rom) or ENTRY_OLD.search(rom) or ENTRY_OLD2.search(rom)
     if not m:

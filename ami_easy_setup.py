@@ -61,7 +61,8 @@ class AmiEasySetup:
         hints = b"".join(m.get("data") or b"" for m in modules)
         if TITLE not in rom + hints:
             raise ValueError("not an AMIBIOS with the Easy Setup")
-        cmos, cmos_hi = ami_setup.default_cmos(), None
+        # (F5 leaves the drive types alone: "Auto" where POST has put its defaults in)
+        cmos, cmos_hi = ami_setup.bad_cmos(), None
         signature = ami.cpu_signature(modules)  # (a processor POST knows: see ami)
         # a host that takes no 16 MB DIMM gets 64 MB, as in the Hi-Flex route (discopb15, 845:
         # its boot block halts with EEh, the geometry of the 16 MB one is not in its table)

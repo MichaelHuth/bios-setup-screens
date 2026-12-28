@@ -263,7 +263,7 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
         hints = b"".join(m.get("data") or b"" for m in modules)
         if not any(t in hints.upper() or t in rom.upper() for t in TITLES):
             raise ValueError("not an AMIBIOS with the Simple/Hi-Flex setup")
-        cmos, cmos_hi, spoils = ami_setup.default_cmos(), None, 0
+        cmos, cmos_hi, spoils = ami_setup.bad_cmos(), None, 0
         # PCChips M768VMR (VIA 691/586): its RAM sizing looks for the RAM again
         # above its end (as on DIMMs of fewer rows), and POST waits for a device at I/O 5F00h
         # (unknown) to read 02h, ready; POST takes long
@@ -367,6 +367,14 @@ class AmiHiFlex(award_emu_setup.AwardEmu):
             before = text
             started = time.monotonic()
             screen = emu.resume()
+            if emu.on_mono_page() and not mono:  # (a9622d: its setup, after the error pause)
+                mono, before = True, None
+                emu = bios_emu.BiosEmulator(
+                    rom, cmos=cmos, max_instructions=100_000_000, hints=hints, ram_mb=ram_mb
+                )
+                emu.use_processor(signature)
+                emu._video_rom(hook_int10=True)
+                screen = emu.run(0xF000, 0xFFF0)
             slow = time.monotonic() - started > 20  # (PCChips M748LMRT: 3 s a run, it gets there)
         if "SETUP UTIL" not in screen.text():
             # with the timer interrupt running and DEL pressed when POST offers it (Top Star
