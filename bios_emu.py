@@ -605,6 +605,9 @@ CLOCK_CHIP = bytes(7) + b"\x01\x28" + bytes(247)
 SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
 SIS_5511, SIS_5597 = b"\x39\x10\x11\x55", b"\x39\x10\x97\x55"
 SIS_501 = b"\x39\x10\x06\x04"
+# SiS 6205 (1039:0205), the VGA on the board that shares the 5511's RAM: its ID with its place,
+# device 13h function 0, in POST's list of the video BIOSes in the ROM (AMI, c55aio06)
+SIS_6205_AT_13 = b"\x39\x10\x05\x02\x98"
 
 
 # UMC 486 chipset (UM8881F host bridge, UM8886 ISA bridge): device, function, ID, class.
@@ -1144,7 +1147,10 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         if rom.count(struct.pack("<HH", 0x1039, host)) or rom.count(
             struct.pack("<HH", host, 0x1039)
         ):
-            return _sis_devices(host)
+            sis = _sis_devices(host)
+            if host == 0x5511 and SIS_6205_AT_13 in rom:
+                sis[(0x13, 0)] = pci_config(0x1039, 0x0205, 0x030000)
+            return sis
     if rom.count(struct.pack("<HH", 0x1039, 0x0200)):  # the 5597/5598's built-in VGA: some
         return _sis_devices(0x5597)  # AMI builds (PCChips M571) name only it and the 5571
     if all(code in rom for code in SIS_501_BOOT):
@@ -2307,7 +2313,10 @@ class BiosEmulator:
         self._clear_screen(0x07)
         for height, addr in FONT_ADDRS.items():
             self.uc.mem_write(addr, FONTS[height])
-        self._video_rom()
+        # (a SiS 6205 on the board: POST unpacks its video BIOS and gives it a part of the RAM, the
+        # host's 87h-8Fh, but not while there is a ROM at C0000, which is another card's)
+        if self.pci_devices.get((0x13, 0), b"")[0:4] != SIS_6205_AT_13[:4]:
+            self._video_rom()
         if (2, 0) in self.pci_devices and self.pci_devices[(2, 0)][0:4] == struct.pack(
             "<HH", 0x1234, 0x1111
         ):
@@ -3481,6 +3490,16 @@ class BiosEmulator:
         self.uc.mem_write(0xC0000, empty)
         at = 0xC0000 - SHADOW_BASE
         self.rom_view = self.rom_view[:at] + empty + self.rom_view[at + 0x8000 :]
+
+    def _font_addr(self, height: int) -> int:
+        """Where the video ROM keeps this font: in the emulator's own at FONT_ADDRS. A SiS 6205's
+        BIOS, unpacked over it, has its fonts 8x8, 8x14 and 8x16 one behind the other."""
+        if self.pci_devices.get((0x13, 0), b"")[0:4] == SIS_6205_AT_13[:4]:
+            letters = FONTS[8][0x41 * 8 : 0x44 * 8]  # (ABC)
+            at = bytes(self.uc.mem_read(0xC0000, 0x8000)).find(letters) - 0x41 * 8
+            if at >= 0:
+                return 0xC0000 + at + {8: 0, 14: 0x800, 16: 0x1600}[height]
+        return FONT_ADDRS[height]
 
     def hooking_video_rom(self) -> None:
         """The video ROM that points INT 10h into itself, also behind the shadow RAM: some POSTs
@@ -5523,7 +5542,9 @@ class BiosEmulator:
                 # bi98118m's Hi-Flex setup draws in mode 12h with the font INT 43h points to:
                 # left at the system BIOS's own vector, into code, every letter came out solid)
                 height = {200: 8, 350: 14}.get(PLANAR_MODES[mode][1], 16)
-                self.uc.mem_write(0x43 * 4, struct.pack("<HH", FONT_ADDRS[height] & 0xFFFF, 0xC000))
+                self.uc.mem_write(
+                    0x43 * 4, struct.pack("<HH", self._font_addr(height) & 0xFFFF, 0xC000)
+                )
         elif ah == 0x02:
             self._set_cursor(r(UC_X86_REG_DL), r(UC_X86_REG_DH))
         elif ah == 0x03:
@@ -5601,7 +5622,9 @@ class BiosEmulator:
             height = {2: 14, 3: 8, 4: 8, 5: 14, 6: 16, 7: 16}.get(
                 r(UC_X86_REG_BH), self.char_height
             )
-            addr = FONT_ADDRS[height] + (0x400 if r(UC_X86_REG_BH) == 4 else 0)  # 4: upper half
+            addr = self._font_addr(height) + (
+                0x400 if r(UC_X86_REG_BH) == 4 else 0
+            )  # 4: upper half
             uc.reg_write(UC_X86_REG_ES, addr >> 4)
             uc.reg_write(UC_X86_REG_BP, addr & 0xF)
             uc.reg_write(UC_X86_REG_CX, self.char_height)

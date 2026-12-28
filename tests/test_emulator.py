@@ -2982,6 +2982,20 @@ def test_page_titles_between_rows_of_asterisks() -> None:
     assert title and title.group(1) == "Standard System Parameters"
 
 
+def test_a_sis_6205_on_the_board_brings_its_own_video_bios() -> None:
+    image = bytearray(rom(HALT))
+    image[0x8000:0x8004] = struct.pack("<HH", 0x1039, 0x5511)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert (0x13, 0) not in emu.pci_devices and memory(emu, 0xC0000, 2) == b"\x55\xaa"
+    image[0x8010:0x8015] = bios_emu.SIS_6205_AT_13
+    emu = bios_emu.BiosEmulator(bytes(image))
+    assert emu.pci_devices[(0x13, 0)][0:4] == struct.pack("<HH", 0x1039, 0x0205)
+    assert memory(emu, 0xC0000, 2) == bytes(2)  # (nothing there until POST unpacks it)
+    # unpacked, it covers the emulator's fonts too: INT 10h names those of that BIOS then
+    emu.uc.mem_write(0xC0000, (bytes(0x464D) + bios_emu.FONTS[8]).ljust(0x8000, b"\0"))
+    assert [emu._font_addr(h) for h in (8, 14, 16)] == [0xC464D, 0xC4E4D, 0xC5C4D]
+
+
 def test_a_sis_5511_has_its_shadow_registers_at_80h_to_86h() -> None:
     image = bytearray(rom(HALT))
     image[0x8000:0x8004] = struct.pack("<HH", 0x1039, 0x5511)
