@@ -1490,6 +1490,13 @@ ATTRIBUTE_RAM = bytes.fromhex("BA0D0C86C8EE86C867880B")
 # ALR's Evolution IV (EISA, its own chipset at 0C00h-0C4Fh): register 0C30h bit 0 opens A20,
 # "mov dx,0C30h / in al,dx / or al,1 / out dx,al"
 ALR_A20 = bytes.fromhex("5052BA300CEC0C01EE5A58F8C3")
+# "mov ax,E000h / mov es,ax / mov ds,ax / xor di,di / xor si,si / mov cx,8000h / rep movsw": POST
+# copies E0000 onto itself into the shadow RAM (VLSI's 486 chips, CompuAdd LP486MS)
+E000_COPY = bytes.fromhex("B800E08EC08ED833FF33F6B90080F3A5")
+# Phoenix boot blocks that read the board's jumpers at port 78h: with bit 7 (CompuAdd LP486MS) or
+# bit 5 (Packard Bell PB430) set they wait for a recovery diskette for ever
+RECOVERY_JUMPER = (bytes.fromhex("E478A8807503E9"), bytes.fromhex("E478A8207407C606100401"))
+
 # PhoenixBIOS on a SiS 96x south bridge (Fujitsu Siemens D1875), from its boot block: writes the
 # ACPI base F000h to registers 74h and 75h of the LPC bridge at 0:2.0
 SIS_PHOENIX = bytes.fromhex("b90200bb00f08afbb374")
@@ -2438,6 +2445,8 @@ class BiosEmulator:
         if self.sis_phoenix:  # the audio function's I/O at A000h: POST waits while its codec is
             self.board_chips.update(dict.fromkeys(range(0xA000, 0xA100), IdleChip()))  # busy
         self.alr = ALR_A20 in full_rom
+        self.e000_copy = E000_COPY in full_rom
+        self.recovery_jumper = any(code in full_rom for code in RECOVERY_JUMPER)
         if self.alr:
             self.board_chips.update(dict.fromkeys(range(0xC00, 0xC50), Latches()))
         # (see ATTRIBUTE_RAM; the RAM itself does not take such a write: what it held is kept in
@@ -5934,6 +5943,8 @@ class BiosEmulator:
                     return counter & 0xFF
             self.pit1_latch = None
             return counter >> 8 if self.pit1_access == 3 else counter & 0xFF
+        if port == 0x78 and self.recovery_jumper:
+            return 0x5F  # (not set)
         if port == 0x42:
             self._pit_used()
             counter = self._pit_value() if self.pit2_latch is None else self.pit2_latch
@@ -6327,7 +6338,10 @@ class BiosEmulator:
         """Register 11h through ECh/EDh (the chipset of the 1998 Award 3.20 images fts...d824
         and fts...d4hvl: AAh, then a far jump into E000 to go on there while it copies
         E000 to F000): two bits for each 16 KB of E0000-EFFFF, 10b shows the ROM's top
-        64 KB, the BIOS's own segment, there as well."""
+        64 KB, the BIOS's own segment, there as well. Where POST has copied E0000 onto itself
+        (01b: ROM read, RAM written), 10b shows that copy."""
+        if self.e000_copy:
+            return
         blocks = [block for block in range(4) if value >> 2 * block & 3 == 2]
         if not blocks:  # (other boards' 11h: F5h, F0h - jet-fm27c512)
             return

@@ -2824,3 +2824,26 @@ def test_a_long_error_beep_is_cut_short() -> None:
     emu = bios_emu.BiosEmulator(rom(code), max_instructions=20_000_000)
     emu.run(0xF000, 0xFFF0)
     assert emu.stopped_reason == "halted"
+
+
+def test_a_recovery_jumper_at_port_78h_is_not_set() -> None:
+    for code, bit in zip(bios_emu.RECOVERY_JUMPER, (0x80, 0x20)):
+        emu = _board(code)
+        assert not emu._in(emu.uc, 0x78, 1, None) & bit
+    emu = _board(b"")
+    assert emu._in(emu.uc, 0x78, 1, None) == 0xFF
+
+
+def test_register_11h_shows_the_copy_post_made_of_e0000() -> None:
+    for marker, shown in ((b"", True), (bios_emu.E000_COPY, False)):  # (the ROM's top or not)
+        emu = _board(marker)
+        emu.uc.mem_write(0xE0000, b"setup")
+        emu._e000_rom(0xAA)
+        assert (memory(emu, 0xE0000, 5) != b"setup") is shown
+
+
+def test_page_titles_between_rows_of_asterisks() -> None:
+    title = phoenix_old_setup.TITLE.search("*************** Advanced CMOS setup **************")
+    assert title and title.group(1) == "Advanced CMOS setup"
+    title = phoenix_old_setup.TITLE.search("   ** Standard System Parameters **   ")
+    assert title and title.group(1) == "Standard System Parameters"

@@ -62,7 +62,7 @@ TITLE_LINE = re.compile(
     r"(?m)^[\s║]*[A-Za-z][A-Za-z0-9 ./-]*\b(SETUP|Configuration) (UTILITY|Utility)[\s║]*$"
 )
 BOX_TITLE = re.compile(r"║[^║\n]*\b(SETUP|Configuration) (UTILITY|Utility)[^║\n]*║")
-TITLE = re.compile(r"\*\* *(.+?) *\*\*")
+TITLE = re.compile(r"\*\* *([^*\s][^*\n]*?) *\*\*")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 12
 ANY_KEY = re.compile(r"(?i)<?(press|hit) any key")
@@ -165,6 +165,8 @@ def in_setup(text: str) -> bool:
 
 def frame_title(screen: Screen) -> str:
     """1.10: the page's name on the line below "Phoenix Technologies Ltd." (version left out)."""
+    if m := TITLE.search(screen.text()):  # ("** Standard System Parameters **": CompuAdd)
+        return m.group(1)
     lines = [l.strip(" ║") for l in screen.text().split("\n")]
     for i, line in enumerate(lines[:-1]):
         if "Phoenix Technologies" in line:
@@ -382,7 +384,9 @@ class PhoenixOld:
                 hint = re.search(word + HINT, text)
                 # ("PgUp=Next Menu" and "Page 1" in the frame: Texas Microsystems N286)
                 numbered = re.search(word + r"\s*=\s*Next", text) and NUMBER.search(text)
-                if not hint and not numbered:
+                # ("PgUp/Dn" in the menu line, no page number: CompuAdd LP486MS)
+                turned = key is PGDN and "PgUp/Dn" in text and TITLE.search(text)
+                if not hint and not numbered and not turned:
                     continue
                 for n in range(1, MAX_PAGES):  # (the pages form a ring: ALR)
                     self.emu.restore(self.start)
