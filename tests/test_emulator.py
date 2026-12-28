@@ -2893,3 +2893,22 @@ def test_a_board_with_an_m1217_and_no_pci_runs_its_post() -> None:
     titled[0x9000:0x9005] = ami_hiflex_setup.M1217_UNLOCK
     with pytest.raises(ami_hiflex_setup.PostStopped, match="did not start"):
         ami_hiflex_setup.AmiHiFlex(bytes(titled))
+
+
+def test_the_easy_setup_gives_an_845_a_64_mb_dimm(monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes = []
+    original = bios_emu.BiosEmulator.__init__
+
+    def noted(self: bios_emu.BiosEmulator, *args: object, **kwargs: object) -> None:
+        sizes.append(kwargs.get("ram_mb", 16))
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "__init__", noted)
+    for ids, size in (((0x1A30, 0x2440), 64), ((0x7190, 0x7110), 16)):
+        image = bytearray(rom(HALT))
+        image[0x8000:0x8014] = ami_easy_setup.TITLE
+        image[0x9000:0x9008] = struct.pack("<HHHH", 0x8086, ids[0], 0x8086, ids[1])
+        with pytest.raises(ValueError, match="did not start"):
+            ami_easy_setup.AmiEasySetup(bytes(image))
+        assert set(sizes) == {size}
+        sizes.clear()
