@@ -74,6 +74,7 @@ import inno
 import dxp
 import intel_setup
 import icl_setup
+import surepath_setup
 import intel_static_setup
 import mr_setup
 import softpaq
@@ -1920,6 +1921,8 @@ def _setup_screens(
                 return _prompt_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
                 return _pulldown_screens(path, raw, pages)
+            if surepath_setup.is_surepath(raw):  # Apricot's Trent (IBM's core, 1998)
+                return _surepath_screens(path, raw, pages)
             if icl_setup.is_icl(raw):  # Fujitsu ICL's own BIOS (ErgoPro, 1996-97)
                 return _icl_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
@@ -2672,6 +2675,23 @@ def _icl_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, memory, "
         "drives and devices are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
+def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(surepath_setup.SurePathSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Apricot Trent BIOS (1998, IBM's core) with IBM SurePath Setup, captured by running the "
+        "ROM in an x86 emulator (F1 at POST); the file holds two images for two boards, this is "
+        "the first one's"
+    )
+    result["note"] = (
+        "Values are what the setup showed after it corrected an empty CMOS; the windows behind "
+        "are its error messages about that. The PC is emulated: CPU, memory, drives and devices "
+        "are what POST found in the emulator. Of longer lists only the start is shown. Images "
+        "are attached."
     )
     return result
 

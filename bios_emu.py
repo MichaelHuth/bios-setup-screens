@@ -124,6 +124,7 @@ REFRESH_PER_TICK = 3640
 DELAY_PORTS = frozenset((0xE0, 0xEB, 0xED))
 CMOS_POLLS = 2_000_000  # reads of one CMOS register in a row that stop a run (cmos_polls)
 BEEPS = 200  # beeps that stop a run: POST beeping its error for ever (AMI's error-beep loop)
+TRENT_MARK = b"@(#)Apricot VT/GTB+ BIOS"  # Apricot's Trent (IBM's SurePath core)
 ICL_MARK = b"OKICL1"  # the start of Fujitsu ICL's own BIOS (ErgoPro)
 # "in al,61h" twice in a row: both reads fall into one 15 us refresh period (ICL ErgoPro e452:
 # with a toggle on each, the loop testing the second read never saw the bit set)
@@ -992,6 +993,13 @@ def _pci_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
         devices[(0, 0)] = pci_config(0x8086, 0x0484, 0x060100)
         devices[(0x14, 0)] = pci_config(0x8086, 0x84C5, 0x050000, 4)
         devices[(0x19, 0)] = pci_config(0x8086, 0x84C4, 0x060000, 4)
+        return devices
+    if not devices and TRENT_MARK in rom:
+        # Apricot Trent (1998): 430HX and PIIX3 (at device 7) by the registers POST writes; the
+        # ROM names no ID
+        devices[(0, 0)] = pci_config(0x8086, 0x1250, 0x060000, 3)
+        devices[(7, 0)] = pci_config(0x8086, 0x7000, 0x060100, header=0x80)
+        devices[(7, 1)] = pci_config(0x8086, 0x7010, 0x010180)
         return devices
     if not devices and rom.startswith(ICL_MARK):
         # Fujitsu ICL ErgoPro e452 (1996-97): 430VX and PIIX3 (at device 12) by the registers

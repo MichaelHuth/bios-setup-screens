@@ -10,7 +10,9 @@ import pytest
 import bios_emu
 import icl_setup
 import screen_tools
+import surepath_setup
 from minirom import DS0, HALT, OUT, rom, store_al
+from textscreen import Screen
 
 ICL = bios_emu.ICL_MARK
 
@@ -95,12 +97,57 @@ def test_an_ergopro_diskette_gives_the_image_whose_post_runs(
 
 
 
+# --- Apricot's Trent: IBM SurePath Setup -------------------------------------------------------
 
 
+def test_a_trents_image_has_the_bios_below_the_recovery_code() -> None:
+    low = bios_emu.TRENT_MARK.ljust(0x20000, b"\1")
+    high = surepath_setup.RECOVERY.ljust(0x20000, b"\2")
+    assert surepath_setup.board_image(b"header" + (low + high) * 2) == high + low
+    assert surepath_setup.is_surepath(low + high)
+    assert not surepath_setup.is_surepath(high + low)
 
 
+def test_a_surepath_windows_lines_and_the_selected_one() -> None:
+    before, after = Screen(), Screen()
+    after.fill(10, 3, 40, 10, 0x17)
+    after.write(10, 3, b"\xda" + b"\xc4" * 29 + b"\xbf", 0x17)
+    after.write(10, 10, b"\xc0" + b"\xc4" * 29 + b"\xd9", 0x17)
+    for row in range(4, 10):
+        after.put(10, row, 0xB3, 0x17)
+        after.put(40, row, 0xB3, 0x17)
+    after.write(12, 6, b"\x10 Drives", 0x17)
+    after.write(12, 7, b"\x07 Clock", 0x17)
+    after.write(14, 7, b"Clock", 0x1F)
+    after.write(12, 8, b"\x10 Port  [On ]", 0x17)
+    window = surepath_setup.opened(before, after)
+    assert window == (10, 3, 40, 10)
+    assert surepath_setup.selected(after, window) == 7
+    lines = [surepath_setup.line(after, window, row) for row in (6, 7, 8)]
+    assert lines == [("Drives", True), ("Clock", True), ("Port [On ]", False)]
+    assert surepath_setup.opened(after, after) is None
 
 
+@pytest.mark.parametrize("spaces", (0, 3))
+def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int) -> None:
+    def drawn(routine: bytes) -> tuple[list[list[int]], list[list[int]]]:
+        setup = b"\xfc\x55\x8b\xec\x53\x51\x52\x56\x57"  # cld ; push bp ; mov bp,sp ; push ...
+        setup += b"\x8a\x5e\x0a" + b"\x8b\x56\x06" + b"\xb9" + struct.pack("<H", spaces) + b"\xb7\0"
+        # (mov bl,[bp+10] ; mov dx,[bp+6] ; mov cx,spaces ; mov bh,0)
+        body = setup + routine + b"\x5f\x5e\x5a\x59\x5b\x5d\xc3"
+        call = b"\x0e\x1f"  # push cs ; pop ds
+        for word in (0x1E, 12, 0x0507, 0xE100):  # color, width, row and column, text
+            call += b"\x68" + struct.pack("<H", word)
+        call += b"\xe8" + struct.pack("<H", len(HALT)) + HALT
+        code = (call + body).ljust(0x100, b"\x90") + b"Setup\0"
+        screen = bios_emu.BiosEmulator(rom(code)).run(0xF000, 0xFFF0)
+        return screen.chars, screen.attrs
+
+    direct = surepath_setup.DRAW_LINE_DIRECT.ljust(len(surepath_setup.DRAW_LINE), b"\x90")
+    chars, attrs = drawn(surepath_setup.DRAW_LINE)
+    assert bytes(chars[5][7:20]) == (b" " * spaces + b"Setup").ljust(13)
+    assert attrs[5][6:20] == [0x07] + [0x1E] * 12 + [0x07]
+    assert drawn(direct) == (chars, attrs)
 
 
 
