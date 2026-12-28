@@ -1195,3 +1195,15 @@ def test_an_intel_board_built_for_a_pc_maker_is_intels_own() -> None:
     assert intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09 AMIBIOSC")
     assert not intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09")  # (a PhoenixBIOS)
     assert not intel_setup.is_intel_own(b"FILE.15Ax AMIBIOSC")
+
+
+def test_dells_image_with_packed_texts_ends_in_front_of_dells_trailer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image = bytearray(b"\x11" * 0x40000)
+    image[0:18] = b"ik\xe0Copyright 1985-"
+    image[-16:] = b"\xe9\x3d\xc0" + b"\xff" * 13
+    data = b"program" + bytes(image) + b"\x01\x02\x03\x04$RBUT\x01\x00\x01"
+    monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
+    monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
+    assert screen_tools._dell_lzexe_image(b"") == image

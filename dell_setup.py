@@ -40,9 +40,11 @@ PAGES = re.compile(r"Page 1 of (\d+)")
 
 
 def is_dell_phoenix(rom: bytes) -> bool:
-    """(WorkStation 610 has the version string packed, as the paged ones, but this setup)"""
+    """(WorkStation 610 has the version string packed, as the paged ones, but this setup;
+    OptiPlex E1 of 1998 has Dell's mark packed too, not its system name)"""
     whole = b"Phoenix ROM BIOS PLUS Version 1.10" in rom or bios_emu.BX_BOOT_ACCESS in rom
-    return whole and bios_emu.DELL_MARK in rom and ALT_P_HELP not in rom
+    dell = bios_emu.DELL_MARK in rom or b"Dell System " in rom
+    return whole and dell and ALT_P_HELP not in rom
 
 
 def list_rows(screen: Screen) -> list[str]:

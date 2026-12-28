@@ -1512,7 +1512,15 @@ def _dell_lzexe_image(raw: bytes) -> bytes | None:
     only the far jump with its date, 128 KB whose bytes sum to 0 (the size is a guess: 256 KB
     sums to 0 as well)."""
     data = lzexe.unpack(raw) if lzexe.is_packed(raw) else None
-    if data is None or bios_emu.DELL_MARK not in data:
+    if data is None:
+        return None
+    # (OptiPlex E1, 1998: its texts are packed, but Dell's trailer follows: 4 bytes, "$RBUT")
+    end = data.rfind(b"$RBUT") - 4
+    for size in (0x20000, 0x40000, 0x80000):
+        image = data[end - size : end] if end >= size else b""
+        if b"Copyright 1985-" in image[:0x20] and _reset_vector(image[-0x10000:]):
+            return image
+    if bios_emu.DELL_MARK not in data:
         return None
     for m in re.finditer(rb"\xe0Copyright 1985-", data):
         for size in (0x20000, 0x40000, 0x80000):
@@ -2762,7 +2770,7 @@ def _dell_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
     result["bios"] = (
-        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 2003-04, Dell's own text-mode System "
+        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2004, Dell's own text-mode System "
         "Setup), captured by running the whole image in an x86 emulator (POST with "
         "its CPU resets, the SMI it sends to itself left out; F2 during POST starts "
         "setup; the list scrolled with Down, each <ENTER> entry opened)"
