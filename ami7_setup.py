@@ -34,6 +34,7 @@ from textscreen import Screen
 
 TITLE = "SETUP UTILITY"
 SERVERWORKS = b"CNB BootBlock Table"
+XEON = "Intel(R) Xeon(TM) CPU 2.40GHz"  # (name and clock are a free choice)
 LIST_MARK = "Standard CMOS Setup"
 LIST_SKIP = ("Password", "Exit", "Saving", "Auto Configuration")
 LIST_ENTER, LIST_DOWN = [0x1C, 0x9C], [0x50, 0xD0]
@@ -208,6 +209,10 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 ram_mb=64,
                 timer_irq=serverworks,
             )
+            if bios_emu.GRAND_CHAMPION in rom + hints:
+                # the chipset takes only Pentium 4 Xeons (family Fh): for an older processor
+                # Supermicro X5DE8's POST jumps past two pops, and its next RET goes astray
+                emu.cpu_p4_signature, emu.cpu_brand = True, XEON
             emu.use_processor(getattr(self, "signature", None))
             if serverworks:
                 emu.serverworks, emu.smbus_base = True, 0x580

@@ -1116,6 +1116,24 @@ def test_amibios_7_types_f2_where_del_changes_nothing(monkeypatch: pytest.Monkey
     assert typed == [(ami7_setup.DEL, "DEL"), (ami7_setup.F2, "Press F2")]
 
 
+def test_a_grand_champion_board_with_amibios_7_has_a_xeon(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Started(Exception):
+        """POST would start now."""
+
+    def run(emu: bios_emu.BiosEmulator, *_at: int) -> Screen:
+        raise Started(hex(emu._reset_signature()), emu.cpu_p4_signature, emu.cpu_brand)
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "run", run)
+    setup = object.__new__(ami7_setup.AmiBios7)
+    setup.signature = (0x0681, False)  # (from the BIOS's own table: a Pentium III)
+    with pytest.raises(Started) as started:
+        setup._start(bytes(0x10000), bios_emu.GRAND_CHAMPION, False)
+    assert started.value.args == (hex(bios_emu.P4_SIGNATURE), True, ami7_setup.XEON)
+    with pytest.raises(Started) as started:
+        setup._start(bytes(0x10000), bios_emu.SERVERWORKS_TABLE, False)
+    assert started.value.args[:2] == ("0x681", False)
+
+
 def test_intels_setup_takes_a_yes_no_dialog_for_no_page(monkeypatch: pytest.MonkeyPatch) -> None:
     def page(lines: list[str]) -> Screen:
         screen = Screen()
