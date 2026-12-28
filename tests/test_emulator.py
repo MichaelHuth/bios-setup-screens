@@ -2968,7 +2968,7 @@ def test_a_sis_5511_has_its_shadow_registers_at_80h_to_86h() -> None:
     write_config(emu, 0x86, 0xA0)  # F0000-FFFFF read from and written to the RAM
     write_config(emu, 0x84, 0xAA)  # E0000-E7FFF too
     assert emu.pam_valid and emu.pam[0] == 0x30 and emu.pam[5] == 0x33
-    assert "SiS 5511" in bios_emu.EMULATED
+    assert "5511" in bios_emu.EMULATED
 
 
 def test_a_keyboard_controllers_pin_commands_are_answered() -> None:
@@ -3276,3 +3276,19 @@ def test_an_optis_write_only_e0000_keeps_the_rom_in_sight() -> None:
     emu = bios_emu.BiosEmulator(with_code(0x20000))
     ports(emu, (0x22, 0x06), (0x24, 0x0A))
     assert emu.pci_used and emu.pam[5] == emu.pam[6] == 0x22
+
+
+def test_a_sis_5501_has_its_shadow_ram_at_53h_to_56h() -> None:
+    emu = bios_emu.BiosEmulator(with_code(0x20000, *bios_emu.SIS_501_BOOT))
+    assert emu.pci_devices[0, 0][0:4] == bios_emu.SIS_501
+    assert emu.pci_devices[1, 0][0:4] == b"\x39\x10\x08\x00"
+
+    def shadow(control: int, e0000: int) -> list[int]:
+        emu.pci_addr = 0x80000050
+        emu._pci_write(0xCFF, 1, control)  # 53h
+        emu.pci_addr = 0x80000054
+        emu._pci_write(0xCFC, 1, e0000)  # 54h
+        return list(emu.pam)
+
+    assert shadow(0x9F, 0xF0) == [0x20, 0, 0, 0, 0, 0x22, 0x22]  # written, the ROM read
+    assert shadow(0xFF, 0x80) == [0x10, 0, 0, 0, 0, 0x01, 0]  # read, write-protected

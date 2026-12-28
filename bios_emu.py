@@ -178,10 +178,9 @@ INTEL_PCI = {
 # for messages about boards whose POST cannot run here
 EMULATED = (
     "only Intel chipsets are: 430FX/HX/VX/TX, 440FX/BX, 810, 845, 865 and 875 with "
-    "PIIX or ICH south bridges, the SiS 5511, 5597 and 85C496, the ALi M1217, M1489, M6117 and "
-    "Aladdin IV, V and Pro II, the UMC "
-    "8881/8886, and VIA chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south "
-    "bridge, loosely)"
+    "PIIX or ICH south bridges, the SiS 5501, 5511, 5597 and 85C496, the ALi M1217, M1489, "
+    "M6117 and Aladdin IV, V and Pro II, the UMC 8881/8886, and VIA chipsets with a "
+    "VT82C586/596/686 or VT8231/8233/8235/8237 south bridge, loosely)"
 )
 # hosts whose PAM registers are at 90h-96h (865/875 and later) instead of 59h-5Fh
 PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578}
@@ -576,10 +575,13 @@ SIS_CHIPSETS = {
     0x5597: [(0, 0, 0x5597, 0x060000), (1, 0, 0x0008, 0x060100), (1, 1, 0x5513, 0x010180)],
     0x5511: [(0, 0, 0x5511, 0x060000), (1, 0, 0x0008, 0x060100), (1, 1, 0x5513, 0x01018A)],
     0x0496: [(5, 0, 0x0496, 0x060000)],
+    0x0406: [(0, 0, 0x0406, 0x060000), (1, 0, 0x0008, 0x060100)],  # 5501/5502 and 5503
 }
+# the 5501 where the ROM does not name it (Supermicro, AMIBIOS 10/10/94): its boot block's
+# "mov dx,<register> / mov di,<return>" for the 5503's 40h (device 1) and the shadow RAM's 53h
+SIS_501_BOOT = (bytes.fromhex("ba4008bf"), bytes.fromhex("ba5300bf"))
 
 
-# two SiS host bridges' IDs as in configuration space
 # VIA south bridge's general purpose inputs (PM I/O 48h-4Bh): pulled up, no jumper set. AMI on
 # naraa-108 (VT82C686) reads 49h bit 2 low as its manufacturing mode (no error pause, no setup).
 # Two are low, as those boards must have them: 49h bit 3 (halley32 goes into its recovery when
@@ -591,8 +593,10 @@ VIA_GPI = b"\xff\xf7\xdf\xff"
 # its settings from a table by these two, or by the vendor 8 (Cypress) alone; for an unknown
 # chip it reads behind the end of that table and overwrites its own code.
 CLOCK_CHIP = bytes(7) + b"\x01\x28" + bytes(247)
+# SiS host bridges' IDs as in configuration space
 SIS_5600, SIS_630 = b"\x39\x10\x00\x56", b"\x39\x10\x30\x06"
 SIS_5511, SIS_5597 = b"\x39\x10\x11\x55", b"\x39\x10\x97\x55"
+SIS_501 = b"\x39\x10\x06\x04"
 
 
 # UMC 486 chipset (UM8881F host bridge, UM8886 ISA bridge): device, function, ID, class.
@@ -1122,6 +1126,8 @@ def _named_devices(rom: bytes) -> dict[tuple[int, int], bytearray]:
             return _sis_devices(host)
     if rom.count(struct.pack("<HH", 0x1039, 0x0200)):  # the 5597/5598's built-in VGA: some
         return _sis_devices(0x5597)  # AMI builds (PCChips M571) name only it and the 5571
+    if all(code in rom for code in SIS_501_BOOT):
+        return _sis_devices(0x0406)
     if b"SiS5591 Host" in rom:  # SiS 5591/5595 (PCChips M570): named only in texts; POST
         return _sis_devices(0x5597)  # gets through with the 5597's model (ISA bridge at 1)
     if b"_SIS5571" in rom:  # the 5571 named only in AMI's BIOS ID ("...-007_66_SIS5571-H",
@@ -2509,6 +2515,8 @@ class BiosEmulator:
         if self.k7_mtrr:  # reads from the ROM until the MTRRs send them to DRAM
             self.via_shadow, self.pam_valid, self.pam_base = False, True, 0x100
             self.pci_used = True
+        if self.pci_devices.get((0, 0), b"")[0:4] == SIS_501:  # (53h-56h: see _sis501_pam)
+            self.pam_base, self.pci_used = 0x100, True
         if self.pci_devices.get((0, 0), b"")[0:4] in (SIS_5511, SIS_5597, SIS_630):
             # SiS 5597: its shadow registers are 70h-76h (see _pci_write), 59h-5Fh are others
             # (a 530's POST writes 40h to 5Ch, which looked like no Intel PAM: all plain RAM);
@@ -3212,6 +3220,19 @@ class BiosEmulator:
             bits = (reads >> b & 1) | (writes >> b & 1) << 1
             pam[1 + b // 2] |= bits << 4 * (b & 1)
         return pam
+
+    @staticmethod
+    def _sis501_pam(cfg: bytearray) -> bytes:
+        """SiS 5501 shadow RAM as Intel's PAM (from 86Box's sis_85c50x.c): 53h bit 6 reads it,
+        bit 5 write-protects it, for F0000-FFFFF and for the 16 KB blocks switched on in 54h
+        (E0000), 55h (D0000) and 56h (C0000), bit 7 the lowest. The boot block writes DFh to
+        53h, copies the runtime BIOS and writes FFh."""
+        bits = (1 if cfg[0x53] & 0x40 else 0) | (0 if cfg[0x53] & 0x20 else 2)
+        pam = bytearray([bits << 4]) + bytearray(6)
+        for b in range(12):
+            if cfg[0x56 - b // 4] & 0x80 >> b % 4:
+                pam[1 + b // 2] |= bits << 4 * (b & 1)
+        return bytes(pam)
 
     def _ali_pam(self, cfg: bytearray) -> bytes:
         """pam[] from the mask (4Ch/4Dh, a bit per 16 KB block from C0000, the high nibble for
@@ -4051,6 +4072,11 @@ class BiosEmulator:
                 fields = [(reads >> b & 1) | (writes >> b & 1) << 1 for b in range(13)]
                 pam = [fields[12] << 4] + [fields[b] | fields[b + 1] << 4 for b in range(0, 12, 2)]
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(pam)))
+            return
+        if host is not None and host[0:4] == SIS_501:
+            if reg <= 0x56 and 0x52 < reg + size:
+                shown = self._sis501_pam(host)
+                self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytearray(shown)))
             return
         if host is not None and host[0:4] in (SIS_5511, SIS_5597):
             base = 0x80 if host[0:4] == SIS_5511 else 0x70
