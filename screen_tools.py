@@ -2038,7 +2038,7 @@ def _setup_screens(
                 return _prompt_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
                 return _pulldown_screens(path, raw, pages)
-            if surepath_setup.is_surepath(raw):  # IBM's PCs of 1996-2000, Apricot's Trent
+            if surepath_setup.is_surepath(raw):  # IBM's PCs of 1996-2002, Apricot's Trent
                 return _surepath_screens(path, raw, pages)
             if icl_setup.is_icl(raw):  # Fujitsu ICL's own BIOS (ErgoPro, 1996-97)
                 return _icl_screens(path, raw, pages)
@@ -2905,14 +2905,19 @@ def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "are what POST found in the emulator. Of longer lists only the start is shown. Images "
         "are attached."
     )
-    if surepath_setup.pc_image(rom) is not None:
+    if surepath_setup.is_ibm_pc(rom):
         result["bios"] = (
             "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup, captured by running "
             "the ROM in an x86 emulator (F1 at POST), which unpacks the setup itself"
         )
         result["note"] += (
-            " Machine type and serial number are the placeholders of IBM's update file; the "
-            "errors in the first window are about the emulated PC, not the board."
+            " Machine type and serial number are "
+            + (
+                "the ones stored in this ROM file"
+                if surepath_setup.is_netvista(rom)
+                else "the placeholders of IBM's update file"
+            )
+            + "; the errors in the first window are about the emulated PC, not the board."
         )
     return result
 

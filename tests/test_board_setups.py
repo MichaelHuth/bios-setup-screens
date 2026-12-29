@@ -357,6 +357,59 @@ def test_port_78h_shows_the_other_half_of_an_ibm_pcs_flash() -> None:
     assert bytes(emu.uc.mem_read(OUT, 2)) == b"\5\6"
 
 
+def netvista() -> bytes:
+    image = bytearray(b"\1" * 0x80000)
+    image[0x100:0x110] = surepath_setup.FILLER
+    for at in (0x60100, 0x70200):
+        code = surepath_setup.CACHE_FILLED + b"\x90" * 0x20 + surepath_setup.INVD
+        image[at : at + len(code)] = code
+    image[0x7FFF0:] = b"\xea\x60\xff\x00\xf0BOOT2120A\x00\xad"
+    return bytes(image)
+
+
+def test_a_netvistas_board_drops_the_cache_at_each_invd() -> None:
+    image = netvista()
+    assert surepath_setup.is_surepath(image) and surepath_setup.pc_image(image) is None
+    assert not surepath_setup.is_surepath(image[:0x7FFF0] + b"\xea\x5b\xe0\x00\xf0" + bytes(11))
+    assert surepath_setup._invd_addresses(image) == [0xE012F, 0xF022F]
+    board = surepath_setup.netvista_board(image)
+    assert board.pci_devices[(0, 0)][2:4] == b"\x24\x71" and board.under_cache == {}
+
+
+@pytest.mark.parametrize("as_ram", (False, True))
+def test_a_boot_block_has_its_stack_in_the_cache_until_invd(as_ram: bool) -> None:
+    code = DS0 + b"\x66\xb9\x6e\x02\0\0\x66\xb8\6\6\6\6\x66\x89\xc2\x0f\x30"  # F0000: write-back
+    code += b"\x0f\x20\xc0\x66\x0d\0\0\0\x40\x0f\x22\xc0"  # cr0 |= 40000000h
+    code += b"\xb8\x00\xf0\x8e\xc0\x26\xc6\x06\x10\x00\x5a"  # F000:0010 = 5Ah
+    read = b"\x26\xa0\x10\x00"
+    code += read + store_al(OUT)
+    invd = CODE_AT + len(code)
+    code += b"\x0f\x08" + read + store_al(OUT + 1) + HALT
+    image = bytearray(rom(code))
+    image[-0x10000 + 0x10] = 0xA5
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.pci_used = True  # (the ROM area is not plain RAM)
+    emu._protect()
+    if as_ram:
+        emu.cache_as_ram([0xF0000 + invd])
+    emu.run(0xF000, 0xFFF0)
+    assert bytes(emu.uc.mem_read(OUT, 2)) == (b"\x5a\xa5" if as_ram else b"\xa5\xa5")
+
+
+@pytest.mark.parametrize("at_59, opened", ((0, True), (0x3000, False)))
+def test_zeros_at_58h_leave_the_810s_shadow_register_at_51h(at_59: int, opened: bool) -> None:
+    def pci(reg: int, value: int) -> bytes:
+        address, data = struct.pack("<I", 0x80000000 | reg), struct.pack("<I", value)
+        code = b"\xba\xf8\x0c\x66\xb8" + address + b"\x66\xef"
+        return code + b"\xba\xfc\x0c\x66\xb8" + data + b"\x66\xef"
+
+    devices = {(0, 0): bios_emu.pci_config(0x8086, 0x7124, 0x060000)}
+    code = pci(0x58, at_59) + pci(0x50, 0x3000) + HALT  # (51h = 30h: E0000 is RAM)
+    emu = bios_emu.BiosEmulator(rom(code), devices=devices)
+    emu.run(0xF000, 0xFFF0)
+    assert (emu._pam_bits(8) == 3) == opened
+
+
 def test_a_module_answers_on_an_ibm_pcs_two_pins() -> None:
     bus = surepath_setup.ModuleBus(bytes(range(256)))
     clock, data = 2, 1
@@ -427,8 +480,8 @@ def test_a_surepath_windows_lines_and_the_selected_one() -> None:
 
 
 @pytest.mark.parametrize("spaces", (0, 3))
-@pytest.mark.parametrize("pc", (False, True))
-def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int, pc: bool) -> None:
+@pytest.mark.parametrize("pc", ("", "PC", "NETVISTA"))
+def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int, pc: str) -> None:
     def drawn(routine: bytes) -> tuple[list[list[int]], list[list[int]]]:
         setup = b"\xfc\x55\x8b\xec\x53\x51\x52\x56\x57"  # cld ; push bp ; mov bp,sp ; push ...
         setup += b"\x8a\x5e\x0a" + b"\x8b\x56\x06" + b"\xb9" + struct.pack("<H", spaces) + b"\xb7\0"
@@ -441,12 +494,16 @@ def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int, pc: boo
             call += b"\x68" + struct.pack("<H", word)
         call += b"\xe8" + struct.pack("<H", len(HALT)) + HALT
         code = (call + body).ljust(0x100, b"\x90") + b"Setup\0"
-        screen = bios_emu.BiosEmulator(rom(code)).run(0xF000, 0xFFF0)
+        image = bytearray(rom(code))
+        image[-0x10000 + 0x105 : -0x10000 + 0x107] = b"\x00\x30"
+        screen = bios_emu.BiosEmulator(bytes(image)).run(0xF000, 0xFFF0)
         return screen.chars, screen.attrs
 
     loops, code = surepath_setup.DRAW_LINE, surepath_setup.DRAW_LINE_DIRECT
-    if pc:
+    if pc == "PC":
         loops, code = surepath_setup.DRAW_LINE_PC, surepath_setup.DRAW_LINE_PC_DIRECT
+    elif pc:
+        loops, code = surepath_setup.DRAW_LINE_NETVISTA, surepath_setup.DRAW_LINE_NETVISTA_DIRECT
     direct = code.ljust(len(loops), b"\x90")
     chars, attrs = drawn(loops)
     assert bytes(chars[5][7:20]) == (b" " * spaces + b"Setup").ljust(13)

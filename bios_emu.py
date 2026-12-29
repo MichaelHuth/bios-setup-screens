@@ -27,7 +27,7 @@ import functools
 import re
 import struct
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple, Protocol
 
 import capstone
@@ -107,6 +107,7 @@ FONT_ADDRS = {16: 0xC1000, 14: 0xC2000, 8: 0xC3000}
 FONT_PLANE = 0xA0000  # fonts loaded into plane 2: 32 bytes per character
 FONT_BLOCKS = [0, 0x4000, 0x8000, 0xC000, 0x2000, 0x6000, 0xA000, 0xE000]  # its 8 fonts
 SHADOW_BASE = 0xC0000
+CR0_CD, MTRR_WRITE_BACK = 0x40000000, 6  # (cache_as_ram)
 ALI_P54C = b"PCI/ISA P54C BIOS"  # (Acer: see _ali_pam)
 TIMER_SLICE = 500_000  # instructions between two timer interrupts (with timer_irq)
 _REGISTER = re.compile(r"\be?([abcd])[xlh]\b")  # AL, AH, AX and EAX are one: "a"
@@ -2532,6 +2533,8 @@ class BiosEmulator:
         self.shadow_newer = [False] * 16  # shadow RAM written while a stale view is shown
         self.shadow_before = None  # what was readable before a pending register change
         self.rom_dirty: set[int] = set()  # blocks whose ROM view changed (_eisa_shadow)
+        # the ROM under cache lines used as RAM, by 4 KB page (cache_as_ram; None: not done)
+        self.under_cache: dict[int, bytes] | None = None
         self.pam_valid = True  # False once the chipset turns out not to have Intel PAM
         self.pam_at_59 = False  # (an i810 host whose BIOS uses 59h-5Fh: see _pci_write)
         # VIA: a host bridge the ROM names has shadow RAM through 61h-63h (Intel's PAM
@@ -3456,6 +3459,34 @@ class BiosEmulator:
             self._shadow_change(lambda: setattr(self, "rom_view", view))
             self.rom_dirty.update(range(8, 16))
 
+    def cache_as_ram(self, invalidate: Iterable[int]) -> None:
+        """For a boot block that has its stack in the CPU's cache until the memory works: it
+        marks a part of the ROM as write-back in the fixed-range MTRRs, reads it into the cache
+        and stops the cache from taking up more (CR0 bit 30). Writes there stay in the cache
+        then, until the INVD instructions at these addresses drop them."""
+        self.under_cache = {}
+        for at in invalidate:
+            self.uc.hook_add(UC_HOOK_CODE, self._invd, None, at, at)
+
+    def _cached_write(self, addr: int, size: int, value: int) -> bool:
+        """A write to a ROM address that stays in the cache (see cache_as_ram)."""
+        if self.under_cache is None or not self.uc.reg_read(UC_X86_REG_CR0) & CR0_CD:
+            return False
+        page = addr >> 12
+        if self.uc.msr_read(0x268 + (page - 0xC0) // 8) >> 8 * (page % 8) & 0xFF != MTRR_WRITE_BACK:
+            return False
+        if page not in self.under_cache:
+            self.under_cache[page] = bytes(self.uc.mem_read(page << 12, 0x1000))
+        self.uc.mem_write(addr, (value & ((1 << 8 * size) - 1)).to_bytes(size, "little"))
+        return True
+
+    def _invd(self, uc: Uc, addr: int, _size: int, _user: object) -> None:
+        """INVD (if the instruction is one: the addresses may show something else by now)."""
+        if self.under_cache and bytes(uc.mem_read(addr, 2)) == b"\x0f\x08":
+            for page, rom in self.under_cache.items():
+                uc.mem_write(page << 12, rom)
+            self.under_cache.clear()
+
     def _logic_chip_page(self, page: int) -> None:
         """The 32 KB flash page at E8000-EFFFF (LOGIC_CHIP_F0)."""
         shown = self.acc_rom[(page & 7) * 0x8000 :][:0x8000]
@@ -3790,6 +3821,8 @@ class BiosEmulator:
     def _shadow_write(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
     ) -> bool:
+        if self._cached_write(addr, size, value):
+            return True
         if self.k7_mtrr and self.shadow_before is None:
             self._k7_poll()  # (a copy into the shadow RAM right after the MTRRs were set)
         if self.uc.reg_read(UC_X86_REG_CR0) & 1 and self.gp_at is None and self.invalid6 < 8:
@@ -4305,7 +4338,9 @@ class BiosEmulator:
                 others = host[0x52] >> 4 | host[0x54] & 0x0F
                 self._dram_row0(not others or bool(host[0x52] & 0x0F))
         if host is not None and host[2:4] in (b"\x20\x71", b"\x22\x71", b"\x24\x71"):
-            if reg <= 0x5F and 0x59 < reg + size:  # PAM written as on a 440BX: an 815 board
+            at_59 = value >> 8 * max(0x59 - reg, 0)  # (zeros do not count: the NetVista A21i's
+            # boot block clears 58h-5Bh and uses 51h)
+            if reg <= 0x5F and 0x59 < reg + size and at_59:  # PAM as on a 440BX: an 815 board
                 self.pam_at_59 = True  # whose ROM names only its ICH (Phoenix "2962 Vent"), where
                 # 51h means something else
             if reg <= 0x51 < reg + size and self.pam_valid and not self.pam_at_59:  # i810: one
