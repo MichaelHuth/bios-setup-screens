@@ -5467,6 +5467,11 @@ class BiosEmulator:
         uc.reg_write(UC_X86_REG_EIP, target)
         return True
 
+    def protection_fault(self) -> bool:
+        """A general protection fault at the instruction a code hook stands at (for what
+        Unicorn does not check: segment limits, read-only segments)."""
+        return self._deliver_pm(self.uc, 13)
+
     def _intr(self, uc: Uc, intno: int, _user: object) -> None:
         r = uc.reg_read
         ah = r(UC_X86_REG_AH)

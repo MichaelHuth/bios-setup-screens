@@ -2828,12 +2828,8 @@ def _ibm_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result["note"] = (
         "Values are the defaults POST wrote for a CMOS with a wrong checksum. The PC is "
         "emulated: CPU, memory (4 MB), drives and ports are what POST found in the emulator. "
+        "Images are attached."
     )
-    post = getattr(screens, "post", None)
-    if post is not None and " 104 " in post.text():
-        # (POST reads above a segment's limit, which the emulator does not check)
-        result["note"] += "The error 104 that POST shows is the emulator's, not the board's. "
-    result["note"] += "Images are attached."
     return result
 
 

@@ -19,7 +19,7 @@ import screen_tools
 import surepath_setup
 import whizpro_setup
 from builders import lha_module
-from minirom import DS0, HALT, OUT, rom, set_vector, store_al
+from minirom import CODE_AT, DS0, HALT, OUT, rom, set_vector, store_al
 from minirom import text as shown
 from textscreen import Screen
 
@@ -536,6 +536,51 @@ def test_ibms_serial_and_parallel_ports_answer_where_their_registers_put_them() 
         aptiva.write(0x108, index)
         aptiva.write(0x109, value)
     assert aptiva.bases() == (0x378, 0x3F8, 0x2E8)
+
+
+class Answered(ibm_setup.NoDisk):
+    """The port the exception handler answers through: it always has."""
+
+    def read(self, port: int) -> int:
+        return 0
+
+
+@pytest.mark.parametrize(
+    ("access", "limit", "rights", "faults"),
+    [
+        (ibm_setup.ProtectionTest.READ[0], 0, 0x93, 1),  # a word read above the limit
+        (ibm_setup.ProtectionTest.READ[0], 1, 0x93, 0),
+        (ibm_setup.ProtectionTest.WRITE[0], 0xFFFF, 0x91, 1),  # a write to a read-only segment
+        (ibm_setup.ProtectionTest.WRITE[0], 0xFFFF, 0x93, 0),
+    ],
+)
+def test_ibms_protection_test_gets_its_faults(
+    access: bytes, limit: int, rights: int, faults: int
+) -> None:
+    # protected mode (GDT: code F0000, data 0, 48h the segment tested); the handler counts in
+    # bl, drops the error code and returns behind the access
+    gdt, idt, handler = 0xE200, 0xE300, 0xE100
+    size = access.index(b"\x2b\xc9")
+    code = b"\x2e\x0f\x01\x16" + struct.pack("<H", 0xE280)  # lgdt cs:[E280h]
+    code += b"\x2e\x0f\x01\x1e" + struct.pack("<H", 0xE288)  # lidt cs:[E288h]
+    code += b"\xb8\x01\x00\x0f\x01\xf0\xea"  # mov ax,1 ; lmsw ax ; jmp far 8:next
+    code += struct.pack("<HH", CODE_AT + len(code) + 4, 8)
+    code += b"\xb8\x10\x00\x8e\xd8\x8e\xd0\xbc\x00\x70\x31\xdb\x31\xff\x31\xf6"
+    code += b"\x6a\x48\x07" + access + b"\x88\xd8" + store_al(OUT) + HALT
+    image = bytearray(rom(code))
+    # inc bl ; pop ax ; push bp ; mov bp,sp ; add word [bp+2],size ; pop bp ; iret
+    fault = b"\xfe\xc3\x58\x55\x8b\xec\x83\x46\x02" + bytes([size]) + b"\x5d\xcf"
+    image[handler : handler + len(fault)] = fault
+    image[gdt + 8 : gdt + 24] = bytes.fromhex("ffff00000f9b0000 ffff000000930000")
+    image[gdt + 0x48 : gdt + 0x50] = struct.pack("<HHBBH", limit, 0x2000, 0, rights, 0)
+    image[idt + 0x68 : idt + 0x70] = struct.pack("<HHBBH", handler, 8, 0, 0x86, 0)
+    image[0xE280:0xE286] = struct.pack("<HI", 0x4F, 0xF0000 + gdt)
+    image[0xE288:0xE28E] = struct.pack("<HI", 0x1FF, 0xF0000 + idt)
+    emu = bios_emu.BiosEmulator(bytes(image))
+    emu.board_chips[0x8A] = Answered()
+    ibm_setup.ProtectionTest(bytes(image)).connect(emu)
+    emu.run(0xF000, 0xFFF0)
+    assert bytes(emu.uc.mem_read(OUT, 1)) == bytes([faults])
 
 
 def ibm_pages(keys: list[str], pages: int) -> ibm_setup.IbmSetup:

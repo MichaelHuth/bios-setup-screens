@@ -9,13 +9,21 @@ Worked out on a PS/1 2133A (BIOS 65G9499, 09/01/93, VLSI VL82C48x chipset) and a
 - the setup's ports are those POST could switch on in the board's I/O chip and found to answer
   (IoPorts);
 - its timer test waits less than half a second for the first interrupt;
-- one step of the PS/1's protected-mode test reads above a segment's limit, which the emulator
-  does not check: "104 System Board Failure" stands in that window.
+- the PS/1's protected-mode test waits for two faults that Unicorn does not raise ("104 System
+  Board Failure" stood in that window): ProtectionTest does.
 """
 
 from __future__ import annotations
 
 import re
+
+from unicorn import UC_HOOK_CODE, Uc
+from unicorn.x86_const import (
+    UC_X86_REG_CR0,
+    UC_X86_REG_DI,
+    UC_X86_REG_ES,
+    UC_X86_REG_GDTR,
+)
 
 import ami_setup
 import bios_emu
@@ -124,6 +132,36 @@ class AptivaIo(IoPorts):
         )
 
 
+class ProtectionTest:
+    """Two steps of the protected-mode test provoke a fault through the descriptor 48h, which
+    the CPU raises and Unicorn does not (it checks neither limits nor read-only segments), and
+    wait for the exception handler's answer (in al,8Ah / and al,al / loopne): a word read above
+    a segment's limit (mov ax,es:[di]) and a write to a read-only one (mov byte es:[si],0)."""
+
+    READ = bytes.fromhex("268b052bc9e48a22c0e0fa"), 2  # (its size)
+    WRITE = bytes.fromhex("26c604002bc9e48a22c0e0fa"), 0
+
+    def __init__(self, rom: bytes):
+        self.rom = rom[-0x10000:]
+
+    def connect(self, emu: bios_emu.BiosEmulator) -> None:
+        for code, size in (self.READ, self.WRITE):
+            if self.rom.count(code) == 1:
+                pc = 0xF0000 + self.rom.find(code)
+                emu.uc.hook_add(UC_HOOK_CODE, self._access, (emu, size), pc, pc)
+
+    @staticmethod
+    def _access(uc: Uc, _pc: int, _size: int, user: tuple[bios_emu.BiosEmulator, int]) -> None:
+        emu, read = user
+        selector = uc.reg_read(UC_X86_REG_ES)
+        if not uc.reg_read(UC_X86_REG_CR0) & 1 or selector & 4:
+            return
+        entry = uc.mem_read(uc.reg_read(UC_X86_REG_GDTR)[1] + (selector & ~7), 8)
+        above = uc.reg_read(UC_X86_REG_DI) + read - 1 > (entry[0] | entry[1] << 8)
+        if above if read else not entry[5] & 2:  # (a 286's limit: 16 bits; bit 1: writable)
+            emu.protection_fault()
+
+
 class NoDisk:
     """An IDE connector without a drive: data line 7 is pulled down, so that no drive seems to
     be busy (POST waits up to half a minute for a busy one)."""
@@ -152,6 +190,7 @@ class IbmSetup:
         emu.max_seconds = 240  # (the instructions decide, not how busy the machine is)
         (AptivaIo if bios_emu.IBM_FC2F in rom else Pc8733x)().connect(emu)
         emu.board_chips.update(dict.fromkeys(NoDisk.PORTS, NoDisk()))
+        ProtectionTest(rom).connect(emu)
         screen = emu.run(0xF000, 0xFFF0)
         if PROMPT in screen.text():
             screen = self._key(emu, "enter")
