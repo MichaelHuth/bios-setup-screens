@@ -28,6 +28,9 @@ from textscreen import Screen
 
 F1, F2, SPACE = [0x3B, 0xBB], [0x3C, 0xBC], [0x39, 0xB9]
 CTRL_ALT_S = [0x1D, 0x38, 0x1F, 0x9F, 0xB8, 0x9D]
+# (at the error pause; JC-ISC's banner "Press Ctrl-Alt-S for system setup" is for the time before
+# it, its pause takes F2)
+CTRL_ALT_S_HINT = re.compile(r"(?i)\[ctrl\] ?\[alt\] ?\[s\]|\bctrl-alt-s to enter setup")
 ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]  # Ctrl-Alt-Esc (Commodore PC 50 says so)
 ENTER = [0x1C, 0x9C]
 # Quadtel's setup in Phoenix's XT BIOS 1.13 (Emerson, 1989): Ctrl-Alt-Esc, though POST names
@@ -39,8 +42,9 @@ XT_SETUP = re.compile(r"\bXT +Setup V[\d.]+")
 PGDN = [0xE0, 0x51, 0xE0, 0xD1]
 PGUP = [0x49, 0xC9]
 # 1.10: a main page and the pages its frame names ("PgUp for special options"; ALR's
-# "PgUp for EMS and RAM/ROM SWAP options" and "PgDn for SOFT SWITCH options")
-HINT = r" for (.{1,40}?) options"
+# "PgUp for EMS and RAM/ROM SWAP options" and "PgDn for SOFT SWITCH options"; WD76C10 boards'
+# 'PgUp/PgDn for "Memory Options Control "')
+HINT = r"(?:/PgDn)? for (?:\"(?P<page>[^\"]{1,40}?) *\"|(?P<what>.{1,40}?) options)"
 SPECIAL = "PgUp for special options"
 ONE_PAGE = "System Configuration Setup"  # 1.10 without special options: just this page
 PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
@@ -48,13 +52,21 @@ PAGE = re.compile(r"Page +(\d+) +of +(\d+)")  # (DEC PC400MT: "Page 1   of 3")
 # goes to the next screen
 DELL_SCREEN = re.compile(r"Screen (\d+) of (\d+) +(\S.*?)\s*$", re.M)
 ALT_N = [0x38, 0x31, 0xB1, 0xB8]
+# Siemens Nixdorf's (PCD-5T): "CMOS Setup", the page's name on the next line; the grey PgUp turns
+# them, in a ring (Num Lock is on: the other one types a 9)
+SNI_PAGE = re.compile(r"(?m)^ *CMOS Setup *\n *(\S.*?) *$")
+GREY_PGUP = [0xE0, 0x49, 0xE0, 0xC9]
+# Hewlett-Packard's own (Vectra VL series 3): "HP VECTRA PC      Setup D.08.005", one long page
+# that PgDn scrolls; a note of what it corrected comes first
+HP_SETUP = re.compile(r"HP VECTRA .*\bSetup [A-Z]\.[\d.]+")
+HP_NOTE = "Press <Enter> to continue"
 # a setup page that names itself on a line of its own ("COMMODORE SETUP UTILITY") or in a
 # box next to its values ("D386WB Configuration Utility"); a POST prompt does neither
 TITLE_LINE = re.compile(
     r"(?m)^[\s║]*[A-Za-z][A-Za-z0-9 ./-]*\b(SETUP|Configuration) (UTILITY|Utility)[\s║]*$"
 )
 BOX_TITLE = re.compile(r"║[^║\n]*\b(SETUP|Configuration) (UTILITY|Utility)[^║\n]*║")
-TITLE = re.compile(r"\*\* *(.+?) *\*\*")
+TITLE = re.compile(r"\*\* *([^*\s][^*\n]*?) *\*\*")
 WAITING = ("waiting for a key", "polling the keyboard")
 MAX_PAGES = 12
 ANY_KEY = re.compile(r"(?i)<?(press|hit) any key")
@@ -66,6 +78,13 @@ FKEY_PAGE = re.compile(
     r"(?i)setup|options|window|assignment|selection|definition|interface|table|configuration"
     r"|menu|shadow|rom"
 )
+# NEC's Phoenix (PowerMate 486): "Auto Setup" runs once the bootstrap has found no disk; a
+# summary page whose menu line opens a window for each word (Alt and its first letter)
+AUTO_SETUP = "Auto Setup Summary"
+AUTO_SETUP_PROMPT = "F1 to run Auto Setup"
+AUTO_SETUP_MENU = re.compile(r"(?m)^ *Exit  +(Comms .*?) *$")
+LETTERS = dict(zip("QWERTYUIOP", range(0x10, 0x1A))) | dict(zip("ASDFGHJKL", range(0x1E, 0x27)))
+LETTERS |= dict(zip("ZXCVBNM", range(0x2C, 0x33)))
 FKEY_SKIP = re.compile(r"(?i)help|save|exit|reboot|abort|return|colou?r|park|quit|default")
 
 
@@ -92,12 +111,26 @@ def setup_on_diskette(rom: bytes) -> bool:
     )
 
 
+def micro_channel_setup_disk(rom: bytes) -> bool:
+    """A Micro Channel PC's Phoenix (NCR 3421): it is configured from its setup disk, as a PS/2;
+    the ROM has only a prompt for the numbers (POS) of one adapter card for want of it."""
+    return b"Phoenix" in rom and b"only when the setup disk cannot be used" in rom
+
+
+def auto_setup_missing(rom: bytes) -> bool:
+    """NEC's Phoenix with only the 64 KB of POST: "Auto Setup" is in the flash chip's other
+    half, which POST shows in place of itself to copy it out (NEC Ready 325)."""
+    return AUTO_SETUP_PROMPT.encode() in rom and AUTO_SETUP.encode() not in rom
+
+
 def is_old_phoenix(rom: bytes) -> bool:
     return (
         b"Phoenix Technologies" in rom
         and not any(s in rom for s in NOT_OLD)
         and b"SETUP" in rom.upper()
         and not setup_on_diskette(rom)
+        and not micro_channel_setup_disk(rom)
+        and not auto_setup_missing(rom)
         and not phoenix_setup.is_phoenix_setup(rom)
     )
 
@@ -124,16 +157,21 @@ def in_setup(text: str) -> bool:
     return (
         bool(PAGE.search(text))
         or bool(DELL_SCREEN.search(text))
+        or bool(SNI_PAGE.search(text))
         or SPECIAL in text
         or ONE_PAGE in text
         or bool(TITLE_LINE.search(text))
         or bool(BOX_TITLE.search(text))
         or bool(XT_SETUP.search(text))
+        or AUTO_SETUP in text
+        or (bool(HP_SETUP.search(text)) and HP_NOTE not in text)
     )
 
 
 def frame_title(screen: Screen) -> str:
     """1.10: the page's name on the line below "Phoenix Technologies Ltd." (version left out)."""
+    if m := TITLE.search(screen.text()):  # ("** Standard System Parameters **": CompuAdd)
+        return m.group(1)
     lines = [l.strip(" ║") for l in screen.text().split("\n")]
     for i, line in enumerate(lines[:-1]):
         if "Phoenix Technologies" in line:
@@ -154,31 +192,37 @@ class PhoenixOld:
             raise ValueError("not a Phoenix BIOS before 4.0")
         screen: Screen | None = None
         emu: bios_emu.BiosEmulator | None = None
-        spoilt = bytearray(ami_setup.default_cmos())
-        spoilt[0x2E] ^= 0xFF  # a bad CMOS checksum: POST stops at its error and offers setup
+        # a wrong CMOS checksum first: POST loads its own defaults (with a valid one the setup
+        # showed the bot's: no display, no keyboard), stops at its error and offers setup
         attempts = [
+            (False, ami_setup.bad_cmos()),
             (False, ami_setup.default_cmos()),
+            (True, ami_setup.bad_cmos()),
             (True, ami_setup.default_cmos()),
-            (False, bytes(spoilt)),
-            (True, bytes(spoilt)),
             # (bytes 10h-7Fh reading FFh, its configuration invalid: Intel 301 v1.10)
             (False, ami_setup.default_cmos()[:0x10] + b"\xff" * 0x70),
         ]
         for image in _images(rom):  # (the image as it is first)
             booted = False
             for k, (timer, cmos) in enumerate(attempts):  # some POSTs only go on with the timer
-                # interrupt running; one that boots without an error pause is tried again with a
-                # bad CMOS checksum (Chaintech ELT-286B 120GM)
-                if k >= 2 and not booted:
+                # interrupt running; the last one is for those that boot without an error pause
+                if k == 4 and not booted:
                     break
                 # (4 MB, as on boards of that time: POST's memory test of 16 MB took 40 s on the
                 # Chaintech ELT-286B and ran out of time under load)
+                # (Intel's 403E sizes its banks through an attribute RAM: 2 or 8 MB, two to a bank)
+                intel_403e = bios_emu.ATTRIBUTE_RAM in image
+                ram_mb, limit = (16, 300_000_000) if intel_403e else (4, 100_000_000)
+                if bios_emu.NX_EISA_ACCESS in image:
+                    limit = 300_000_000  # (long delay loops)
                 emu = bios_emu.BiosEmulator(
-                    image, cmos=cmos, max_instructions=100_000_000, timer_irq=timer, ram_mb=4
+                    image, cmos=cmos, max_instructions=limit, timer_irq=timer, ram_mb=ram_mb
                 )
                 emu.kbc_reset_in_place = True  # back from protected mode through a CPU reset
                 emu.dma_pages_ext = True  # (the 4.03 M1 POST tests 40xh/4Cxh as page ports)
                 emu.max_seconds = 40
+                # (both offer their setup after that)
+                emu.boot_without_disk = AUTO_SETUP.encode() in image or intel_403e
                 screen = emu.run(0xF000, 0xFFF0)
                 if (
                     emu.stopped_reason.startswith("booting")
@@ -195,19 +239,34 @@ class PhoenixOld:
                     screen = emu.run(0xF000, 0xFFF0)
                 for _ in range(6):
                     text = screen.text()
+                    if emu.boot_without_disk and AUTO_SETUP_PROMPT in text and not in_setup(text):
+                        emu.press_keys(F1, paced=True)  # (F2 there: factory settings)
+                        screen = emu.resume()
+                        continue
+                    if emu.boot_without_disk and "to retry boot" in text and "F2" not in text:
+                        booted = True  # (and no setup offered)
+                        break
                     if ANY_KEY.search(text) and emu.stopped_reason in WAITING:
                         # (ALR Evolution, Texas Microsystems N286: the errors SETUP corrected,
                         # in its frame, which counted as the setup)
                         emu.press_keys(SPACE, paced=True)  # SETUP's corrections (J-Bond)
                         screen = emu.resume()
                         continue
+                    if AUTO_SETUP in text and "Press ENTER to Continue" in text:
+                        emu.press_keys(ENTER, paced=True)  # (its note on the bad CMOS checksum)
+                        screen = emu.resume()
+                        continue
                     if in_setup(text) or emu.stopped_reason not in WAITING:
                         break
+                    if HP_SETUP.search(text):
+                        emu.press_keys(ENTER, paced=True)
+                        screen = emu.resume()
+                        continue
                     if "any key" in text.lower():  # the corrected errors (ALR: no word of
                         # setup on that page)
                         emu.press_keys(SPACE, paced=True)
-                    elif "[ctrl][alt][s]" in text.lower().replace(" ", ""):
-                        emu.press_keys(CTRL_ALT_S, paced=True)  # (J-Bond E450C-D, EISA)
+                    elif CTRL_ALT_S_HINT.search(text):  # (J-Bond E450C-D, Intel M4PE)
+                        emu.press_keys(CTRL_ALT_S, paced=True)
                     elif "ctrl-alt-esc" in text.lower().replace(" ", "") or (
                         all(s in image for s in XT_ROM) and "Press F1 key to continue" in text
                     ):
@@ -288,8 +347,22 @@ class PhoenixOld:
         emu.press_keys(key * pages, paced=True)
         return emu.resume(), emu.stopped_reason
 
+    def _auto_setup_windows(self) -> list[tuple[str, Screen, str]]:
+        """NEC's Auto Setup: the summary, then the window of each word in its menu line."""
+        out, seen = [("Summary", self.main, "waiting for a key")], {self.main.text()}
+        menu = AUTO_SETUP_MENU.search(self.main.text())
+        for name in menu.group(1).split() if menu else ():
+            code = LETTERS[name[0].upper()]
+            screen = self._keys([[0x38, code, code | 0x80, 0xB8]])
+            if screen.text() not in seen and self.emu.stopped_reason in WAITING:
+                seen.add(screen.text())
+                out.append((name, screen, self.emu.stopped_reason))
+        return out
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(page title, screen, stop reason)], from page 1 with PgDn to the last."""
+        if AUTO_SETUP in self.main.text():
+            return self._auto_setup_windows()
         if dell := DELL_SCREEN.search(self.main.text()):  # Alt-N through Dell's screens
             out, count = [], int(dell.group(2))
             for n in range(min(count, MAX_PAGES)):
@@ -298,6 +371,27 @@ class PhoenixOld:
                 if not m or int(m.group(1)) != n + 1:
                     break
                 out.append((f"{m.group(3)} ({n + 1}/{count})", screen, reason))
+            return out
+        if HP_SETUP.search(self.main.text()):
+            out = []
+            entries: set[str] = set()
+            for n in range(MAX_PAGES):
+                screen, reason = self.capture(n)
+                shown = {line for line in screen.text().split("\n") if " . " in line}
+                if shown <= entries:  # (its end: the last line alone)
+                    break
+                entries |= shown
+                out.append(("HP Vectra PC Setup" + (f" ({n + 1})" if n else ""), screen, reason))
+            return out
+        if SNI_PAGE.search(self.main.text()):
+            out, titles = [], set()
+            for n in range(MAX_PAGES):
+                screen, reason = self.capture(n, GREY_PGUP)
+                page = SNI_PAGE.search(screen.text())
+                if not page or page.group(1) in titles:
+                    break
+                titles.add(page.group(1))
+                out.append((page.group(1), screen, reason))
             return out
         if not PAGE.search(self.main.text()):  # 1.10: the main page and those it names
             out = [(frame_title(self.main) or "Main", self.main, "waiting for a key")]
@@ -309,7 +403,9 @@ class PhoenixOld:
                 hint = re.search(word + HINT, text)
                 # ("PgUp=Next Menu" and "Page 1" in the frame: Texas Microsystems N286)
                 numbered = re.search(word + r"\s*=\s*Next", text) and NUMBER.search(text)
-                if not hint and not numbered:
+                # ("PgUp/Dn" in the menu line, no page number: CompuAdd LP486MS)
+                turned = key is PGDN and "PgUp/Dn" in text and TITLE.search(text)
+                if not hint and not numbered and not turned:
                     continue
                 for n in range(1, MAX_PAGES):  # (the pages form a ring: ALR)
                     self.emu.restore(self.start)
@@ -326,7 +422,8 @@ class PhoenixOld:
                     if numbered and number:
                         name = f"{framed or 'Setup'} ({number.group(0)})"
                     else:
-                        name = framed or f"{hint.group(1) if hint else word} options".title()
+                        what = hint and (hint["page"] or f"{hint['what']} options")
+                        name = framed or (what or f"{word} options").title()
                     out.append((name, screen, self.emu.stopped_reason))
             self._fkey_pages(text, [], "", seen, out)
             return out

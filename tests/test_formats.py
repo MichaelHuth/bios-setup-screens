@@ -5,19 +5,28 @@ Several cases are defects found in real images and fixed, kept here so they stay
 
 from __future__ import annotations
 
+import io
 import random
 import struct
+import zipfile
 
 import pytest
 
 import acer_setup
 import ami
+import ami7_setup
+import ami_hiflex_setup
+import ami8_static_setup
 import award6_setup
 import award_cf_bug
 import award_emu_setup
+import award_menubar_setup
 import award_setup
+import bios_emu
 import bios_summary
 import hfjump_setup
+import intel_setup
+import intelexp_setup
 import phoenix
 import phx2
 import phoenix_tc_setup as tc
@@ -193,6 +202,40 @@ def test_not_phoenix() -> None:
 
 
 # --- Award ---------------------------------------------------------------------------------
+
+
+def _menubar(ext: bytes, positions: list[int]) -> award_menubar_setup.AwardMenuBar:
+    """A menu-bar reader with one item table per position word, an empty table after the
+    first (the ROM's list goes on behind such a one)."""
+    seg, at, table = bytearray(0x10000), 0x1000, 0x100
+    for n, pos in enumerate(positions):
+        end = table + award_setup.ITEM_SIZE
+        struct.pack_into("<H", seg, table + 0x11, pos)
+        records = [(table, end)] + ([(end, end)] if not n else [])
+        for record in records:
+            struct.pack_into("<HHH", seg, at, *record, 0)
+            at += 6
+        table = end
+    struct.pack_into("<H", seg, at, 0xFFFF)
+    bios = object.__new__(award_menubar_setup.AwardMenuBar)
+    bios.seg, bios.list_ptr = bytes(seg), 0x1000
+    bios._set_layout(ext)
+    bios.items = bios._items()
+    return bios
+
+
+def test_menubar_item_lists_go_on_after_an_empty_table() -> None:
+    bios = _menubar(b"", [0x0002 | 3 << 5 | 7 << 11, 0x0007 | 1 << 5])
+    assert {page: [line for line, _ in v] for page, v in bios.items.items()} == {2: [3], 7: [1]}
+    assert bios._target(bios.items[2][0][1]) == 7
+
+
+def test_menubar_boards_with_more_than_32_pages() -> None:
+    # (ASUS A8N-E and later: 6 bits of page, 4 of line, the target page from bit 10 on)
+    ext = b"\x8b\x45\x11" + award_menubar_setup.WIDE_PAGES
+    bios = _menubar(ext, [0x0003 | 5 << 6 | 0x25 << 10, 0x0025 | 1 << 6])
+    assert {page: [line for line, _ in v] for page, v in bios.items.items()} == {3: [5], 0x25: [1]}
+    assert bios._target(bios.items[3][0][1]) == 0x25
 
 
 def test_award_option_lists_end_entries_at_nul_and_01h() -> None:
@@ -440,6 +483,50 @@ def test_award6_sub_menus_are_named_by_their_path() -> None:
     }
 
 
+def _award6_page(items: list[tuple[int, int, str, str]]) -> award6_setup.Award6:
+    """An Award 6.00PG reader with one page 7 of (line, flags, label, value)."""
+    bios = object.__new__(award6_setup.Award6)
+    seg = bytearray(0x1000)
+    for n, (_, flags, _, _) in enumerate(items):
+        struct.pack_into("<HH", seg, 0x20 * n, flags, 0x100)
+    bios.seg = bytes(seg)
+    bios.items = {7: [(line, 0x20 * n) for n, (line, _, _, _) in enumerate(items)]}
+    bios.gigabyte = bios.drawn_page = bios.menu_level = False
+    bios.titles = {7: "Power Management Setup"}
+    interp = award_setup.Interpreter(b"", 0, Screen(80, 25), [0x71, 0x7F, 0x70])
+    bios._frame = lambda which: (interp.screen, interp)  # type: ignore[method-assign]
+    bios._top = lambda screen: 3  # type: ignore[method-assign,assignment]
+    bios._target = lambda e: 0  # type: ignore[method-assign]
+    bios._help = lambda e: ""  # type: ignore[method-assign]
+    bios._label = lambda e: items[e // 0x20][2]  # type: ignore[method-assign]
+    bios._drawn_label = lambda e: items[e // 0x20][2].strip(":")  # type: ignore[method-assign]
+    bios._value = (  # type: ignore[method-assign]
+        lambda e, flags, defaults: items[e // 0x20][3].encode()
+    )
+    bios._run_label = lambda it, e: None  # type: ignore[method-assign]
+    return bios
+
+
+def test_award6_alarm_on_the_last_row_makes_no_further_page() -> None:
+    # (4pca4a19: 19 rows fill the panel; the minutes and seconds of the alarm, on its line,
+    # went to an empty screen "(2/2)")
+    rows = [(n, 0, f"Item {n}", "On") for n in range(1, 19)]
+    alarm = [(19, 0, "Time Alarm", "00"), (19, 0, ":", "15"), (19, 0, ":", "30")]
+    screen, info = _award6_page(rows + alarm).page(7)
+    assert info["next_row"] is None
+    assert screen.text().split("\n")[21].split() == ["00", "15", "30"]
+    screen, info = _award6_page(rows + alarm + [(20, 0, "PWRON", "Off")]).page(7)
+    assert info["next_row"] == 19
+
+
+def test_award6_page_of_hidden_items_only_is_drawn() -> None:
+    # (the BIOS clears the mark at run time: hardware monitor, CPU Feature)
+    hidden = [(1, 8, "Thermal Management", "Auto"), (2, 8, "TM2 Bus VID", "0.700")]
+    assert len(_award6_page(hidden).page(7)[1]["items"]) == 2
+    mixed = hidden + [(3, 0, "Limit CPUID MaxVal", "Disabled")]
+    assert [i["value"] for i in _award6_page(mixed).page(7)[1]["items"]] == ["Disabled"]
+
+
 def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
     # form 3 is linked from Main > Favorites (two levels) and from Advanced (one): depth first
     # it was "Main > Favorites > FAN Tuning", and Advanced's own entry was lost
@@ -629,6 +716,203 @@ def test_acers_setup_utility_menu_and_page_titles() -> None:
     assert acer_setup.utility_title(page) == "System Information"
 
 
+def test_acers_setup_utility_with_its_titles_alone_in_the_first_line() -> None:
+    menu, page = Screen(), Screen()  # (v80m2f1: the title in row 2, no frames)
+    rows = (2, b"     Setup Utility"), (5, b"\x07 System Information"), (20, b"<Esc> Exit")
+    for row, text in rows:
+        for col, ch in enumerate(text):
+            menu.put(col + 28, row, ch, 0x1F)
+    for row, col, text in ((1, 31, b"System Information"), (4, 7, b"Processor ---  Pentium III")):
+        for i, ch in enumerate(text):
+            page.put(col + i, row, ch, 0x1F)
+    assert acer_setup.utility_entries(menu) == ["System Information"]
+    assert acer_setup.utility_title(menu) == ""
+    assert acer_setup.utility_title(page) == "System Information"
+
+
+def test_acer_boards_tell_their_chipset_by_the_registers_post_writes() -> None:
+    def ids(written: dict[tuple[int, int], set[int]]) -> dict[tuple[int, int], int]:
+        devices = acer_setup.chipset_devices(written) or {}
+        return {k: c[2] | c[3] << 8 for k, c in devices.items()}
+
+    rows, south = set(range(0x60, 0x70)), {0x44, 0x5B, 0x5E, 0x6D}
+    aladdin_iii = ids({(0, 0): rows | {0x71, 0x72}, (2, 0): south})
+    assert aladdin_iii == {(0, 0): 0x1521, (2, 0): 0x1523, (2, 1): 0x5219}
+    aladdin_iv = {(0, 0): rows | {0x5C, 0x5D}, (2, 0): south, (12, 0): {0x77}}
+    assert ids(aladdin_iv) == {(0, 0): 0x1531, (2, 0): 0x1533, (11, 0): 0x5229, (12, 0): 0x7101}
+    banks = set(range(0x6C, 0x7C)) | {0x83, 0x84}
+    pro_ii = ids({(0, 0): banks, (7, 0): south, (3, 0): {0x7D}})
+    assert pro_ii[0, 0] == 0x1621 and pro_ii[1, 0] == 0x5247 and pro_ii[3, 0] == 0x7101
+    piix4: dict[tuple[int, int], set[int]] = {(7, 0): {0x4E}, (7, 3): {0x40}}
+    pam = set(range(0x59, 0x68))
+    assert ids({(0, 0): pam, **piix4})[0, 0] == 0x7180
+    assert ids({(0, 0): pam | set(range(0xD0, 0xD8)), **piix4})[0, 0] == 0x7190
+    assert ids({(0, 0): pam}) == {} == ids({})
+    sis = {(0, 0): set(range(0x60, 0x64)) | set(range(0x70, 0x77)), (1, 0): {0x45}}
+    assert ids(sis) == {(0, 0): 0x5597, (1, 0): 0x0008, (1, 1): 0x5513}
+    sis_630 = ids({(0, 0): {0x9C, 0xA3}, (1, 0): {0x67, 0x75}})
+    assert sis_630[0, 0] == 0x0630 and sis_630[1, 0] == 0x0008 and sis_630[2, 0] == 0x6001
+    host_via = {*range(0x60, 0x70), 0xAC}
+    via = ids({(0, 0): host_via, (7, 0): {0x54, 0x5A}, (7, 4): {0x48, 0x90}})
+    assert via[0, 0] == 0x0691 and via[7, 0] == 0x0686 and via[7, 4] == 0x3057
+    mioc = {*range(0x61, 0x68), *range(0x80, 0xA0)}
+    south_nx: dict[tuple[int, int], set[int]] = {(2, 0): {0x4E}, (2, 3): {0x40}}
+    nx450 = ids({(16, 0): mioc, (18, 0): {0x61}, **south_nx})
+    assert nx450[16, 0] == 0x84CA and nx450[19, 0] == 0x84CB and nx450[2, 3] == 0x7113
+
+
+def test_acer_i820_board_is_known_by_its_ich_and_rimm_sockets() -> None:
+    written = {(31, 0): {0x40, 0x41, 0x44, 0x58, 0x59, 0x5C, 0xD5}}
+    devices = acer_setup.chipset_devices(written, b"RIMM1")
+    assert devices is not None
+    ids = {place: bytes(config[0:4]).hex() for place, config in devices.items()}
+    assert ids[0, 0] == "86800025" and ids[1, 0] == "86800f25" and ids[31, 0] == "86801024"
+    assert ids[31, 3] == "86801324"  # the SMBus, for the module's SPD
+    assert acer_setup.chipset_devices(written, b"DIMM1") is None
+
+
+def test_ibms_board_by_acer_is_known_by_the_registers_it_waits_for() -> None:
+    written = {(0, 0): {0xEE, 0xEF, 0xF5, 0xF6, 0xF7}, (7, 0): {0x47, 0x6D}}
+    devices = acer_setup.chipset_devices(written)
+    assert devices is not None
+    ids = {place: config[2] | config[3] << 8 for place, config in devices.items()}
+    assert ids[0, 0] == 0x1541 and ids[1, 0] == 0x5243 and ids[7, 0] == 0x1533
+    assert ids[16, 0] == 0x5229 and ids[17, 0] == 0x7101
+    assert acer_setup.chipset_devices({**written, (0, 0): {0xF5, 0xF6}}) is None
+
+
+def box(title: str, lines: list[str]) -> Screen:
+    """A box of IBM's setup by Acer, in its patterned background."""
+    screen = Screen()
+    rows = ["┌" + "─" * 40 + "┐", f"│{title:^40}│", "├" + "─" * 40 + "┤"]
+    rows += [f"│ {line:<39}│" for line in lines] + ["└" + "─" * 40 + "┘"]
+    for row in range(22):
+        text = rows[row - 1] if 0 < row <= len(rows) else "░" * 42
+        screen.write(
+            0, row, f"{'░' * 19}{text}{'░' * 19}".replace("•", "\x07").encode("cp437"), 0x1F
+        )
+    return screen
+
+
+def test_the_boxes_of_ibms_setup_by_acer() -> None:
+    menu = box("Main Menu", ["Select a Menu:", "", "• System Information", "• Disk Drives"])
+    assert acer_setup.box_title(menu) == "Main Menu"
+    assert acer_setup.box_entries(menu) == [("System Information", 0), ("Disk Drives", 1)]
+    drives = ["Floppy Drive A ---- [1.44MB, 3.5-inch]", "", "• IDE Primary Channel Master"]
+    page = box("Disk Drives", drives)  # (the setting above the entry is a step of its own)
+    assert acer_setup.box_title(page) == "Disk Drives"
+    assert acer_setup.box_entries(page) == [("IDE Primary Channel Master", 1)]
+    assert acer_setup.box_title(Screen()) == ""
+
+
+class FakeEmulator:
+    """Shows one screen after another, the next one after each key."""
+
+    def __init__(self, screens: list[Screen]) -> None:
+        self.screens, self.keys = screens, list[list[int]]()
+        self.stopped_reason, self.nx450 = "waiting for a key", False
+        self.pci_devices = {(0, 0): bytearray(256)}
+        self.pm_regs = bytearray(256)
+        self.board_chips: dict[int, object] = {}
+        self.smbus_devices: dict[int, bytearray] = {}
+
+    def press_keys(self, keys: list[int], paced: bool = False) -> None:
+        self.keys.append(keys)
+
+    def run(self, cs: int, ip: int) -> Screen:
+        return self.screens[0]
+
+    def resume(self) -> Screen:
+        return self.screens[len(self.keys)]
+
+
+def acer_start(
+    monkeypatch: pytest.MonkeyPatch, screens: list[Screen]
+) -> tuple[list[list[int]], list[str]]:
+    """The keys the driver presses on these screens, and the entries it finds."""
+    emu = FakeEmulator(screens)
+    monkeypatch.setattr(bios_emu, "BiosEmulator", lambda *_args, **_options: emu)
+    entries = object.__new__(acer_setup.AcerSetup)._start(bytes(0x20000))[2]
+    return emu.keys, entries
+
+
+def lines(*rows: str) -> Screen:
+    screen = Screen()
+    for row, text in enumerate(rows):
+        screen.write(0, row, text.replace("•", "\x07").encode("cp437"), 0x1F)
+    return screen
+
+
+@pytest.mark.parametrize(
+    "prompt, key",
+    [
+        ("Press Ctrl_Alt_Esc to enter setup", acer_setup.CTRL_ALT_ESC),
+        ("Press F2 key to enter Setup", [0x3C, 0xBC]),
+        ("Press <Del> to enter Setup", [0x53, 0xD3]),
+        ("Press <F1> to enter Setup or <Enter> to continue...", [0x3B, 0xBB]),
+    ],
+)
+def test_acers_prompts_get_their_key(
+    monkeypatch: pytest.MonkeyPatch, prompt: str, key: list[int]
+) -> None:
+    menu = lines("         Setup Utility", "", "  • System Information", "", "  <ALT+H>  Key Help")
+    assert acer_start(monkeypatch, [lines(prompt), menu]) == ([key], ["System Information"])
+    with pytest.raises(ValueError, match="did not offer setup"):
+        acer_start(monkeypatch, [lines("Memory Good"), menu])
+
+
+def test_acers_warning_box_is_closed_before_the_menu_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    head = ("╒" + "═" * 20 + "╕", "│    BIOS Utility    │", "╘" + "═" * 20 + "╛", "")
+    menu = lines(*head, "  System Information", "  Power Management", "  Exit Setup Utility")
+    warning = "The following POST errors have been automatically configured:"
+    boxed = lines(*head, "  System Information", "▄" * 20, "  WARNING", warning)
+    prompt = lines("Press F2 key to enter Setup")
+    keys, entries = acer_start(monkeypatch, [prompt, boxed, menu])
+    assert keys == [acer_setup.F2, acer_setup.SPACE]
+    assert entries == ["System Information", "Power Management", "Exit Setup Utility"]
+    assert "Exit Setup Utility" in acer_setup.ABORT  # (never opened: the setup would start anew)
+    keys, _ = acer_start(monkeypatch, [prompt, menu])
+    assert keys == [acer_setup.F2]
+
+
+def test_acers_setup_page_that_pgdn_changes_does_not_count_as_scrolled() -> None:
+    lines = ["Setup Utility", "Boot Options"] + [f"Item {i} ---- [Enabled ]" for i in range(8)]
+    lines += ["Help of the item", "<ALT+H>  Key Help"]
+    page = "\n".join(lines)
+    changed = page.replace("Item 0 ---- [Enabled ]", "Item 0 ---- [Disabled]")
+    assert acer_setup.same_page(page, page) and acer_setup.same_page(page, changed)
+    assert not acer_setup.same_page(page, page.replace("Item", "Port"))
+
+
+def test_a_latch_reads_back_what_was_written() -> None:
+    latch = acer_setup.Latch()
+    assert latch.read(0x4A0) == 0xFF
+    latch.write(0x4A0, 0x35)
+    assert latch.read(0x4A0) == 0x35
+
+
+def test_the_it8661_opens_with_the_plug_and_play_key() -> None:
+    chip = acer_setup.It8661()
+    assert chip.KEY[:4] == b"\x6a\xb5\xda\xed" and chip.KEY[-1] == 0x39
+    assert chip.read(0x3F1) == 0xFF
+    for value in b"\x86\x61\x55\x55":
+        chip.write(0x279, value)
+    for value in chip.KEY:
+        chip.write(0x3F0, value)
+    chip.write(0x3F0, 0x20)
+    assert chip.read(0x3F1) == 0x86 and chip.read(0x371) == 0xFF
+    for device, value in ((0, 0x11), (1, 0x22)):  # (from 30h on a register per device)
+        for reg, data in ((0x07, device), (0x60, value)):
+            chip.write(0x3F0, reg)
+            chip.write(0x3F1, data)
+    assert chip.read(0x3F1) == 0x22
+    chip.write(0x3F0, 0x02)
+    chip.write(0x3F1, 0x02)  # closed again
+    assert chip.read(0x3F1) == 0xFF
+
+
 def test_sqx_distance_tables_have_a_bit_count_per_code() -> None:
     # 48/50/52 codes with a base each and one past the end; the 8 MB table 54 without it
     for mb, codes in ((1, 48), (2, 50), (4, 52), (8, 54)):
@@ -703,3 +987,371 @@ def test_phoenix_release_6_type_2_loader_is_found_from_its_two_calls() -> None:
     seg[0x77E0:0x77E5] = b"\x2e\xa1\xe5\x7f\xc3"
     near(0x343F, 0xE9, 0x79E6)
     assert phx2._decompressor(bytes(0x10000) + bytes(seg)) == (0xF79E6, 0x7FE5)
+
+
+class _Pages:
+    """A setup of pages {path of opened entries: rows} for the readers that press keys:
+    capture() of the tabbed AMIBIOS 7, and the emulator calls of Intel's Express BIOS."""
+
+    def __init__(self, pages: dict[tuple[str, ...], list[str]], shown: int = 22) -> None:
+        self.pages, self.shown, self.path, self.row = pages, shown, (), 0
+        self.video_mode, self.stopped_reason = 7, "waiting for a key"
+
+    def snapshot(self) -> tuple:
+        return self.path, self.row
+
+    def restore(self, state: tuple) -> None:
+        self.path, self.row = state
+
+    def resume(self) -> None:
+        pass
+
+    def key(self, name: str) -> None:
+        rows = self.pages[self.path]
+        if name == "down":
+            self.row = (self.row + 1) % len(rows)
+        elif self.path + (rows[self.row],) in self.pages:
+            self.path, self.row = self.path + (rows[self.row],), 0
+
+
+def test_intel_express_opens_the_pages_behind_its_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = _Pages(
+        {
+            (): ["System Date  Jan 01", "Floppy Options  Press Enter", "Set User Password  Press"],
+            ("Floppy Options  Press Enter",): ["Floppy A:  Installed"],
+            ("Set User Password  Press",): ["Enter Password"],
+        }
+    )
+
+    def drawn(emu: _Pages) -> Screen:
+        screen = Screen(80, 24)
+        title = emu.path[-1].split("  ")[0] if emu.path else "Main   Advanced   Exit"
+        screen.write(3, 0, title.encode(), 0x0F)
+        for n, text in enumerate(emu.pages[emu.path]):
+            screen.write(3, 3 + n, text.encode(), 0x70 if n == emu.row else 0x0F)
+        return screen
+
+    monkeypatch.setattr(intelexp_setup, "current_screen", drawn)
+    names = {intelexp_setup.NEXT: "down", intelexp_setup.OPEN: "enter"}
+    monkeypatch.setattr(intelexp_setup, "ring_key", lambda emu, *key: emu.key(names[key]))
+    setup = object.__new__(intelexp_setup.IntelExpressSetup)
+    setup.emu = pages  # type: ignore[assignment]
+    opened = setup._open_entries(drawn(pages))
+    assert [title for title, _, _ in opened] == ["Floppy Options"]  # (no password dialog)
+    assert pages.snapshot() == ((), 0)  # (the setup is left where it was)
+
+
+def test_tabbed_amibios7_opens_entries_below_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    # (T845S: the last ► entries of Advanced only show after scrolling)
+    rows = [f"Item {n}" for n in range(20)] + ["\x10 Video Configuration"]
+    setup = object.__new__(ami7_setup.AmiBios7)
+    setup.tabbed, setup.plain = True, False
+
+    def capture(rights: int, keys: list[int] | None = None) -> tuple[Screen, str]:
+        keys, screen = keys or [], Screen(80, 25)
+        if keys[-len(ami7_setup.ENTER) :] == ami7_setup.ENTER:
+            screen.write(4, 5, b"Primary Display", 0x17)
+            return screen, "waiting for a key"
+        at = len(keys) // len(ami7_setup.DOWN) % len(rows)
+        first = max(0, at - 15)
+        for n, text in enumerate(rows[first : first + 16]):
+            attr = ami7_setup.TABBED_CURSOR if first + n == at else 0x17
+            screen.write(2, 4 + n, text.encode("latin-1"), attr)
+        return screen, "waiting for a key"
+
+    page, end = capture(0)[0], capture(0, ami7_setup.DOWN * 20)[0]
+    monkeypatch.setattr(setup, "capture", capture)
+    monkeypatch.setattr(
+        setup, "_scrolled", lambda r, k, s: [(end, "")] if s.text() == page.text() else []
+    )
+    out: list = []
+    setup._open_submenus(0, [], "Advanced", page, out, 1)
+    assert [title for title, _, _ in out] == ["Advanced (2)", "Advanced > Video Configuration"]
+
+
+def test_a_winbios_without_a_default_window_has_no_defaults_to_load() -> None:
+    windows = ["Set Date, Time", "Change Password", "Detect Hard Disk"]
+    setup = object.__new__(winbios_setup.WinBios)
+
+    def capture(keys: list) -> tuple[Screen, str]:
+        screen = Screen()
+        screen.write(0, 24, windows[len(keys) % len(windows)].encode(), 0x07)
+        return screen, "waiting for a key"
+
+    setup.capture = capture  # type: ignore[method-assign, assignment]
+    assert setup._default_window() is None  # (the third Tab is back at the first window)
+    windows[2] = "Load Optimal Settings"
+    assert setup._default_window() == (2, 1)
+
+
+def test_amibios_7_types_f2_where_del_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    typed: list[tuple[list[int], str]] = []
+
+    class Boots:
+        """An emulator whose POST boots each time without a pause."""
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            self.pci_devices, self.vga_card_rom = {(0, 0): b""}, None
+            self.stopped_reason = "booting (INT 19h)"
+
+        def use_processor(self, _signature: object) -> None: ...
+
+        def press_keys(self, keys: list[int], when_text: str = "") -> None:
+            typed.append((keys, when_text))
+
+        def run(self, *_at: int) -> Screen:
+            return Screen()
+
+        def on_mono_page(self) -> bool:
+            return False
+
+    monkeypatch.setattr(bios_emu, "BiosEmulator", Boots)
+    setup = object.__new__(ami7_setup.AmiBios7)
+    with pytest.raises(ValueError):
+        setup._start(bytes(0x10000), b"", False)
+    assert typed == [(ami7_setup.DEL, "DEL")]
+    typed.clear()
+    with pytest.raises(ValueError):
+        setup._start(bytes(0x10000), ami7_setup.F2_PROMPT, False)
+    assert typed == [(ami7_setup.DEL, "DEL"), (ami7_setup.F2, "Press F2")]
+
+
+def test_a_grand_champion_board_with_amibios_7_has_a_xeon(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Started(Exception):
+        """POST would start now."""
+
+    def run(emu: bios_emu.BiosEmulator, *_at: int) -> Screen:
+        raise Started(hex(emu._reset_signature()), emu.cpu_p4_signature, emu.cpu_brand)
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "run", run)
+    setup = object.__new__(ami7_setup.AmiBios7)
+    setup.signature = (0x0681, False)  # (from the BIOS's own table: a Pentium III)
+    with pytest.raises(Started) as started:
+        setup._start(bytes(0x10000), bios_emu.GRAND_CHAMPION, False)
+    assert started.value.args == (hex(bios_emu.P4_SIGNATURE), True, ami7_setup.XEON)
+    with pytest.raises(Started) as started:
+        setup._start(bytes(0x10000), bios_emu.SERVERWORKS_TABLE, False)
+    assert started.value.args[:2] == ("0x681", False)
+
+
+def test_intels_setup_takes_a_yes_no_dialog_for_no_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    def page(lines: list[str]) -> Screen:
+        screen = Screen()
+        for i, line in enumerate(lines):
+            data = line.encode("cp437")
+            screen.chars[3 + i][1 : 1 + len(data)] = data
+        return screen
+
+    entries = ["", " \u25ba Exit Saving Changes".replace("\u25ba", "\x10")] + ["  some text"] * 14
+    dialog = entries[:5] + ["Save changes?"] * 10 + ["      [Yes]       [No]"]
+    opened = ["  Another page, line " + str(i) for i in range(18)]
+    setup = intel_setup.IntelSetup.__new__(intel_setup.IntelSetup)
+    for shown, pages in ((dialog, []), (opened, ["Exit > Exit Saving Changes"])):
+        monkeypatch.setattr(setup, "capture", lambda *_, shown=shown: (page(shown), ""))
+        out: list = []
+        setup._open_submenus(5, [], "Exit", page(entries), out, 2)
+        assert [title for title, _, _ in out] == pages
+
+
+def express_image(size: int, modules: list[tuple[int, bytes]]) -> bytes:
+    """An Intel Express image of 64 KB blocks: the packed modules (offset, data), their table
+    in the boot block on top, the reset vector."""
+    base = 0x100000000 - size
+    image = bytearray(b"\xff" * size)
+    table = size - 0x4000
+    for n, (at, data) in enumerate(modules):
+        image[at : at + len(data)] = data
+        entry = struct.pack("<6I", n, base + at, len(data), 2 * len(data), 0, 0)
+        image[table + 24 * n : table + 24 * n + 24] = entry
+    image[-0x2000:-0x1FFC] = struct.pack("<I", base + table)
+    image[-16:-11] = b"\xea\x5b\xe0\x00\xf0"
+    return bytes(image)
+
+
+def test_a_packed_express_module_ends_in_a_zero_byte() -> None:
+    data = random.Random(5).randbytes(0x100).replace(b"\0", b"\1")
+    right = express_image(0x20000, [(0x100, data + b"\0")])
+    wrong = express_image(0x20000, [(0x100, data + b"\1")])
+    assert screen_tools._module_table_score(right) == 3
+    assert screen_tools._module_table_score(wrong) == -3
+
+
+def test_the_blocks_of_a_512_kb_express_image_go_where_its_table_says() -> None:
+    rnd = random.Random(6)
+    sizes = (0x9000, 0xA000, 0xB000, 0xC000)
+    parts = [rnd.randbytes(n).replace(b"\0", b"\1") + b"\0" for n in sizes]
+    parts[2] = intelexp_setup.SIGNATURE + parts[2]
+    slots = (1, 2, 4, 6)  # (blocks 0, 3 and 5 are empty)
+    image = express_image(0x80000, [(n * 0x10000, p) for n, p in zip(slots, parts)])
+    blocks = [image[n * 0x10000 : (n + 1) * 0x10000] for n in (6, 7, 1, 4, 2)]
+    parts = [
+        bytes(0x52) + bytes((n, 0)) + struct.pack("<I", 0x10000) + b"\0\0FLASH" + bytes(0x41) + b
+        for n, b in enumerate(blocks)
+    ]
+    assert screen_tools._by_module_table(bytes(b"\xff" * 0x80000), parts) == image
+
+
+@pytest.mark.parametrize("vector_first", (True, False))
+def test_dells_560l_image_has_the_half_with_the_reset_vector_on_top(
+    monkeypatch: pytest.MonkeyPatch, vector_first: bool
+) -> None:
+    vector = b"\xea\x5b\xe0\x00\xf0"
+    main = bytearray(b"\x11" * 0x10000)
+    other = bytearray(b"\x22" * 0x10000)
+    main[0xFFF0:0xFFF5] = other[0xFFF0:0xFFF5] = vector
+    if not vector_first:
+        main[0xFFF0:0xFFF5] = bytes(5)
+    main[0:9] = b"DELLBIOS\0"
+    data = b"program" + bytes(main + other) + screen_tools.bios_emu.DELL_MARK
+    monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
+    monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
+    halves = (other, main) if vector_first else (main, other)
+    assert screen_tools._dell_lzexe_image(b"") == bytes(halves[0] + halves[1])
+
+
+def test_a_program_of_a_flash_chips_size_is_not_the_image() -> None:
+    # Phoenix's crisis disk: BIOS.WPH with PHLASH16's data behind the image, and WINCRIS.EXE,
+    # which is 256 KB (Quanta NK14X)
+    image = b"MZ".ljust(0x80000 - 16, b"\x11") + b"\xe9\x40\xba".ljust(16, b"\0")
+    program = b"MZ".ljust(0x40000, b"\0")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("WINCRIS.EXE", program)
+        z.writestr("BIOS.WPH", image + b"BC\xd6\xf1".ljust(0x5072, b"\0"))
+    assert screen_tools._unzipped(buf.getvalue()) == image
+    assert screen_tools._is_program(program) and not screen_tools._is_program(image)
+
+
+def test_a_hiflex_setup_whose_letters_the_update_leaves_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # (Zida BXi98-ATX: the lower 128 KB are empty, and POST copies them)
+    runtime = {"data": b"\x90" + ami_hiflex_setup.LANGUAGE_COPY}
+    monkeypatch.setattr(ami_hiflex_setup, "_modules", lambda rom: [runtime])
+    update = b"\xff" * 0x20000 + b"\x90" * 0x20000
+    assert ami_hiflex_setup.language_block_missing(update)
+    assert not ami_hiflex_setup.language_block_missing(b"\x55" * 0x20000 + update[0x20000:])
+    runtime["data"] = b"\x90"  # (a setup in text mode copies none)
+    assert not ami_hiflex_setup.language_block_missing(update)
+
+
+def microcode(signature: int) -> bytes:
+    return struct.pack("<IIIIII", 1, 3, 0x02171999, signature, 0x1234ABCD, 1) + bytes(24)
+
+
+def test_intels_post_gets_a_processor_the_board_can_feed() -> None:
+    katmai, coppermine = 0x673, 0x683
+    updates = microcode(0x651) + microcode(katmai)
+    assert intel_setup.processor(updates) == (katmai, False)
+    assert intel_setup.processor(updates + microcode(coppermine)) == (katmai, False)
+    assert intel_setup.processor(microcode(coppermine)) == (coppermine, False)
+    assert intel_setup.processor(microcode(0xF12)) is None  # (a Pentium 4)
+    assert intel_setup.processor(b"") is None
+
+
+def test_the_end_of_an_intel_bios_is_named_as_such(monkeypatch: pytest.MonkeyPatch) -> None:
+    image = b"8W1L100A.86A.0001 AMIBIOSC".ljust(0x20000, b"\0")
+    runtime = {"id": 2, "data": b""}
+    below = {"error": "module pointer 0xDE1A8 is outside the image"}
+    monkeypatch.setattr(ami, "extract", lambda _: ({}, [runtime, below]))
+    with pytest.raises(ValueError, match="only the end of the BIOS"):
+        intel_setup.IntelSetup(image)
+    # a damaged header says nothing about what is missing
+    broken = {"error": "sizes in the header point outside the image"}
+    monkeypatch.setattr(ami, "extract", lambda _: ({}, [runtime, broken]))
+    with pytest.raises(ValueError, match="chipset is not emulated"):
+        intel_setup.IntelSetup(image)
+
+
+def test_intels_submenu_mark_is_found_in_text_mode_too() -> None:
+    screen = Screen()
+    for row, line in (
+        (4, b"  \x10 IDE Configuration"),
+        (5, b"   \x10 Boot Settings  "),
+        (6, b"   text"),
+    ):
+        screen.chars[row][0 : len(line)] = line
+    found = intel_setup.IntelSetup.submenus(screen)
+    assert found == [(0, "IDE Configuration"), (1, "Boot Settings")]
+
+
+def test_a_split_update_whose_system_bios_ends_below_a_small_boot_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def part(kind: int, number: int, data: bytes) -> bytes:
+        header = bytearray(160)
+        header[0x20], header[0x52] = kind, number
+        header[0x54:0x58] = struct.pack("<I", len(data))
+        header[0x5A:0x5F] = b"FLASH"
+        return bytes(header) + data
+
+    boot = bytearray(b"\x90" * 0x4000)
+    boot[-16:-11] = b"\xea\x5b\xe0\x00\xf0"
+    parts = [part(1, n, bytes((n,)) * 0x10000) for n in range(7)]
+    parts += [part(1, 7, b"\x07" * 0x8000), part(0, 0, bytes(boot))]
+
+    def modules(image: bytes) -> tuple[dict, list]:  # (the list is where the headers put it)
+        return {}, [{}] if image[0x77FFF] == 7 and image[0x78000] == 0xFF else [{"error": ""}]
+
+    monkeypatch.setattr(screen_tools.ami, "extract", modules)
+    image = screen_tools._intel_split(parts)
+    assert image is not None and len(image) == 0x80000
+    assert image[0x70000:0x78000] == b"\x07" * 0x8000 and image[-0x4000:] == bytes(boot)
+
+
+def test_ami8_tabs_whose_pages_have_no_title() -> None:
+    pages = [b"\x41\x5e\x0d\x43\x00\x00", b"\x42\x01\x00\x01\x00\x00\x00\x00\x00"] + [
+        b"\x41" + bytes((n, 1)) + b"\x00" for n in range(3)
+    ]
+    first, pointers = 0x0D94, []
+    for page in pages:
+        pointers.append(first + sum(len(p) for p in pages[: len(pointers)]))
+    tabs = b"".join(
+        b"\x42" + struct.pack("<HBHH", 0x40 + n, 1, p, 1) for n, p in enumerate(pointers)
+    )
+    slab = b"\xcc" * 0x2000 + tabs + b"\x00" + b"".join(pages) + b"\xcc" * 64
+    found = ami8_static_setup._find_base(slab)
+    assert found == (0x2000 + len(tabs) + 1 - first, 0x2000, pointers, "tabs")
+
+
+def test_an_intel_board_built_for_a_pc_maker_is_intels_own() -> None:
+    assert intel_setup.is_intel_own(b"4S4R100A.86A.0017.P10 AMIBIOSC")
+    assert intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09 AMIBIOSC")
+    assert not intel_setup.is_intel_own(b"4F4JZ0XB.15A.0011.P09")  # (a PhoenixBIOS)
+    assert not intel_setup.is_intel_own(b"FILE.15Ax AMIBIOSC")
+
+
+def test_dells_image_with_packed_texts_ends_in_front_of_dells_trailer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image = bytearray(b"\x11" * 0x40000)
+    image[0:18] = b"ik\xe0Copyright 1985-"
+    image[-16:] = b"\xe9\x3d\xc0" + b"\xff" * 13
+    data = b"program" + bytes(image) + b"\x01\x02\x03\x04$RBUT\x01\x00\x01"
+    monkeypatch.setattr(screen_tools.lzexe, "is_packed", lambda raw: True)
+    monkeypatch.setattr(screen_tools.lzexe, "unpack", lambda raw: data)
+    assert screen_tools._dell_lzexe_image(b"") == image
+
+
+def test_micro_firmwares_image_ends_in_front_of_the_second_boot_block() -> None:
+    main = bytearray(b"\x90" * 0x18000)
+    main[-0x2000:] = bytes(range(256)) * 0x20
+    main[-16:] = b"\xea\x5b\xe0\x00\xf003/20/98\x00\xfc\x9b"
+    program = b"MZ\xe0\x01\x02\x00".ljust(0x3E0, b"\x01")
+    raw = program + b"\x55" * 0x90 + main + b"\x66" * 0x80 + main[-0x2000:]
+    assert screen_tools._unzipped(raw) == b"\xff" * 0x8000 + main
+    assert screen_tools._micro_firmware_image(raw[:-1] + b"\x00") is None
+
+
+def test_acers_first_setup_menu_is_read_from_its_frame() -> None:
+    menu = Screen()
+    rows = ["╒" + "═" * 78 + "╕", "BIOS Setup Utility", "╞" + "═" * 78 + "╡", ""]
+    rows += ["System Configuration Setup", "", "System Security Setup"]
+    rows += ["╞" + "═" * 78 + "╡", "F1  = Help, Esc = Exit", "╘" + "═" * 78 + "╛"]
+    for row, text in enumerate(rows):
+        line = text if len(text) == 80 else "│" + (" " * 25 + text).ljust(78) + "│"
+        for col, ch in enumerate(line.encode("cp437")):
+            menu.put(col, row, ch, 0x1F)
+    assert acer_setup.has_menu(menu.text())
+    assert acer_setup.menu_entries(menu) == ["System Configuration Setup", "System Security Setup"]
+    assert not acer_setup.has_menu("── Setup Utility ──")

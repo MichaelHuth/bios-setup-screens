@@ -44,15 +44,22 @@ class MylexSetup:
     def __init__(self, rom: bytes):
         if not is_mylex(rom):
             raise ValueError("not a Mylex MVI486 BIOS with its CMOS Setup")
+        ami_setup.start_setup(lambda cmos: self._start(rom, cmos))
+
+    def _start(self, rom: bytes, cmos: bytes) -> None:
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=400_000_000,
             ram_mb=2,
             timer_irq=True,
         )
         emu.kbc_reset_in_place = True  # (POST reboots itself after sizing the memory)
         emu.kbc_reply_later = True
+        # (F0000-FFFFF stays ROM: early POST has SS in F000 and SP at tables of return
+        # addresses there, which its own pushes must not change, MXS610 and MBE608)
+        emu.protect_socket = True
+        emu._protect()
         emu.max_seconds = 150
         emu.mylex_counter = True
         emu.uc.mem_write(0x100000, rom[-0x10000:])  # the ROM's alias above 1 MB

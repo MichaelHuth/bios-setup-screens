@@ -34,12 +34,14 @@ from textscreen import Screen
 
 TITLE = "SETUP UTILITY"
 SERVERWORKS = b"CNB BootBlock Table"
+XEON = "Intel(R) Xeon(TM) CPU 2.40GHz"  # (name and clock are a free choice)
 LIST_MARK = "Standard CMOS Setup"
 LIST_SKIP = ("Password", "Exit", "Saving", "Auto Configuration")
 LIST_ENTER, LIST_DOWN = [0x1C, 0x9C], [0x50, 0xD0]
 MAX_LIST, MAX_LIST_DOWNS = 20, 40
 ARROW = ""
 F1, F2, DEL, ESC = [0x3B, 0xBB], [0x3C, 0xBC], [0x53, 0xD3], [0x01, 0x81]
+F2_PROMPT = b"Press F2 to enter SETUP"
 MAX_ENTRIES = 30  # Down presses before giving up on the cursor coming back
 # pages of the main menu, the pages they open and theirs (two left out Standard CMOS Features >
 # IDE Device Config > Primary IDE Master ... on 13 boards; 1.4 s more on s85div4l)
@@ -195,8 +197,10 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             fresh[0x10:0x80] = b"\xff" * 0x70
         cmos: bytes = bytes(fresh)
         cmos_hi: bytes | None = None
-        serverworks = SERVERWORKS in rom  # (its POST's own table of CNB20 registers)
-        for _ in range(4):  # some boards reset once early in POST (noted in the CMOS)
+        # (their POST's own table of CNB20 registers, or the Grand Champion SL)
+        serverworks = SERVERWORKS in rom or bios_emu.GRAND_CHAMPION in rom + hints
+        booted = mono = f2 = False
+        for _ in range(6):  # some boards reset once early in POST (noted in the CMOS)
             emu = bios_emu.BiosEmulator(
                 rom,
                 cmos=cmos,
@@ -205,12 +209,25 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 ram_mb=64,
                 timer_irq=serverworks,
             )
+            if bios_emu.GRAND_CHAMPION in rom + hints:
+                # the chipset takes only Pentium 4 Xeons (family Fh): for an older processor
+                # Supermicro X5DE8's POST jumps past two pops, and its next RET goes astray
+                emu.cpu_p4_signature, emu.cpu_brand = True, XEON
             emu.use_processor(getattr(self, "signature", None))
             if serverworks:
                 emu.serverworks, emu.smbus_base = True, 0x580
                 # (POST tests text memory if INT 10h stays in F000, with a count the APIC
                 # code left in EBX: over its own copy in the F000 shadow)
                 emu._video_rom(hook_int10=True)
+            if mono:  # (S821: on the 810's own graphics, whose video ROM is not in the BIOS)
+                emu.hooking_video_rom()
+            if booted:
+                # POST went through without a pause: again with DEL pressed at its prompt.
+                # Supermicro 370SSE+ takes the VGA ROM lying at C0000 for an ISA card, does not
+                # start the PCI card's and draws its setup into a monochrome card's memory
+                if emu.vga_card_rom is not None:
+                    emu.no_video_rom()
+                emu.press_keys(F2 if f2 else DEL, when_text="Press F2" if f2 else "DEL")
             if not emu.pci_devices:  # the POST would only wander about
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
@@ -219,6 +236,15 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
             if cmos_hi is not None:
                 emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
+            if emu.on_mono_page() and emu.vga_card_rom is None and not mono:
+                mono = True
+                continue
+            if emu.stopped_reason.startswith("booting") and not booted:
+                booted = True
+                continue
+            if emu.stopped_reason.startswith("booting") and not f2 and F2_PROMPT in rom + hints:
+                f2 = True  # (DEL changed nothing: P4S61 stops for a moment at this prompt)
+                continue
             if emu.stopped_reason != "reset":
                 break
             cmos, cmos_hi = bytes(emu.cmos), bytes(emu.cmos_hi)
@@ -363,6 +389,19 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 return row
         return None
 
+    @staticmethod
+    def _arrows(screen: Screen) -> dict[int, str]:
+        """The tabbed setup: row -> label of the entries marked with ► (in column 2, or 4 in
+        AMI's new setup 3.31a: Tiga TG-810M)."""
+        return {
+            row: re.split(
+                r"\s{2,}", bytes(screen.chars[row][col + 2 : 53]).decode("cp437").strip()
+            )[0]
+            for row in range(3, screen.rows - 3)
+            for col in (2, 4)
+            if screen.chars[row][col] == 0x10
+        }
+
     def _open_submenus(
         self, rights: int, keys: list[int], title: str, screen: Screen, out: list, levels: int
     ) -> None:
@@ -372,27 +411,18 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
         if not self.tabbed:
             super()._open_submenus(rights, keys, title, screen, out, levels)
             return
+        below: set[str] = set()  # the ► entries only the scrolled part of the page shows
         if not self.plain:  # the page just added goes on below its panel (tg810es' Advanced)
             for n, (more, why) in enumerate(self._scrolled(rights, keys, screen), 2):
                 out.append((f"{title} ({n})", more, why))
+                below.update(self._arrows(more).values())
         if levels <= 0:
             return
         if self.plain:
             self._open_plain(rights, keys, title, screen, out)
             return
-        # (the ► in column 2, or 4 in AMI's new setup 3.31a: Tiga TG-810M)
-        arrows = {
-            row: col
-            for row in range(3, screen.rows - 3)
-            for col in (2, 4)
-            if screen.chars[row][col] == 0x10
-        }
-        targets = {
-            row: re.split(
-                r"\s{2,}", bytes(screen.chars[row][col + 2 : 53]).decode("cp437").strip()
-            )[0]
-            for row, col in arrows.items()
-        }
+        targets = self._arrows(screen)
+        below -= set(targets.values())
         found, start = {}, self._highlighted(screen)
         if start in targets:  # the cursor starts on a ► entry
             found[start] = 0
@@ -405,16 +435,27 @@ class AmiBios7(phoenix_setup.PhoenixSetup):
                 break
             if row in targets and row not in found:
                 found[row] = downs
+        opened = [(targets[row], downs) for row, downs in sorted(found.items())]
+        # (T845S: Resource, Peripheral and Video Configuration end the scrolled Advanced page)
+        for downs in range(1, MAX_DOWNS if below else 0):
+            here, _ = self.capture(rights, keys + DOWN * downs)
+            row = self._highlighted(here)
+            label = self._arrows(here).get(row, "") if row is not None else ""
+            if label in below:
+                below.remove(label)
+                opened.append((label, downs))
+            if not below or phoenix_setup._look(here) == phoenix_setup._look(screen):
+                break
         # (Enter in a dialog opened from a page, Exit Saving Changes or Clear User Password,
         # closes it: the page above came back as a page of its own)
         above = {s.text() for t, s, _ in out if title == t or title.startswith(t + " > ")}
-        for row, downs in sorted(found.items()):
+        for label, downs in opened:
             path = keys + DOWN * downs + ENTER
             sub, reason = self.capture(rights, path)
             if sub.text() == screen.text() or sub.text() in above or not sub.text().strip():
                 continue  # (blank: Enter in Exit Discarding Changes left the setup, 6etxdr)
-            out.append((f"{title} > {targets[row]}", sub, reason))
-            self._open_submenus(rights, path, f"{title} > {targets[row]}", sub, out, levels - 1)
+            out.append((f"{title} > {label}", sub, reason))
+            self._open_submenus(rights, path, f"{title} > {label}", sub, out, levels - 1)
 
     def _open_plain(
         self, rights: int, keys: list[int], title: str, screen: Screen, out: list

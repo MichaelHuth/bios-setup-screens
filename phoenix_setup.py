@@ -37,6 +37,7 @@ DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 ENTER = [0x1C, 0x9C]
 F_KEYS = {1: [0x3B, 0xBB], 2: [0x3C, 0xBC]}
 DEL = [0x53, 0xD3]
+SHORT_PROMPT = b"<F2> BIOS Setup"  # (PhoenixBIOS 5.00 of 2003, under its logo)
 MAX_TABS = 10
 SUB_LEVELS = 2  # sub-menus and the sub-menus they open
 # a long page: further screens at most, Down presses per step, steps, new rows for a screen
@@ -90,6 +91,12 @@ def _screen_key(text: str) -> list[int] | None:
         return None
     name = m.group(1).upper()
     return DEL if name == "DEL" else F_KEY_CODES.get(int(name[1:]))
+
+
+def ram_mb(rom: bytes) -> int:
+    """The emulated board's memory. (Unicorn's SGDT in 16-bit code keeps 24 bits of the base: the
+    SMM handler of Fujitsu Siemens D1875, at the end of the RAM, gets lost above 16 MB.)"""
+    return 16 if bios_emu.SIS_PHOENIX in rom else 32
 
 
 def _title(strings: bytes) -> bytes:
@@ -187,35 +194,38 @@ class PhoenixSetup:
         # TriGem Dublin ("31811.EM", ICH2, 2001): its INT 09h handler takes
         # DEL for setup only with I/O port 102Ch bit 6 set (a board strap or GPIO)
         ports = {0x102C: 0x40} if b"$IBIOSI$31811.EM" in rom else {}
-        for _ in range(6):
+
+        def machine() -> bios_emu.BiosEmulator:
             emu = bios_emu.BiosEmulator(
-                rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=32
+                rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=ram_mb(rom)
             )
             if prosec:
                 emu.msr_patch_end = 0xF0000
             emu.io_reads = dict(ports)
+            if cmos_hi is not None:
+                emu.cmos_hi[:] = cmos_hi
+            return emu
+
+        for _ in range(6):
+            emu = machine()
             if not emu.pci_devices:  # the POST would only wander about
                 raise ValueError(
                     f"this board's chipset is not emulated ({bios_emu.EMULATED}), "
                     "so its POST cannot run"
                 )
-            if cmos_hi is not None:
-                emu.cmos_hi[:] = cmos_hi
             screen = emu.run(0xF000, 0xFFF0)
             if emu.stopped_reason == "booting (INT 19h)" and not pressed:
                 # no error pause to offer setup: the setup key pressed while POST asks for
                 # keys (Fujitsu-Siemens D1326, after its logo)
-                emu = bios_emu.BiosEmulator(
-                    rom, cmos=cmos, max_instructions=900_000_000, hints=hints, ram_mb=32
-                )
-                if prosec:
-                    emu.msr_patch_end = 0xF0000
-                emu.io_reads = dict(ports)
-                if cmos_hi is not None:
-                    emu.cmos_hi[:] = cmos_hi
+                emu = machine()
                 emu.press_keys(key * 3, paced=True)
                 pressed = True
                 screen = emu.run(0xF000, 0xFFF0)
+                if emu.stopped_reason == "booting (INT 19h)" and SHORT_PROMPT in strings:
+                    # nor does it ask: its INT 09h handler notes the key (D1875)
+                    emu = machine()
+                    emu.press_keys(key, when_text=SHORT_PROMPT.decode())
+                    screen = emu.run(0xF000, 0xFFF0)
             for _ in range(4):
                 if emu.video_mode in bios_emu.PLANAR_MODES and emu.graphics_font is None:
                     emu.graphics_font = _find_font(emu, strings, title)
@@ -401,12 +411,28 @@ def _setup_heading(text: str) -> bool:
     return "PhoenixBIOS Setup" in text or "Item Specific Help" in text
 
 
+TEXT_POST_SECONDS = 240  # (ALR 9200's POST takes 50 s alone, more on a busy PC)
+
+
 def is_phoenix_text_setup(rom: bytes) -> bool:
     """PhoenixBIOS 4.0x of 1994-96 (e.g. NuBIOS 4.04): the same menu-bar setup in text mode
     (its texts compressed in the ROM)."""
     return (b"Phoenix NuBIOS" in rom or b"PhoenixBIOS Version 4.0" in rom) and not (
         is_phoenix_setup(rom)
     )
+
+
+# "mov esi,0FFFD0000h / xor ecx,ecx / mov dl,0FFh / lodsb / cmp al,'B'": the recovery boot block
+# sums up the BIOS below it at 4 GB and stops with five beeps when that is in order
+RECOVERY_CHECK = bytes.fromhex("66BE0000FDFF33C9B2FF67AC3C42")
+
+
+def bios_bank_last(rom: bytes) -> bytes:
+    """The flash as the CPU sees it: Micron's Samurai update has the recovery boot block (which
+    probably a jumper brings to the reset vector) in the last 128 KB, the BIOS in those before."""
+    if len(rom) >= 0x40000 and RECOVERY_CHECK in rom[-0x10000:]:
+        return rom[:-0x40000] + rom[-0x20000:] + rom[-0x40000:-0x20000]
+    return rom
 
 
 class PhoenixTextSetup(PhoenixSetup):
@@ -416,30 +442,30 @@ class PhoenixTextSetup(PhoenixSetup):
     invalid and default values will be loaded ([Continue] with Enter). The rest is walked as
     in the later versions."""
 
+    @staticmethod
+    def _emulator(rom: bytes, protect_e000: bool) -> bios_emu.BiosEmulator:
+        emu = bios_emu.BiosEmulator(rom, cmos=ami_setup.bad_cmos(), max_instructions=300_000_000)
+        emu.protect_e000 = protect_e000
+        emu._protect()
+        emu.max_seconds = TEXT_POST_SECONDS
+        emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
+        emu.cf9_resets_in_place = 2  # (Siemens Nixdorf: once with new settings, POST again)
+        return emu
+
     def __init__(self, rom: bytes, protect_e000: bool = False):
         if not is_phoenix_text_setup(rom):
             raise ValueError("not an early PhoenixBIOS 4.0 with the text-mode menu-bar setup")
-        emu = bios_emu.BiosEmulator(
-            rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
-        )
-        emu.protect_e000 = protect_e000
-        emu._protect()
-        if protect_e000:  # (the second POST, see below: ALR 9200's takes 50 s alone)
-            emu.max_seconds = 240
+        rom = bios_bank_last(rom)
         # (with no chipset found POST may still get through: Anigma P4D-420TX, Intel 420TX
         # "Saturn", which the ROM addresses by device number only; NEC's 4.04 of 1995,
         # nec486 and nec-adc006, 64 KB: tried as well, the message below names the chipset)
-        emu.kbc_reset_in_place = True  # (POST returns from protected mode by a CPU reset)
+        emu = self._emulator(rom, protect_e000)
         screen = emu.run(0xF000, 0xFFF0)
-        if emu.stopped_reason.startswith("booting") and b"<F2> to enter SETUP" in rom:
-            # the prompt goes by without a pause (Tatung TCS-9510, PhoenixBIOS 4.01): POST
-            # again, F2 pressed once it is on the screen
-            emu = bios_emu.BiosEmulator(
-                rom, cmos=ami_setup.default_cmos(), max_instructions=300_000_000
-            )
-            emu.protect_e000 = protect_e000
-            emu._protect()
-            emu.kbc_reset_in_place = True
+        if emu.stopped_reason.startswith("booting"):
+            # the prompt goes by without a pause (Tatung TCS-9510, PhoenixBIOS 4.01; packed in
+            # the ROM of Siemens Nixdorf's Primergy): POST again, F2 pressed once it is on the
+            # screen
+            emu = self._emulator(rom, protect_e000)
             emu.press_keys(F_KEYS[2], when_text="to enter SETUP")
             screen = emu.run(0xF000, 0xFFF0)
         for _ in range(4):

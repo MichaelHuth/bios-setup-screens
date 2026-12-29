@@ -14,7 +14,8 @@ How it works:
 - POST leaves interrupts off and reads "Press <F1> for Setup" from the 8042 itself;
 - the setup draws in video mode 7 (monochrome, its page at B0000h, 24 rows) and reads its keys
   from the BIOS key ring through INT 16h, still with interrupts off; Right moves to the next
-  menu.
+  menu, Down to the next entry, and Enter opens the page of an entry ("Press Enter", or an IDE
+  drive): its title then stands where the menu bar was.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ from textscreen import Screen
 SIGNATURE = bytes.fromhex("00bb440066535167662e8b730867662e8b7b04672e8b4b02")
 F1 = [0x3B, 0xBB]
 RIGHT = (0x00, 0x4D)  # (ASCII, scan code) as the key ring holds it
+NEXT, OPEN = (0x00, 0x50), (0x0D, 0x1C)  # Down and Enter
+CURSOR, PANEL = 0x70, slice(1, 53)  # the selected entry's colours; the columns of the entries
+MAX_DOWNS, LEVELS = 24, 2
 ALT_P = [0x38, 0x19, 0x99, 0xB8]  # (make and break codes: Dell's reads the keyboard itself)
 DELL_PAGES = re.compile(r"Screen 1 of (\d+)")
 PROMPT = "for Setup"
@@ -50,14 +54,16 @@ def is_intel_express(rom: bytes) -> bool:
 
 
 class Flash:
-    """The flash chip's command set over C0000h-FFFFFh: after a program or erase and 70h (read
-    status) the next read of that address answers 80h (ready). The command sequence, not the
-    byte value, says what a write is (a programmed byte may be 20h)."""
+    """The flash chip's command set over C0000h-FFFFFh and below 4 GB (Dell's OptiPlex 560/L
+    writes its Plug and Play data there): after a program or erase and 70h (read status) the
+    next read of that address answers 80h (ready). The command sequence, not the byte value,
+    says what a write is (a programmed byte may be 20h)."""
 
     def __init__(self, emu: bios_emu.BiosEmulator):
         self.cmd: dict[int, str] = {}
         self.hook = None
         emu.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, None, 0xC0000, 0xFFFFF)
+        emu.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, None, 0xFFF00000, 0xFFFFFFFF)
 
     def write(self, uc, _access, addr, size, value, _user) -> None:  # type: ignore[no-untyped-def]
         if size != 1:
@@ -124,13 +130,46 @@ def ring_key(emu: bios_emu.BiosEmulator, ascii_: int, scan: int) -> None:
     emu.uc.mem_write(0x41C, struct.pack("<H", tail + 2 if tail + 2 < end else start))
 
 
+def selected(screen: Screen) -> tuple[int, str] | None:
+    """(row, label) of the entry under the cursor."""
+    for row in range(2, screen.rows - 1):
+        if CURSOR in screen.attrs[row][PANEL]:
+            text = bytes(screen.chars[row][PANEL]).decode("cp437").strip()
+            return row, re.split(r"\s{2,}", text)[0]
+    return None
+
+
 class IntelExpressSetup:
     def __init__(self, rom: bytes):
         if not is_intel_express(rom):
             raise ValueError("not Intel's Express BIOS of 1995-97")
+        emu, pressed = self._post(rom, ami_setup.default_cmos())
+        if not pressed and emu.stopped_reason.startswith("booting"):
+            # (no error to stop at and no prompt, Classic R and OptiPlex 560/L: with a clock
+            # that is not set POST stops at the error, "Press <F1> for Setup")
+            cmos = bytearray(ami_setup.default_cmos())
+            hours, cmos[0x04] = cmos[0x04], 0xFF
+            emu, pressed = self._post(rom, bytes(cmos), hours)
+        main = current_screen(emu)
+        graphics = emu.video_mode in bios_emu.PLANAR_MODES  # (680MB, in its setup's key wait)
+        text = main.text()
+        if not pressed or not (
+            graphics or text.lstrip().startswith(MENUS[0]) or DELL_PAGES.search(text)
+        ):
+            raise ValueError(
+                f"the Intel Express setup did not start (stopped: {emu.stopped_reason})"
+            )
+        self.emu, self.main = emu, main
+
+    @staticmethod
+    def _post(
+        rom: bytes, cmos: bytes, hours: int | None = None
+    ) -> tuple[bios_emu.BiosEmulator, bool]:
+        """POST up to the setup's own key wait, F1 pressed at its prompt (and the clock's hours
+        set): (emulator, whether F1 was pressed)."""
         emu = bios_emu.BiosEmulator(
             rom,
-            cmos=ami_setup.default_cmos(),
+            cmos=cmos,
             max_instructions=bios_emu.TIMER_SLICE,
             timer_irq=True,
         )
@@ -156,19 +195,12 @@ class IntelExpressSetup:
                 emu.uc.reg_write(UC_X86_REG_EFLAGS, flags | 0x200)  # (so IRQ 1 is taken)
                 emu.press_keys(F1, paced=True)
                 pressed = True
+                if hours is not None:
+                    emu.cmos[0x04] = hours
             elif reason not in ("", "instruction limit reached", "waiting for a key"):
                 break
             screen = emu.resume()
-        main = current_screen(emu)
-        graphics = emu.video_mode in bios_emu.PLANAR_MODES  # (680MB, in its setup's key wait)
-        text = main.text()
-        if not pressed or not (
-            graphics or text.lstrip().startswith(MENUS[0]) or DELL_PAGES.search(text)
-        ):
-            raise ValueError(
-                f"the Intel Express setup did not start (stopped: {emu.stopped_reason})"
-            )
-        self.emu, self.main = emu, main
+        return emu, pressed
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(menu, screen, stop reason)] for the menus of the bar, Right after Right."""
@@ -183,6 +215,7 @@ class IntelExpressSetup:
                 out.append((f"Screen {page}", screen, self.emu.stopped_reason))
             return out
         out = [(MENUS[0], self.main, self.emu.stopped_reason)]
+        subs = [self._open_entries(self.main)]
         seen = {fingerprint(self.main)}
         for _ in MENUS_POWER[1:]:  # (until Right comes back to a page already seen)
             if self.emu.video_mode in bios_emu.PLANAR_MODES:  # (reads the keyboard itself)
@@ -205,10 +238,46 @@ class IntelExpressSetup:
                 break
             seen.add(fingerprint(screen))
             out.append(("", screen, self.emu.stopped_reason))
+            subs.append(self._open_entries(screen))
         if len(out) == 1 and self.emu.video_mode in bios_emu.PLANAR_MODES:
             return self._ibm_pages() or out
         names = MENUS_POWER if len(out) == len(MENUS_POWER) else MENUS
-        return [(name, page[1], page[2]) for name, page in zip(names, out)]
+        result = []
+        for name, (_, screen, reason), below in zip(names, out, subs):
+            result.append((name, screen, reason))
+            result += [(f"{name} > {title}", sub, why) for title, sub, why in below]
+        return result
+
+    def _open_entries(self, page: Screen, levels: int = LEVELS) -> list[tuple[str, Screen, str]]:
+        """The pages the entries of a page open with Enter, the setup left as it was.
+        Passwords and the Exit menu only open dialogs."""
+        if self.emu.video_mode in bios_emu.PLANAR_MODES or not levels:
+            return []
+        out: list[tuple[str, Screen, str]] = []
+        start = here = self.emu.snapshot()
+        visited, screen, title = set(), page, page.text().split("\n")[0].strip()
+        for _ in range(MAX_DOWNS):
+            entry = selected(screen)
+            if entry is None or entry[0] in visited or re.match("(Exit|Discard|Load) ", entry[1]):
+                break
+            visited.add(entry[0])
+            if "Password" not in entry[1]:
+                ring_key(self.emu, *OPEN)
+                self.emu.resume()
+                sub = current_screen(self.emu)
+                head = sub.text().split("\n")[0].strip()
+                if head and head != title and not head.startswith(MENUS[0]):
+                    out.append((entry[1], sub, self.emu.stopped_reason))
+                    out += [
+                        (f"{entry[1]} > {name}", deeper, reason)
+                        for name, deeper, reason in self._open_entries(sub, levels - 1)
+                    ]
+                self.emu.restore(here)
+            ring_key(self.emu, *NEXT)
+            self.emu.resume()
+            screen, here = current_screen(self.emu), self.emu.snapshot()
+        self.emu.restore(start)
+        return out
 
     def _press(self, key: list[int]) -> Screen:
         # (in the pictures' mode: it reads the keyboard itself and looks for keys while it draws)

@@ -116,7 +116,24 @@ def _find_base(slab: bytes) -> tuple | None:
     menu = _menu_layout(slab, starts)
     if best and (menu is None or len(menu[2]) < 5):
         return best[:3] + ("tabs",)
-    return menu
+    return menu or _untitled_tabs(slab, entry)
+
+
+def _untitled_tabs(slab: bytes, entry: bytes) -> tuple | None:
+    """As _find_base, for a tab list whose pages have no title (ECS 945GCT-HM of 2008): the
+    first page follows the list, and each pointer leads behind the 00 that ends a page."""
+    for m in re.finditer(b"(?:" + entry + b"){5,8}" + re.escape(H("00")), slab, re.S):
+        ptrs = [
+            struct.unpack_from("<H", slab, m.start() + k + 4)[0]
+            for k in range(0, len(m.group()) - 1, 8)
+        ]
+        base = m.end() - min(ptrs)
+        if len(set(ptrs)) == len(ptrs) and all(
+            0 < base + p < len(slab) and slab[base + p - 1] == 0 and 0x41 <= slab[base + p] <= 0x45
+            for p in ptrs
+        ):
+            return base, m.start(), ptrs, "tabs"
+    return None
 
 
 def _menu_layout(slab: bytes, starts: set[int]) -> tuple | None:

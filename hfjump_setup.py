@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import struct
+from functools import partial
 from typing import Any
 
 from unicorn.x86_const import UC_X86_REG_AX, UC_X86_REG_EFLAGS
@@ -74,7 +75,6 @@ MONITOR_TABLE = re.compile(rb"\xbe(..)\xb9(..)\x2e\x8b\x04\xe8(..)\x83\xc6\x02\x
 # (the index) ; mov al,ah ; out dx,al (6VTX: its table ends with 47h = F0h, fan divisors 8)
 VIA_MONITOR_WRITE = re.compile(rb"\xb6\x0c\x8a\xd0\x8a\xc4\xee")
 VIA_MONITOR_BASE = 0xC00
-ITE_MONITOR_INDEX = re.compile(rb"\xba\x05([\x04-\x0f])\xee")
 
 
 def _real(mod: dict[str, Any], rom: bytes) -> tuple[int, int]:
@@ -216,13 +216,7 @@ class Direct:
                 for reg in (bar, bar + 1, 0x40, 0xD2):  # (enable: ICH 40h, VIA D2h)
                     mine_f[reg] = theirs_f[reg]
                 emu.smbus_base = base
-        # an ITE environment controller the Setup Server reads at its own base (mov dx,805h ;
-        # out dx,al: PCChips' ITE boards at 800h), which POST sets in logical device 4
-        ite = ITE_MONITOR_INDEX.search(m1["data"])
-        if ite and not emu.ite_monitor:
-            for reg, value in ((0x60, ite.group(1)[0]), (0x61, 0x00), (0x30, 0x01)):
-                emu.sio_regs[(0x2E, 4, reg)] = value
-            emu._ite_monitor_base(0x2E)
+        ami_hiflex_setup.enable_ite_monitor(emu, m1["data"])
         # the RunTime owns the F000 half from its real_off on: a module whose header also names
         # a place there (module 0B Int-10) is loaded elsewhere by POST, so it is left out
         rt_lo, rt_hi = base2, base2 + len(m2["data"])
@@ -289,6 +283,9 @@ class Direct:
         self.emu.press_keys(list(keys), paced=True)
         return self._as_text(self.emu.resume()), self.emu.stopped_reason
 
+    def _further_down(self, keys: list[int], downs: int) -> tuple[Screen, str]:
+        return self._capture(keys + K_DOWN * downs)
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         """The main menu with the optimal defaults loaded, then every entry that opens a page
         (pages with garbled item names left out)."""
@@ -309,9 +306,12 @@ class Direct:
         for downs, text in entries:
             if not text or any(w in text.upper() for w in ACTIONS):
                 continue
-            page, reason = self._capture(prefix + K_DOWN * downs + K_ENTER)
+            keys = prefix + K_DOWN * downs + K_ENTER
+            page, reason = self._capture(keys)
             if page.text() != main.text() and not garbled(page):
                 out.append((text, page, reason))
+                grab = partial(self._further_down, keys)
+                out += ami_hiflex_setup.further_screens(text, page, grab)
         if len(out) < 2:
             raise ValueError("the setup started, but none of its pages could be read without POST")
         return out

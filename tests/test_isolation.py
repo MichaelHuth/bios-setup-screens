@@ -160,15 +160,14 @@ def test_the_job_refuses_more_memory_than_its_limit() -> None:
 
 @windows_only
 def test_the_process_runs_at_low_integrity_inside_the_job(folder: Path) -> None:
-    async def go() -> dict:
+    async def go() -> str:
         w = isolation.Worker(CH, USER)
-        try:
-            return await w.call("list_files", {})
+        try:  # (looked at while it runs: once closed, Windows may have forgotten the process)
+            return _integrity((await w.call("list_files", {}))["pid"])
         finally:
             await w.close()
 
-    answer = asyncio.run(go())
-    assert _integrity(answer["pid"]) == f"{isolation.LOW_INTEGRITY} in job"
+    assert asyncio.run(go()) == f"{isolation.LOW_INTEGRITY} in job"
 
 
 @windows_only

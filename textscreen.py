@@ -92,6 +92,7 @@ class Screen:
         # what a program may have changed: its own font (4096 bytes), palette (16 RGB colors)
         # and blinking (off: attribute bit 7 selects a bright background)
         self.font: bytes = FONT
+        self.bright_font: bytes | None = None  # another one for attribute bit 3 (512 characters)
         self.palette: Sequence[tuple[int, ...]] = PALETTE
         self.blink = True
         self.char_height = 16  # 14 in 350-line modes (EGA-style), 8 in 200-line modes
@@ -134,7 +135,8 @@ class Screen:
                 ch, attr = self.chars[row][col], self.attrs[row][col]
                 fg = tuple(self.palette[attr & 0x0F])
                 bg = tuple(self.palette[(attr >> 4) & (0x07 if self.blink else 0x0F)])  # (blink)
-                img.paste(_cell(self.font, h, ch, fg, bg), (col * 9, row * h))
+                font = self.bright_font if attr & 8 and self.bright_font else self.font
+                img.paste(_cell(font, h, ch, fg, bg), (col * 9, row * h))
         if scale > 1:
             img = img.resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
         img.save(path)

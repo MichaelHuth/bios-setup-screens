@@ -32,6 +32,12 @@ PGDN = [0xE0, 0x51, 0xE0, 0xD1]
 PGUP = [0xE0, 0x49, 0xE0, 0xC9]
 CTRL_ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]
 CTRL_ALT_INS = [0x1D, 0x38, 0x52, 0xD2, 0xB8, 0x9D]  # (Award 3.x: Siemens-Nixdorf, DTK)
+# (Ampro's Little Board/486, v3.10: for a moment before the boot, with no pause at an error;
+# others with this prompt show their errors after it and wait there)
+HOT_KEY_PROMPT = "PRESS CTRL-ALT-ESC FOR SETUP>"
+# Siemens-Nixdorf's setup: with a wrong CMOS checksum POST loads the defaults (ports, cache and
+# drives on). Not for all: jet-fm27c512's v4.20 then ends the emulator with an access violation
+SNI_SETUP = b"Cache Shadow RAM"
 PAGE = re.compile(r"Page (\d\d): ([A-Za-z][A-Za-z ]+?)(?:\s{2,}|$)", re.M)
 WAITING = ("waiting for a key", "polling the keyboard", "instruction limit reached")
 MAX_PAGES = 8
@@ -44,6 +50,8 @@ ACTIONS = ("SAVE", "EXIT", "LOAD", "PASSWORD", "HDD", "IDE", "FORMAT", "DETECT")
 def is_early_award(rom: bytes) -> bool:
     # (Award's XT BIOS of 1987-88 has no setup: Hyosung Topstar 88T, Volleman MB-088)
     if b"8088/86 Modular BIOS" in rom and b"SETUP" not in rom.upper():
+        return False
+    if b"Philips ROM BIOS Version" in rom:  # (only its VGA BIOS names Award: prompt_setup)
         return False
     return (
         b"Award" in rom
@@ -84,6 +92,10 @@ def _label(screen: Screen, row: int, col: int, end: int) -> str:
     return bytes(screen.chars[row][col : end + 1]).decode("cp437").strip()
 
 
+def key_at_prompt(rom: bytes) -> bool:
+    return b"Ampro Computers" in rom and HOT_KEY_PROMPT.encode() in rom
+
+
 class AwardEmu(phoenix_setup.PhoenixSetup):
     # main menu entries that load the defaults (Y to confirm)
     DEFAULTS: str | tuple[str, ...] = "LOAD SETUP DEFAULTS"
@@ -106,7 +118,7 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
             early, timer = attempts.pop(0)
             emu = bios_emu.BiosEmulator(
                 rom,
-                cmos=ami_setup.default_cmos(),
+                cmos=ami_setup.bad_cmos() if SNI_SETUP in rom else ami_setup.default_cmos(),
                 max_instructions=POST_LIMIT * (10 if timer else 1),
                 timer_irq=timer,
                 ram_mb=4 if timer else 16,
@@ -116,6 +128,8 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
             emu.kbc_reset_in_place = True
             if timer:  # (timer slices are slow: MCS WGM386 needs 94 s alone, more under load)
                 emu.max_seconds = 240
+                if key_at_prompt(rom):
+                    emu.press_keys(CTRL_ALT_ESC, when_text=HOT_KEY_PROMPT)
             screen = emu.run(0xF000, 0xFFF0)
             before = None
             for _ in range(8):
@@ -141,6 +155,9 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
                     break
                 if "CMOS SETUP" in text.upper() and "SYSTEM CONFIGURATION" in text.upper():
                     self.kind = "oem"  # (OEM 3.x builds: Siemens-Nixdorf, DTK PEM-2530)
+                    break
+                if "for Extended Setup" in text and "(E)xit to quit" in text:
+                    self.kind = "extended"  # (Ampro's Little Board/486, v3.10)
                     break
                 if emu.stopped_reason not in WAITING:
                     break
@@ -177,10 +194,35 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         if self.kind == "single":
-            return [("CMOS SETUP", self.main, "waiting for a key")]
+            out = [("CMOS SETUP", self.main, "waiting for a key")]
+            if "F3 EXTENDED SETUP" in self.main.text():  # (Award 486 3.04d: its second page)
+                self.emu.press_keys([0x3D, 0xBD])
+                screen = self.emu.resume()
+                if self.emu.stopped_reason in WAITING and screen.text() != self.main.text():
+                    out.append(("EXTENDED SETUP", screen, self.emu.stopped_reason))
+            return out
+        if self.kind == "extended":
+            return self._extended_pages()
         if self.kind == "oem":
             return self._oem_pages()
         return self._pages() if self.kind == "pages" else self._menu()
+
+    def _extended_pages(self) -> list[tuple[str, Screen, str]]:
+        """Ampro's v3.10: the standard page, then with PgDn the extended ones, which are kept in
+        an EEPROM (none here: "CONTINUE WITH EXTENDED SETUP ? Y/N"); the last one stays."""
+        out: list[tuple[str, Screen, str]] = []
+        screen, reason = self.main, "waiting for a key"
+        for _ in range(MAX_PAGES):
+            if "? Y/N" in screen.text():
+                self.emu.press_keys(Y)
+                screen, reason = self.emu.resume(), self.emu.stopped_reason
+            title = next((t for line in screen.text().split("\n") if (t := line.strip())), "")
+            if not title or title in (t for t, _, _ in out):
+                break
+            out.append((title, screen, reason))
+            self.emu.press_keys(PGDN)
+            screen, reason = self.emu.resume(), self.emu.stopped_reason
+        return out
 
     def _oem_pages(self) -> list[tuple[str, Screen, str]]:
         """OEM 3.x: "CMOS Setup" over the page's name ("System Configuration", "Additional
@@ -233,7 +275,15 @@ class AwardEmu(phoenix_setup.PhoenixSetup):
         for downs, label in entries:
             if not label or any(word in label.upper() for word in self.ACTIONS):
                 continue
-            page, reason = self.capture(0, prefix + DOWN * downs + ENTER)
+            keys = prefix + DOWN * downs + ENTER
+            page, reason = self.capture(0, keys)
             if page.text() != main.text():
                 out.append((label, page, reason))
+                out += self._further(label, keys, page)
         return out
+
+    def _further(
+        self, _label: str, _keys: list[int], _page: Screen
+    ) -> list[tuple[str, Screen, str]]:
+        """The further screens of a page that scrolls (none here)."""
+        return []

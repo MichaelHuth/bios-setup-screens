@@ -50,6 +50,11 @@ DEL_KEY = [0x53, 0xD3]
 HOST_430FX = 0x122D  # (the host bridge tried when none is found: see WinBios)
 SPACE_KEY = [0x39, 0xB9]  # (TriGem: "Hit SPACE if you want to run SETUP")
 
+# a numeric option's byte shown: "mov al,[bx+table] / xor ah,ah / mov di,buffer / call decimal",
+# and decimal: "mov ecx,10 / xor edx,edx / div ecx", which takes all of EAX
+NUMBER = re.compile(rb"\x8a\x87..\x32\xe4(\xbf..\xe8(..))", re.S)
+DECIMAL = bytes.fromhex("66B90A0000006633D266F7F1")
+
 
 def winbios_kind(rom: bytes) -> str:
     """'94', '95' or '' (not a WinBIOS)."""
@@ -107,6 +112,16 @@ def _pixels(glyph: bytes) -> set:
     return {(y, x) for y, bits in enumerate(glyph) for x in range(8) if bits & (0x80 >> x)}
 
 
+def number_calls(code: bytes) -> list[int]:
+    """Where in a 64 KB segment the setup has loaded a numeric option's byte into AX and goes
+    on to write all of EAX as a decimal number."""
+    return [
+        m.start(1)
+        for m in NUMBER.finditer(code)
+        if code.startswith(DECIMAL, (m.end() + struct.unpack("<h", m[2])[0]) & 0xFFFF)
+    ]
+
+
 def _similarity(glyph: bytes, rom_glyph: bytes) -> float:
     """Overlap of two glyphs (intersection over union), allowing a 1-pixel shift and bold."""
     a, b = _pixels(glyph), _pixels(rom_glyph)
@@ -150,6 +165,10 @@ def plain_text(screen: Screen) -> str:
     return "\n".join(lines).strip("\n")
 
 
+def _byte_only(uc: bios_emu.Uc, _address: int, _size: int, _user: object) -> None:
+    uc.reg_write(bios_emu.UC_X86_REG_EAX, uc.reg_read(bios_emu.UC_X86_REG_EAX) & 0xFF)
+
+
 def _segments(line: str) -> dict[int, str]:
     return {m.start(): m.group() for m in re.finditer(r"\S+(?: \S+)*", line)}
 
@@ -173,14 +192,24 @@ def _in_setup(screen: Screen) -> bool:
 
 
 class WinBios:
-    def __init__(self, rom: bytes, host_id: int = 0):
+    def __init__(self, rom: bytes):
         self.kind = winbios_kind(rom)
         if not self.kind:
             raise ValueError("not an AMI WinBIOS image")
         self.rom = rom
+        # with a wrong checksum POST puts the BIOS's defaults in (with a valid one it kept our
+        # bytes, odd port addresses among them); a few get through with a valid one only (a778,
+        # dge9161, 101199)
+        try:
+            self._start(rom, ami_setup.bad_cmos())
+        except ValueError:
+            self._start(rom, ami_setup.default_cmos())
+
+    def _start(self, rom: bytes, cmos: bytes, host_id: int = 0) -> None:
+        """Runs POST up to the setup."""
+        first_cmos = cmos
         # some boards reset once at power-on (Supermicro P5MMS: CMOS 7Fh bit 0 set, then a
         # reset through CF9h): POST again with the CMOS it left
-        cmos = ami_setup.default_cmos()
         try:  # the chipset's PCI IDs may be only in the compressed modules (Tyan S1563S)
             modules = ami.extract(rom)[1]
         except Exception:
@@ -198,6 +227,8 @@ class WinBios:
                 # (5280-v101's boot block sets CMOS 78h bit 7 and resets through CF9h once)
                 emu.cf9_resets_in_place = 2
                 break
+            if emu.logic_chip:  # (686LCD-S: once, after its CMOS is set up from the flash)
+                emu.cf9_resets_in_place = 2
             key = SPACE_KEY if b"Hit SPACE if you want to run SETUP" in rom + hints else DEL_KEY
             emu.press_keys(key * 30, when_text="KB OK")
             screen = emu.run(0xF000, 0xFFF0)
@@ -262,8 +293,7 @@ class WinBios:
                 if not host_id and (0, 0) not in emu.pci_devices:
                     # (no chipset found, its IDs packed: POST again on a 430FX, 5280-v101's
                     # "INTEL-FX", whose POST cleared F0000 as plain RAM and ran into it)
-                    # pylint: disable-next=non-parent-init-called
-                    self.__init__(rom, HOST_430FX)  # type: ignore[misc]
+                    self._start(rom, first_cmos, HOST_430FX)
                     return
                 raise ValueError(f"POST did not finish: {emu.stopped_reason}")
             runtime = bytes(emu.uc.mem_read(0xF0000, 0x10000))
@@ -294,8 +324,13 @@ class WinBios:
                 )
             emu.hw_keys = []
         emu.stopped_reason = ""
+        # the ROM's own mistake (a778: "Slot1 Latency Timer: 1610612736", and the end of that
+        # number behind the texts drawn over it): the upper half of EAX is still what the
+        # last 32-bit instruction left there, here CR0's cache bits. The option is the byte
+        for at in number_calls(bytes(emu.uc.mem_read(0xF0000, 0x10000))):
+            emu.uc.hook_add(bios_emu.UC_HOOK_CODE, _byte_only, None, 0xF0000 + at, 0xF0000 + at)
         self.emu, self.start = emu, emu.snapshot()
-        self.has_failsafe = False
+        self.has_failsafe, self.has_defaults = False, True
 
     def capture(self, keys: list) -> tuple[Screen, str]:
         """The screen after pressing keys (names from SCANCODES) from setup's start."""
@@ -312,14 +347,18 @@ class WinBios:
             screen = emu.resume()
         return screen, emu.stopped_reason
 
-    def _default_window(self) -> tuple[int, int]:
+    def _default_window(self) -> tuple[int, int] | None:
         """Tab presses from the Setup window to the Default window, and which of its icons
         (Original 0, Optimal 1, Fail-safe 2) has the focus there: read from the help line
         (syl586: two Tabs, on Optimal; DEFAULT_WINDOW's three would open Security's
-        password dialog)."""
+        password dialog). None without that window: the Tabs come back to the first one before
+        (romo130: Setup, Password and Utility)."""
+        first_help = (plain_text(self.capture([])[0]).splitlines() or [""])[-1]
         for n in range(1, 4):
             screen, _ = self.capture(["tab"] * n)
             last = (plain_text(screen).splitlines() or [""])[-1]
+            if last == first_help and last:
+                return None
             for first, mark in enumerate(
                 ("Restore Old Setup Values", "Load Optimal", "Load Fail-safe")
             ):
@@ -342,8 +381,14 @@ class WinBios:
         main, reason = self.capture([])
         self.has_failsafe = "Fail-safe" in plain_text(main)
         prefix, focus = [], 0
-        if defaults == "setup" or (defaults == "bios" and self.has_failsafe):
-            window, first = self._default_window()
+        default_window = (
+            self._default_window()
+            if defaults == "setup" or (defaults == "bios" and self.has_failsafe)
+            else None
+        )
+        self.has_defaults = default_window is not None
+        if default_window is not None:
+            window, first = default_window
             rights = (1 if defaults == "setup" else 2) - first  # Original, Optimal, Fail-safe
             moves = ["right"] * rights if rights >= 0 else ["left"] * -rights
             prefix = ["tab"] * window + moves + ["enter", "right", "enter"]

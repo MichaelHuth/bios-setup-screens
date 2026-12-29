@@ -14,6 +14,7 @@ Worked out on a K7 board (AMIBIOS 08/23/99, AMD-751 north bridge, VIA VT82C686 s
 from __future__ import annotations
 
 import ami
+import ami_hiflex_setup
 import ami_setup
 import bios_emu
 from textscreen import Screen
@@ -60,10 +61,17 @@ class AmiEasySetup:
         hints = b"".join(m.get("data") or b"" for m in modules)
         if TITLE not in rom + hints:
             raise ValueError("not an AMIBIOS with the Easy Setup")
-        cmos, cmos_hi = ami_setup.default_cmos(), None
+        # (F5 leaves the drive types alone: "Auto" where POST has put its defaults in)
+        cmos, cmos_hi = ami_setup.bad_cmos(), None
         signature = ami.cpu_signature(modules)  # (a processor POST knows: see ami)
+        # a host that takes no 16 MB DIMM gets 64 MB, as in the Hi-Flex route (discopb15, 845:
+        # its boot block halts with EEh, the geometry of the 16 MB one is not in its table)
+        host = bios_emu._pci_devices(rom + hints).get((0, 0), b"\0\0\0\0")
+        ram_mb = 64 if bytes(host[0:4]) in ami_hiflex_setup.RAM64_IDS else 16
         for _ in range(4):  # the boot block resets once to mark the CMOS (FCh = 3Dh, rc6103)
-            emu = bios_emu.BiosEmulator(rom, cmos=cmos, max_instructions=100_000_000, hints=hints)
+            emu = bios_emu.BiosEmulator(
+                rom, cmos=cmos, max_instructions=100_000_000, hints=hints, ram_mb=ram_mb
+            )
             emu.use_processor(signature)
             if not emu.pci_devices:
                 raise ValueError(
@@ -89,16 +97,19 @@ class AmiEasySetup:
         if "EASY SETUP" not in screen.text() and emu.stopped_reason.startswith("booting"):
             # a valid CMOS and no error pause (Fujitsu-Siemens Celsius 620, whose "Hit DEL"
             # message is switched off): DEL once POST shows its AMIBIOS line
-            retry = bios_emu.BiosEmulator(rom, cmos=cmos, max_instructions=100_000_000, hints=hints)
+            retry = bios_emu.BiosEmulator(
+                rom, cmos=cmos, max_instructions=100_000_000, hints=hints, ram_mb=ram_mb
+            )
             retry.use_processor(signature)
             if cmos_hi is not None:
                 retry.cmos_hi[:] = cmos_hi
             retry.press_keys(DEL * 3, when_text="AMIBIOS")
             again = retry.run(0xF000, 0xFFF0)
             if "EASY SETUP" in again.text():
+                # (DEL went in with POST's first line on the screen: POST's is the one the first
+                # run ended with, its table of the configuration)
+                retry.post_screen = emu.post_screen or screen
                 emu, screen = retry, again
-                # (DEL went in with POST's first line on the screen: no POST screen)
-                emu.post_screen = None
         if "EASY SETUP" not in screen.text():
             raise ValueError(f"AMIBIOS Easy Setup did not start (stopped: {emu.stopped_reason})")
         emu.max_instructions = 50_000_000
