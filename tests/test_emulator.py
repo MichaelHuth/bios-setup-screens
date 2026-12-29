@@ -3448,6 +3448,9 @@ def test_smscs_clock_has_a_second_bank_of_cmos_ram() -> None:
     assert emu._in(emu.uc, 0x71, 1, None) == 0xE7
     ports(emu, (0x3F0, 0x55), (0x3F0, 0xF0), (0x3F1, 0x00), (0x3F0, 0xAA), (0x70, 0x32))
     assert emu._in(emu.uc, 0x71, 1, None) == 0x19
+    # (the clock's own bank stays at 70h/71h, the other one has ports of its own: Dell)
+    ports(emu, (0x3F0, 0x55), (0x3F0, 0xF0), (0x3F1, 0xF0), (0x3F0, 0xAA), (0x70, 0x32))
+    assert emu._in(emu.uc, 0x71, 1, None) == 0x19
 
 
 def test_the_chipset_with_the_key_14h_09h_shadows_by_16_kb_blocks() -> None:

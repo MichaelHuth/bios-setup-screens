@@ -6908,8 +6908,10 @@ class BiosEmulator:
 
     def _rtc_upper_bank(self) -> bool:
         """SMSC's Super I/O with a clock in it: register F0h of logical device 6, bit 7, puts
-        the upper 128 bytes of the CMOS RAM behind ports 70h/71h (686LCD-S)."""
-        return self.sio_regs.get((0x3F0, 6, 0xF0), 0) & 0x80 != 0
+        the upper 128 bytes of the CMOS RAM behind ports 70h/71h (686LCD-S). With bit 4 set as
+        well the clock's own bank stays there and the other one goes to a port pair of its own
+        (registers 62h/63h; Dell's Dimensions of 1997: F0h at 7Ch) - as in 86Box's model."""
+        return self.sio_regs.get((0x3F0, 6, 0xF0), 0) & 0x90 == 0x80
 
     def _sio_key(self, port: int) -> tuple:
         """The Super I/O register the index port points at: global registers below 30h,
