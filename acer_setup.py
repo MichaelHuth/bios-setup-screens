@@ -405,6 +405,7 @@ def chipset_devices(
 
 class AcerSetup:
     cmos = ami_setup.bad_cmos()  # (what POST starts with, see ami_setup.start_setup)
+    last: bios_emu.BiosEmulator  # (the emulator _start ran last)
 
     def __init__(self, rom: bytes):
         if not is_acer(rom):
