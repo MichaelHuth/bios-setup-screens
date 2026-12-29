@@ -3459,6 +3459,12 @@ class BiosEmulator:
             self._shadow_change(lambda: setattr(self, "rom_view", view))
             self.rom_dirty.update(range(8, 16))
 
+    def keep_e000_rom(self) -> None:
+        """E0000-E7FFF is ROM on this board (its video BIOS), not the RAM that boards without
+        PCI get there by default."""
+        self.pam[5] = 0
+        self._protect()
+
     def cache_as_ram(self, invalidate: Iterable[int]) -> None:
         """For a boot block that has its stack in the CPU's cache until the memory works: it
         marks a part of the ROM as write-back in the fixed-range MTRRs, reads it into the cache

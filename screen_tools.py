@@ -2054,7 +2054,8 @@ def _setup_screens(
                 return _insyde_scu_screens(path, raw, pages)
             if rbsu_setup.is_rbsu(raw):  # HP's RBSU (ProLiant servers), from the ROM
                 return _rbsu_screens(path, raw, pages)
-            if ibm_setup.is_ibm(raw):  # IBM's own (PS/1, Aptiva; 1993-94)
+            # IBM's own (PS/1, Aptiva, PS/ValuePoint; 1993-94)
+            if ibm_setup.is_ibm(raw) or ibm_setup.valuepoint_image(raw) is not None:
                 return _ibm_screens(path, raw, pages)
             if tandon_setup.is_tandon(raw):  # Tandon's own SYSTEM SETUP (early 1990s)
                 return _tandon_screens(path, raw, pages)
@@ -2830,6 +2831,17 @@ def _ibm_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "emulated: CPU, memory (4 MB), drives and ports are what POST found in the emulator. "
         "Images are attached."
     )
+    if ibm_setup.valuepoint_image(rom) is not None:
+        result["bios"] = (
+            "IBM's own BIOS of a PS/ValuePoint (1993-94) with its Configuration Utility, captured "
+            "by running the whole ROM in an x86 emulator (POST calls it after the errors it "
+            "reports for a CMOS with a wrong checksum)"
+        )
+        result["note"] += (
+            " The errors in POST's window are about the emulated PC, not the board. An update "
+            "diskette has the utility in other languages too (CONFxx.FLH); this is the one in "
+            "the image."
+        )
     return result
 
 

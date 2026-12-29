@@ -1,6 +1,6 @@
 """
-Capture the "Configuration Utility" of IBM's own BIOS of its home PCs (PS/1, Aptiva) by running the
-whole ROM in the x86 emulator.
+Capture the "Configuration Utility" of IBM's own BIOS of its home PCs (PS/1, Aptiva) and of the
+PS/ValuePoint by running the whole ROM in the x86 emulator.
 
 Worked out on a PS/1 2133A (BIOS 65G9499, 09/01/93, VLSI VL82C48x chipset) and an Aptiva 2144
 (96G0926, 08/15/94, a chipset with registers at FC20h):
@@ -10,7 +10,10 @@ Worked out on a PS/1 2133A (BIOS 65G9499, 09/01/93, VLSI VL82C48x chipset) and a
   (IoPorts);
 - its timer test waits less than half a second for the first interrupt;
 - the PS/1's protected-mode test waits for two faults that Unicorn does not raise ("104 System
-  Board Failure" stood in that window): ProtectionTest does.
+  Board Failure" stood in that window): ProtectionTest does;
+- a PS/ValuePoint's flash diskette (L6JT70A, 1994) has the image with its 64 KB halves swapped and
+  the setup as a program of its own at +18000h (E800:0000), one per language in the CONFxx files;
+  POST calls it at its end. ValuePointIo has the registers POST tests, from the ROM's code.
 """
 
 from __future__ import annotations
@@ -36,6 +39,11 @@ PAGE = re.compile(r"Page (\d+) of (\d+)")
 TICK = 100_000  # instructions in a timer tick
 MAX_PAGES = 9
 RAM_MB = 4  # (POST tests all of it several times)
+# the PS/ValuePoint: its copyright for the even and the odd ROM chip, and the setup program's start:
+# push cs / pop bx / add bx,(paragraphs to its data) / sub bx,0 / mov ds,bx / call (main) / retf
+VALUEPOINT = b"((CC))  CCOOPPYYRRIIGGHHTT  IIBBMM  CCOORRPPOORRAATTIIOONN"
+SETUP_ENTRY = re.compile(rb"\x0e\x5b\x81\xc3..\x81\xeb\x00\x00\x8e\xdb\xe8\x01\x00\xcb", re.DOTALL)
+HALF, SETUP_AT = 0x10000, 0x8000
 
 
 def is_ibm(rom: bytes) -> bool:
@@ -44,12 +52,26 @@ def is_ibm(rom: bytes) -> bool:
     return b"(C) COPYRIGHT IBM CORPORATION 1981, 199" in rom and chipset
 
 
+def valuepoint_image(rom: bytes) -> bytes | None:
+    """A PS/ValuePoint's 128 KB with the BIOS at their end, or None: not such an image."""
+    for image in (rom, rom[HALF:] + rom[:HALF]):
+        if (
+            len(image) == 2 * HALF
+            and image[:2] == b"\x55\xaa"
+            and SETUP_ENTRY.match(image, SETUP_AT)
+            and VALUEPOINT in image[HALF:]
+        ):
+            return image
+    return None
+
+
 class IoPorts:
     """The serial and parallel ports of an I/O chip, at the addresses its registers give them.
     They only hold what is written to them, as POST's tests for them ask (the serial ones as
     with their loopback switched on)."""
 
-    SERIAL, PARALLEL = (0x3F8, 0x2F8, 0x3E8, 0x2E8), (0x378, 0x3BC, 0x278)
+    SERIAL: tuple[int, ...] = (0x3F8, 0x2F8, 0x3E8, 0x2E8)
+    PARALLEL: tuple[int, ...] = (0x378, 0x3BC, 0x278)
     INDEX = 0  # its index port; the data port follows
     PORTS = (
         *(base + i for base in SERIAL for i in range(8)),
@@ -132,6 +154,69 @@ class AptivaIo(IoPorts):
         )
 
 
+class ValuePointIo(IoPorts):
+    """The PS/ValuePoint's board registers. Port 94h chooses whose setup registers 100h-107h are
+    seen, by the bit that is clear: 7 the board's (102h bit 2 the first serial port, bit 3 its
+    address), 5 the video's, 2 the second I/O chip's (102h bit 2 the other serial port, bit 4 the
+    parallel port, bits 5-6 its address; 103h bits 0-2 the serial port's, from a table in the ROM).
+    The chipset has an index at E0h and the data at E1h. E8h and E9h read the four memory
+    sockets' pins, 4 bits each: 0 is a 4 MB module, Fh an empty socket."""
+
+    SERIAL, PARALLEL = (0x3F8, 0x2F8, 0x3220, 0x3228), (0x3BC, 0x378, 0x278, 0x1378)
+    INDEX = 0xE0
+    PORTS = (
+        *(base + i for base in SERIAL for i in range(8)),
+        *(base + i for base in PARALLEL for i in range(3)),
+    )
+    SELECT, SETUP = 0x94, range(0x100, 0x108)
+    BOARD, VIDEO, SECOND = 0x80, 0x20, 0x04
+    SOCKETS = {0xE8: 0xF0, 0xE9: 0xFF}
+    LATCHES = (0xE3, 0x4628)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.select = 0xFF
+        self.setup = {bank: bytearray(8) for bank in (self.BOARD, self.VIDEO, self.SECOND)}
+        self.held = dict.fromkeys(self.LATCHES, 0xFF)
+
+    def connect(self, emu: bios_emu.BiosEmulator) -> None:
+        super().connect(emu)
+        ports = (self.SELECT, *self.SETUP, *self.SOCKETS, *self.LATCHES)
+        emu.board_chips.update(dict.fromkeys(ports, self))
+
+    def bases(self) -> tuple[int, int, int]:
+        board, second = self.setup[self.BOARD], self.setup[self.SECOND]
+        return (
+            self.PARALLEL[second[2] >> 5 & 3] if second[2] & 0x10 else 0,
+            (0x3F8 if board[2] & 8 else 0x2F8) if board[2] & 4 else 0,
+            (*self.SERIAL, 0, 0, 0, 0)[second[3] & 7] if second[2] & 4 else 0,
+        )
+
+    def _banks(self) -> list[bytearray]:
+        return [setup for bank, setup in self.setup.items() if not self.select & bank]
+
+    def read(self, port: int) -> int:
+        if port == self.SELECT:
+            return self.select
+        if port in self.SETUP:
+            banks = self._banks()
+            return banks[0][port & 7] if banks else 0xFF
+        if port in self.SOCKETS:
+            return self.SOCKETS[port]
+        return self.held[port] if port in self.held else super().read(port)
+
+    def write(self, port: int, value: int) -> None:
+        if port == self.SELECT:
+            self.select = value
+        elif port in self.SETUP:
+            for setup in self._banks():
+                setup[port & 7] = value
+        elif port in self.held:
+            self.held[port] = value
+        else:
+            super().write(port, value)
+
+
 class ProtectionTest:
     """Two steps of the protected-mode test provoke a fault through the descriptor 48h, which
     the CPU raises and Unicorn does not (it checks neither limits nor read-only segments), and
@@ -177,10 +262,13 @@ class NoDisk:
 
 class IbmSetup:
     def __init__(self, rom: bytes):
-        if not is_ibm(rom):
-            raise ValueError("not an IBM PS/1 BIOS with its Configuration Utility")
+        valuepoint = valuepoint_image(rom)
+        if valuepoint is None and not is_ibm(rom):
+            raise ValueError("not an IBM BIOS with its Configuration Utility")
+        rom = valuepoint or rom
         emu = bios_emu.BiosEmulator(
             rom,
+            devices={} if valuepoint else None,
             cmos=ami_setup.bad_cmos(),
             ram_mb=RAM_MB,
             timer_irq=True,
@@ -188,7 +276,13 @@ class IbmSetup:
         )
         emu.kbc_reset_in_place, emu.timer_slice, emu.fdc_drives = True, TICK, 1
         emu.max_seconds = 240  # (the instructions decide, not how busy the machine is)
-        (AptivaIo if bios_emu.IBM_FC2F in rom else Pc8733x)().connect(emu)
+        if valuepoint:
+            emu.keep_e000_rom()
+            # (its setup looks for a diskette in drive A: 25 times, as long as there is a drive)
+            emu.fdc_drives = 0
+            ValuePointIo().connect(emu)
+        else:
+            (AptivaIo if bios_emu.IBM_FC2F in rom else Pc8733x)().connect(emu)
         emu.board_chips.update(dict.fromkeys(NoDisk.PORTS, NoDisk()))
         ProtectionTest(rom).connect(emu)
         screen = emu.run(0xF000, 0xFFF0)

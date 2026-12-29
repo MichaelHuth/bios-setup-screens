@@ -688,6 +688,53 @@ def test_ibms_serial_and_parallel_ports_answer_where_their_registers_put_them() 
     assert aptiva.bases() == (0x378, 0x3F8, 0x2E8)
 
 
+def test_a_valuepoints_image_has_its_halves_swapped() -> None:
+    bios = b"6611GG22119900  " + ibm_setup.VALUEPOINT
+    high = bios.ljust(0x10000, b"\1")
+    entry = bytes.fromhex("0e5b81c3530381eb00008edbe80100cb")
+    low = (b"\x55\xaa".ljust(0x8000, b"\2") + entry).ljust(0x10000, b"\3")
+    assert ibm_setup.valuepoint_image(high + low) == low + high
+    assert ibm_setup.valuepoint_image(low + high) == low + high
+    assert ibm_setup.valuepoint_image(high + low.replace(entry, bytes(16))) is None
+    assert ibm_setup.valuepoint_image(high) is None
+
+
+def test_a_valuepoints_ports_follow_its_board_registers() -> None:
+    chip = ibm_setup.ValuePointIo()
+
+    def setup(select: int, register: int, value: int) -> None:
+        chip.write(0x94, select)
+        chip.write(0x100 + register, value)
+        assert chip.read(0x100 + register) == value
+
+    setup(0x7F, 2, 0x0C)  # the board's: the first serial port on, at 3F8h
+    setup(0xFB, 2, 0x34)  # the second chip's: serial port and parallel port 378h on
+    setup(0xFB, 3, 1)  # (2F8h)
+    assert chip.bases() == (0x378, 0x3F8, 0x2F8)
+    setup(0x7F, 2, 0x04)
+    setup(0xFB, 2, 0x50)
+    assert chip.bases() == (0x278, 0x2F8, 0)
+    chip.write(0x94, 0xFF)
+    assert chip.read(0x102) == 0xFF  # (no setup registers seen)
+    chip.write(0x2FB, 0x55)
+    assert (chip.read(0x2FB), chip.read(0x3FB)) == (0x55, 0xFF)
+    assert (chip.read(0xE8) & 0x0F, chip.read(0xE8) >> 4, chip.read(0xE9)) == (0, 15, 0xFF)
+    chip.write(0xE3, 0x7F)
+    chip.write(0xE0, 0x81)
+    chip.write(0xE1, 4)
+    assert (chip.read(0xE3), chip.read(0xE0), chip.read(0xE1)) == (0x7F, 0x81, 4)
+
+
+def test_a_video_bios_at_e0000_is_not_written_over() -> None:
+    code = DS0 + b"\xb8\x00\xe0\x8e\xc0\x26\xc6\x06\x00\x00\x5a\x26\xa0\x00\x00"  # E000:0 = 5Ah
+    image = b"\5" * 0x10000 + rom(code + store_al(OUT) + HALT)
+    emu = bios_emu.BiosEmulator(image, devices={})
+    emu.pci_used = True
+    emu.keep_e000_rom()
+    emu.run(0xF000, 0xFFF0)
+    assert emu.uc.mem_read(OUT, 1)[0] == 5
+
+
 class Answered(ibm_setup.NoDisk):
     """The port the exception handler answers through: it always has."""
 
