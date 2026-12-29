@@ -4372,8 +4372,10 @@
   "text": "b7886a8d4a2273fb"
  },
  "249c679690980d827b1a2f1d46e1974cfbacbd63e8b379662046a6ba8fd70063": {
+  "bios": "IBM's own BIOS of a PS/ValuePoint (1993-94) with its Configu",
   "name": "l6jt70a-61d8465251d5b609219976.exe.bin",
-  "result": "unsupported"
+  "screens": 4,
+  "text": "5b1756479e1f41aa"
  },
  "24b30034ca5317f6eb60eda493db7c96141d2be56cc5fae62aa483870a530f3a": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -10514,8 +10516,10 @@
   "text": "4b7ac7b4767448d7"
  },
  "55c5e79066f1e2fa717f6daeedc0d11c7ebdd6d2a0918c34720e30b6d4330472": {
+  "bios": "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup",
   "name": "nv-a21i-6807592bf2623278087559.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "0237db91882493ca"
  },
  "55c67022ff622bd813152ecbd57c4c3b6a8937548de20102050097cf06044c43": {
   "bios": "UEFI firmware (AMI Aptio, Sapphire), setup pages read from t",
