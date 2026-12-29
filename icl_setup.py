@@ -91,8 +91,11 @@ class MemoryBus:
     def _next_bit(self) -> None:
         """The clock went low (after a start or an acknowledge before the first bit): eight
         bits and then the acknowledge."""
-        self.bits += 1
         reading = self.state == "read"
+        if reading and self.bits == 8 and self.shift & 1:  # (not acknowledged: no more bytes)
+            self.state, self.answer = "idle", True
+            return
+        self.bits += 1
         if self.bits == 8 and not reading:
             byte = self.shift & 0xFF
             if self.state == "address" and byte >> 1 != FIRST_MODULE:
