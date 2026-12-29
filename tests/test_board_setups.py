@@ -319,6 +319,93 @@ def test_a_trents_image_has_the_bios_below_the_recovery_code() -> None:
     assert not surepath_setup.is_surepath(high + low)
 
 
+def ibm_pc(*codes: bytes) -> bytes:
+    """An image as on IBM's flash diskettes: the BIOS with its reset vector in the lower half."""
+    low = bytearray(b"".join(codes).ljust(0x20000, b"\1"))
+    low[0x1FFE0:0x1FFF5] = b"IBM PC Co. BIOS \xea\xd4\x00\x00\xf0"
+    return bytes(low) + b"\2" * 0x20000
+
+
+def test_an_ibm_pcs_image_has_the_bios_in_its_lower_half() -> None:
+    image = ibm_pc()
+    assert surepath_setup.pc_image(image) == image[0x20000:] + image[:0x20000]
+    assert surepath_setup.is_surepath(image)
+    assert surepath_setup.pc_image(image[0x20000:] + image[:0x20000]) is None
+    assert surepath_setup.pc_image(image + bytes(16)) is None
+
+
+def test_an_ibm_pcs_board_follows_the_ports_its_code_uses() -> None:
+    lx = surepath_setup.pc_board(ibm_pc(surepath_setup.PIIX4_DEVICE_2))
+    assert (2, 3) in lx.pci_devices and not {0x78, 0x7C} & set(lx.board_chips)
+    assert list(lx.spd) == [0x50] and lx.spd[0x50][11] == 2  # (ECC, in the first socket)
+    switch = bytes.fromhex("e4780c1fe678")
+    fx = surepath_setup.pc_board(ibm_pc(switch, surepath_setup.MODULE_BUS))
+    assert fx.pci_devices[(0, 0)][2:4] == b"\x37\x12"
+    assert {0x78, 0x7C, 0x7D} <= set(fx.board_chips)
+
+
+def test_port_78h_shows_the_other_half_of_an_ibm_pcs_flash() -> None:
+    show = store_al(OUT)  # each half shows its own byte at E000:0000
+    code = DS0 + b"\xb8\x00\xe0\x8e\xc0\xb0\xff\xe6\x78\x26\xa0\x00\x00" + show  # bit 4 set
+    code += b"\xb0\xef\xe6\x78\x26\xa0\x00\x00" + store_al(OUT + 1) + HALT  # and clear
+    image = b"\5" * 0x20000 + b"\6" * 0x10000 + rom(code)
+    # (the switch turns F0000 over too: the code is in both halves)
+    image = image[:0x10000] + image[0x30000:] + image[0x20000:]
+    emu = bios_emu.BiosEmulator(image)
+    emu.board_chips[0x78] = surepath_setup.FlashHalf(emu)
+    emu.run(0xF000, 0xFFF0)
+    assert bytes(emu.uc.mem_read(OUT, 2)) == b"\5\6"
+
+
+def test_a_module_answers_on_an_ibm_pcs_two_pins() -> None:
+    bus = surepath_setup.ModuleBus(bytes(range(256)))
+    clock, data = 2, 1
+
+    def level(value: int) -> None:
+        bus.write(0x7C, value)
+
+    def send(byte: int) -> int:
+        for bit in range(7, -1, -1):
+            one = byte >> bit & 1
+            for value in (one, one | clock, one):
+                level(value)
+        return receive(1)
+
+    def receive(bits: int) -> int:
+        bus.write(0x7D, 0xFE)
+        value = 0
+        for _ in range(bits):
+            level(data | clock)
+            value = value << 1 | bus.read(0x7C) & data
+            level(data)
+        bus.write(0x7D, 0xFF)
+        return value
+
+    def begin() -> None:
+        for value in (data, data | clock, clock, 0):
+            level(value)
+
+    for offset in (2, 11):  # (twice: the bus is free again after a byte not acknowledged)
+        begin()
+        assert (send(0xA0), send(offset)) == (0, 0)
+        begin()
+        assert send(0xA1) == 0
+        assert receive(8) == offset
+        for value in (data, data | clock, data, 0, clock, clock | data):  # no more, and stop
+            level(value)
+    begin()
+    assert send(0xA2) == 1  # (no module in the second socket)
+
+
+def test_exit_setup_is_seen_as_the_selected_line() -> None:
+    screen = Screen()
+    screen.write(12, 15, b"Continue", 0x3F)
+    screen.write(12, 16, b"Exit Setup", 0x30)
+    assert not surepath_setup.exit_selected(screen)
+    screen.write(12, 16, b"Exit Setup", 0x3F)
+    assert surepath_setup.exit_selected(screen)
+
+
 def test_a_surepath_windows_lines_and_the_selected_one() -> None:
     before, after = Screen(), Screen()
     after.fill(10, 3, 40, 10, 0x17)
@@ -340,13 +427,16 @@ def test_a_surepath_windows_lines_and_the_selected_one() -> None:
 
 
 @pytest.mark.parametrize("spaces", (0, 3))
-def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int) -> None:
+@pytest.mark.parametrize("pc", (False, True))
+def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int, pc: bool) -> None:
     def drawn(routine: bytes) -> tuple[list[list[int]], list[list[int]]]:
         setup = b"\xfc\x55\x8b\xec\x53\x51\x52\x56\x57"  # cld ; push bp ; mov bp,sp ; push ...
         setup += b"\x8a\x5e\x0a" + b"\x8b\x56\x06" + b"\xb9" + struct.pack("<H", spaces) + b"\xb7\0"
         # (mov bl,[bp+10] ; mov dx,[bp+6] ; mov cx,spaces ; mov bh,0)
         body = setup + routine + b"\x5f\x5e\x5a\x59\x5b\x5d\xc3"
         call = b"\x0e\x1f"  # push cs ; pop ds
+        if pc:  # (its strings are in segment 3000h: copied there, with their offsets)
+            call += b"\xb8\x00\x30\x8e\xc0\xbe\x00\xe1\xbf\x00\xe1\xb9\x06\x00\xfc\xf3\xa4"
         for word in (0x1E, 12, 0x0507, 0xE100):  # color, width, row and column, text
             call += b"\x68" + struct.pack("<H", word)
         call += b"\xe8" + struct.pack("<H", len(HALT)) + HALT
@@ -354,8 +444,11 @@ def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int) -> None
         screen = bios_emu.BiosEmulator(rom(code)).run(0xF000, 0xFFF0)
         return screen.chars, screen.attrs
 
-    direct = surepath_setup.DRAW_LINE_DIRECT.ljust(len(surepath_setup.DRAW_LINE), b"\x90")
-    chars, attrs = drawn(surepath_setup.DRAW_LINE)
+    loops, code = surepath_setup.DRAW_LINE, surepath_setup.DRAW_LINE_DIRECT
+    if pc:
+        loops, code = surepath_setup.DRAW_LINE_PC, surepath_setup.DRAW_LINE_PC_DIRECT
+    direct = code.ljust(len(loops), b"\x90")
+    chars, attrs = drawn(loops)
     assert bytes(chars[5][7:20]) == (b" " * spaces + b"Setup").ljust(13)
     assert attrs[5][6:20] == [0x07] + [0x1E] * 12 + [0x07]
     assert drawn(direct) == (chars, attrs)

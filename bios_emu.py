@@ -3447,6 +3447,15 @@ class BiosEmulator:
         self._shadow_change(lambda: setattr(self, "rom_view", view))
         self.rom_dirty.update(range(8, 16))
 
+    def show_flash_half(self, upper: bool) -> None:
+        """Which half of a 256 KB flash E0000-FFFFF shows where no shadow RAM is: its upper one
+        (as after a reset) or its lower one (for a board's own switch of A17, from its port)."""
+        shown = self.acc_rom[0x20000:] if upper else self.acc_rom[:0x20000]
+        if self.rom_view[0x20000:] != shown:
+            view = self.rom_view[:0x20000] + shown
+            self._shadow_change(lambda: setattr(self, "rom_view", view))
+            self.rom_dirty.update(range(8, 16))
+
     def _logic_chip_page(self, page: int) -> None:
         """The 32 KB flash page at E8000-EFFFF (LOGIC_CHIP_F0)."""
         shown = self.acc_rom[(page & 7) * 0x8000 :][:0x8000]

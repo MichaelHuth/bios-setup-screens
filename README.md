@@ -91,6 +91,8 @@ Run in the emulator (POST, then the setup):
   (NuBIOS, DragonBIOS and OEM setups) and **PhoenixBIOS 4.0 Release 6** (the graphical setup).
 - **MR BIOS** (Microid Research).
 - **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, about 2003-04).
+- **IBM's** own BIOSes with IBM SurePath Setup (PC 300, PC 365, IntelliStation, 1996-2000;
+  Apricot Trent).
 - The vendors' own BIOSes of **Acer**, **Chips and Technologies** (SCAT), **DTK**, **Mylex**,
   **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
 - Simple one-screen setups offered at a POST error.
