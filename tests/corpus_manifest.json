@@ -926,8 +926,10 @@
   "text": "0dbf41d777cfd33e"
  },
  "07ea0368f84fdbe9f92afcb283d68ce7f582ef20b940f8c03c9f24d8b6e5264e": {
+  "bios": "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup",
   "name": "imagend-62f0322bbd6ed810245695.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "b1ac4711b7fd4517"
  },
  "07f04729712f7ff02fe53a466b2cb225ed9d6b7f182155fac166e6dacb76a7d7": {
   "bios": "Award 4.5x setup code in file",
@@ -2917,7 +2919,7 @@
   "bios": "Intel's Express BIOS of 1995-97 (AMIBIOS core, menu-bar setu",
   "name": "dimv-a05-60a26c52aa85e103631886.exe.bin",
   "screens": 3,
-  "text": "def759febd59bf81"
+  "text": "ad851e99c2fa98bf"
  },
  "186efbbd6515200fe3ca675f22f0ba9d0d9c31cec380ff0f56641b97c72af6f8": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -3683,7 +3685,7 @@
   "bios": "IBM's own BIOS of its home PCs (PS/1 and Aptiva, 1993-94) wi",
   "name": "ibm-ps1-2133a-w27c010-65454a41624ec868546445.bin",
   "screens": 3,
-  "text": "e3bc3fb998502684"
+  "text": "181ff6e704ead388"
  },
  "1f2a270e35e5a51e57fc7f81030cb98c90762bcc5c319dc7d6f169a4d9497522": {
   "bios": "UEFI firmware (AMI Aptio, ASRock), setup pages read from the",
@@ -14174,8 +14176,10 @@
   "text": "d6cfedb64d23abc5"
  },
  "753338653111aa0fc5eace6fcec89a5e090160df30a18fc44ff988dca7dc0d12": {
+  "bios": "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup",
   "name": "32p0261-6a732348d2e9b387752136.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "a24ef3685249b1e5"
  },
  "75544b74cd3d176e5ad0f91cad9131ec7dab7eb0239a00510c188beb7bbacc40": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -16256,8 +16260,10 @@
   "text": "1e98676c40bf7928"
  },
  "862d95c652507d24519048b741bec3e69f66e3e2c037bb6a10a5ce733b1981a5": {
+  "bios": "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup",
   "name": "lujt43a-68f3bc6e66f6b311217837.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "dd4bc0ba2a172ad9"
  },
  "8630061491c2d715453a5862f4346db7a552c4287203ed1381b0c096781be320": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -25038,8 +25044,10 @@
   "text": "a18f46fe222db034"
  },
  "cc5cbdb09183258f32bf3734e415e8835b273b6cd6565b3398ed84bc8d0feb52": {
+  "bios": "IBM PC Company BIOS (IBM's own core) with IBM SurePath Setup",
   "name": "pdjt31a-694a5fde05687039844038",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "2b2775742f1b23d8"
  },
  "cc5fa41abe500001f9184b535756a7e1725bd8670ae59a99aafc68eecff272cf": {
   "bios": "IBM's own BIOS of its home PCs (PS/1 and Aptiva, 1993-94) wi",
@@ -27801,7 +27809,7 @@
   "bios": "Intel's Express BIOS of 1995-97 (AMIBIOS core, menu-bar setu",
   "name": "dima-a02-62c6cc181a183427784518.zip",
   "screens": 3,
-  "text": "b967f8db1cb87235"
+  "text": "34784862abf37f7e"
  },
  "e471a2414a234ccd7d2f25023e70564706b603401cae339d626e0465a181d609": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
