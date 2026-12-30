@@ -96,7 +96,8 @@ Run in the emulator (POST, then the setup):
   PS/ValuePoint, 1993-94).
 - The vendors' own BIOSes of **Acer**, **Chips and Technologies** (SCAT), **DTK**, **Mylex**,
   **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
-- Simple one-screen setups offered at a POST error.
+- Simple one-screen setups offered at a POST error (AST, Philips, Schneider Euro XT, TriGem)
+  and **Wang's** security options.
 
 The emulator models what these BIOSes need from a PC of their time:
 - the PIT, PIC, 8042 keyboard controller, DMA, CMOS/RTC and a floppy controller;

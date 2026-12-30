@@ -65,6 +65,7 @@ import prompt_setup
 import pulldown_setup
 import quadtel_setup
 import rbsu_setup
+import schneider
 import ami_qa_setup
 import uefi_setup
 import acer_setup
@@ -92,6 +93,7 @@ import phoenix_old_setup
 import phoenix_setup
 import phoenix_tc_setup
 import phoenix
+import wang_setup
 import whizpro_setup
 import winbios_setup
 import workspace
@@ -2036,6 +2038,8 @@ def _setup_screens(
                 return _texas_micro_screens(path, raw, pages)
             if prompt_setup.family(raw) is not None:  # a prompt, a key and a screen
                 return _prompt_screens(path, raw, pages)
+            if wang_setup.is_wang(raw):  # Wang's security options (Wang Exec, 1991)
+                return _wang_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
                 return _pulldown_screens(path, raw, pages)
             if surepath_setup.is_surepath(raw):  # IBM's PCs of 1996-2002, Apricot's Trent
@@ -3022,6 +3026,29 @@ def _prompt_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: memory, "
         "drives and the display are what POST found in the emulator. Images are attached."
+    )
+    if found is not None and found.board is schneider.EuroXt:
+        result["note"] = (
+            "This BIOS has no defaults: the setup shows what its clock chip's memory holds, "
+            "here an empty one, as after a change of the battery. It speaks German, English or "
+            "French, by the country chosen in its first field. The PC is emulated, without serial "
+            "and parallel ports. Images are attached."
+        )
+    return result
+
+
+def _wang_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(wang_setup.WangSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Wang's BIOS (a Phoenix ROM BIOS PLUS, 1991) with its security options, captured by "
+        "running the whole ROM in an x86 emulator (F3 for the administrator's and F4 for the "
+        "user's options, while POST waits for a moment before its error messages)"
+    )
+    result["note"] = (
+        "These two screens are all the setup in the ROM: drives, memory and date were set from "
+        "a setup diskette. Values are those of an empty security chip, without passwords. "
+        "Images are attached."
     )
     return result
 

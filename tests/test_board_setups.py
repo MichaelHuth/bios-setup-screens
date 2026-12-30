@@ -15,8 +15,10 @@ import insyde_scu_setup
 import microtec_setup
 import olivetti_setup
 import rbsu_setup
+import schneider
 import screen_tools
 import surepath_setup
+import wang_setup
 import whizpro_setup
 from builders import lha_module
 from minirom import CODE_AT, DS0, HALT, OUT, rom, set_vector, store_al
@@ -816,3 +818,66 @@ def test_ibms_bios_needs_a_chipset_the_emulator_knows() -> None:
     assert ibm_setup.is_ibm(text + bios_emu.IBM_FC2F)
     assert not ibm_setup.is_ibm(text)
     assert not ibm_setup.is_ibm(bios_emu.IBM_FC2F)
+
+
+def clock_register(chip: schneider.EuroXt, number: int, *value: int) -> int:
+    """Read a register of the Euro XT's clock chip (or write value), half by half."""
+    assert chip.read(0x25A) & 0x0F == 0  # ready
+    chip.write(0x25A, number)
+    if value:
+        chip.write(0x25A, value[0] >> 4)
+        chip.write(0x25A, value[0] & 0x0F)
+        return value[0]
+    return (chip.read(0x25A) & 0x0F) << 4 | chip.read(0x25A) & 0x0F
+
+
+def test_the_euro_xts_clock_moves_its_values_in_halves() -> None:
+    chip = schneider.EuroXt()
+    assert clock_register(chip, 9) == 0
+    clock_register(chip, 9, 0xA5)
+    clock_register(chip, 10, 0x3C)
+    assert (clock_register(chip, 9), clock_register(chip, 10)) == (0xA5, 0x3C)
+
+
+def test_the_euro_xts_registers_and_its_monitor() -> None:
+    chip = schneider.EuroXt()
+    chip.write(0x255, 0x55)
+    chip.write(0x253, 0x30)
+    assert (chip.read(0x255), chip.read(0x253)) == (0x55, 0x20)  # (bit 4: a status)
+    chip.write(0x230, 0xFF)
+    first = chip.read(0x230)
+    assert first ^ chip.read(0x230) == chip.MONITOR_BITS
+
+
+def test_wangs_security_chip_takes_a_number_and_a_value() -> None:
+    chip = wang_setup.SecurityChip()
+    for command, value in ((0x2A, 0x21), (0x2C, 0x5A)):
+        chip.write(0x32, command)
+        chip.write(0x33, value)
+    assert (chip.read(0x32), chip.read(0x33)) == (0x2C, 0x5A)
+    chip.write(0x32, 0x20)
+    assert chip.read(0x33) == 0  # (its state: no password)
+
+
+def test_wangs_options_open_with_their_own_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    titles = [title.encode() for title, _ in wang_setup.SCREENS]
+    keys = [key for _, key in wang_setup.SCREENS]
+    typed: list[list[int]] = []
+
+    def shown(self: bios_emu.BiosEmulator, *_args: int) -> Screen:
+        self.stopped_reason = "waiting for a key"
+        screen = Screen()
+        if len(typed) > 1 and typed[-1] in keys:  # (the first key is lost)
+            screen.write(0, 0, titles[keys.index(typed[-1])], 0x07)
+        return screen
+
+    monkeypatch.setattr(bios_emu.BiosEmulator, "run", shown)
+    monkeypatch.setattr(bios_emu.BiosEmulator, "resume", shown)
+    monkeypatch.setattr(bios_emu.BiosEmulator, "press_keys", lambda self, key: typed.append(key))
+    image = rom(HALT)
+    assert not wang_setup.is_wang(image)
+    text = wang_setup.MAKER + b"".join(titles)
+    setup = wang_setup.WangSetup(text + image[len(text) :])
+    assert [title.encode() for title, _, _ in setup.screens()] == titles
+    esc = wang_setup.ESC
+    assert typed == [keys[0], keys[0], esc, keys[1], esc]
