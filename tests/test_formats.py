@@ -549,6 +549,17 @@ def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
     ]
 
 
+def test_uefi_texts_have_no_language_code_and_signs_the_text_screen_can_show() -> None:
+    setup = object.__new__(uefi_setup.UefiSetup)
+    setup.S = {0: "eng", 1: "Intel\xae VT", 2: "Main"}
+    setup.title = setup.copyright = ""
+    setup.forms = {10: ("", [{"kind": "text", "prompt": 1, "help": 0, "text2": 0}])}
+    setup.tabs = [("Main", 10)]
+    assert setup.str(1) == "Intel\xae VT"  # (a graphical setup's font has it)
+    ((_, screen, _),) = setup.screens()
+    assert "Intel(R) VT" in screen.text() and "eng" not in screen.text()
+
+
 def test_uefi_tabs_in_modules_of_their_own_are_joined() -> None:
     # the setup module has Advanced only; Main and Exit are form sets of two other modules,
     # each with its own string ids (1, 2 ... again) and form ids (1 again)

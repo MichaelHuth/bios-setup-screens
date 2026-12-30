@@ -48,6 +48,11 @@ VALUE_COL = 30
 # off by a run of spaces is split off like a positioned one)
 POSITION = re.compile(r"\x1b\{p\d+#| {3,}")
 ESCAPES = re.compile(r"\x1b(?:\[[\d;]*m|\{s\d+#)")
+# signs the text screen's character set does not have (the vendors' graphical fonts do)
+PLAIN = str.maketrans(
+    {"\xae": "(R)", "\u2122": "(TM)", "\xa9": "(C)", "\u2018": "'", "\u2019": "'"}
+    | {"\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "..."}
+)
 PRINTF = re.compile(r"%[-+ 0#]*\d*(?:\.\d+)?[a-zA-Z]")
 ALL_ONES = (0xFF, 0xFFFF, 0xFFFFFFFF)  # a numeric field's "not set" value
 RUN_TIME_NAME = "(named at run time)"  # a sub-menu whose name is only a format ("%s")
@@ -818,6 +823,8 @@ def _restring(fs: FormSet, offset: int) -> None:
 
 
 class UefiSetup:
+    plain = False  # texts for a text screen (PLAIN)
+
     def __init__(self, rom: bytes):
         # (Intel's Framework images pack their files without the 8-byte alignment: when
         # following the chain finds no setup, every header in a volume is looked for)
@@ -986,7 +993,11 @@ class UefiSetup:
         return tabs
 
     def str(self, sid: int | None) -> str:
-        text = self.S.get(sid or 0, "")
+        if not sid:  # (0: no text. Framework's packages have the language's code there, "eng")
+            return ""
+        text = self.S.get(sid, "")
+        if self.plain:
+            text = text.translate(PLAIN)
         return ESCAPES.sub("", text) if "\x1b" in text else text
 
     def prompt_value(self, sid: int | None) -> tuple[builtins.str, builtins.str]:
@@ -1161,6 +1172,7 @@ class UefiSetup:
         """[(title, screen, note)]: the forms of page_list(), long forms continued on further
         screens."""
         out: list[tuple[builtins.str, Screen, builtins.str]] = []
+        self.plain = True
         for title, tab, form_id, depth in self.page_list():
             items = self.forms[form_id][1]
             start, n = 0, 1
