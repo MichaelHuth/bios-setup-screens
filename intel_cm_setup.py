@@ -31,10 +31,11 @@ from unicorn.x86_const import (
     UC_X86_REG_ESP,
 )
 
+import lzari
+
 MARK = b"CDB_FMM_OBJECT"
 HEADER = b"\xf0\xf6\x23\x01"
-WINDOW, LOOKAHEAD, THRESHOLD = 4096, 60, 2
-QUARTER = 1 << 15
+LENGTH = re.compile(rb"\x01\x00\x01\x00(.{4})\xff*\Z", re.S)  # (unpacked, before the name)
 CORE = 0xFC000000  # the core's RAM, below it the memory given out here
 HEAP, STACK, STOP = 0xFB800000, 0x700F0000, 0x70000000
 WIDTH, HEIGHT = 640, 480
@@ -51,84 +52,8 @@ def is_intel_cm(rom: bytes) -> bool:
     return MARK in rom and b"PIMdHdr\0" in rom and b"CM_PIM" in rom
 
 
-def unlzari(data: bytes) -> bytes:
-    """Everything the arithmetic coder's data holds (it has no end mark: see objects())."""
-    count = 256 - THRESHOLD + LOOKAHEAD
-    freq = [0] + [1] * count
-    cum = list(range(count, -1, -1))
-    symbols = [0, *range(count)]
-    place = [0] * (WINDOW + 1)
-    for i in range(WINDOW, 0, -1):
-        place[i - 1] = place[i] + 10000 // (i + 200)
-    low, high, bits = 0, 4 * QUARTER, len(data) * 8
-    value, at = int.from_bytes(data[:3], "big") >> 7, 17
-    out = bytearray()
-    window, r = bytearray(b" " * WINDOW), WINDOW - LOOKAHEAD
-
-    def narrow(table: list[int], size: int) -> int:
-        """The symbol the value lies in, and the coder's next interval."""
-        nonlocal low, high, value, at
-        span = high - low
-        x = ((value - low + 1) * table[0] - 1) // span
-        i, j = 1, size
-        while i < j:
-            k = (i + j) // 2
-            if table[k] > x:
-                i = k + 1
-            else:
-                j = k
-        high = low + span * table[i - 1] // table[0]
-        low += span * table[i] // table[0]
-        while True:
-            if low >= 2 * QUARTER:
-                shift = 2 * QUARTER
-            elif low >= QUARTER and high <= 3 * QUARTER:
-                shift = QUARTER
-            elif high > 2 * QUARTER:
-                return i
-            else:
-                shift = 0
-            low, high = 2 * (low - shift), 2 * (high - shift)
-            bit = data[at >> 3] >> (7 - (at & 7)) & 1 if at < bits else 0
-            value = 2 * (value - shift) + bit
-            at += 1
-
-    while at < bits + 17:
-        i = narrow(cum, count)
-        char = symbols[i]
-        if cum[0] >= QUARTER - 1:  # the model's counts are halved
-            total = 0
-            for k in range(count, 0, -1):
-                cum[k] = total
-                freq[k] = (freq[k] + 1) >> 1
-                total += freq[k]
-            cum[0] = total
-        k = i
-        while freq[k] == freq[k - 1]:
-            k -= 1
-        if k < i:
-            symbols[k], symbols[i] = symbols[i], symbols[k]
-        freq[k] += 1
-        for n in range(k):
-            cum[n] += 1
-        if char < 256:
-            chunk = bytes([char])
-        else:
-            start = r - narrow(place, WINDOW)
-            chunk = b""
-            for n in range(char - 255 + THRESHOLD):
-                chunk += window[(start + n) % WINDOW :][:1]
-                window[(r + n) % WINDOW] = chunk[n]
-        for c in chunk:
-            window[r] = c
-            r = (r + 1) % WINDOW
-        out += chunk
-    return bytes(out)
-
-
 def objects(rom: bytes) -> dict[str, bytes]:
-    """The packed objects of the flash chip by name. (The length unpacked, before the name, only
-    cuts off what the coder's last bits still give.)"""
+    """The packed objects of the flash chip by name."""
     found: dict[str, bytes] = {}
     for m in re.finditer(re.escape(HEADER), rom):
         at = m.start()
@@ -137,9 +62,10 @@ def objects(rom: bytes) -> dict[str, bytes]:
         start = at - 16 - 16 * paragraphs
         name = rom[at - 16 : at - 16 + letters]
         if 0 < size <= 16 * paragraphs and start >= 0 and name.isascii():
-            data = unlzari(rom[start : start + size])
-            if info := re.search(rb"\x01\x00\x01\x00(.{4})\xff*$", rom[at - 40 : at - 16], re.S):
-                data = data[: int.from_bytes(info[1], "little")]
+            length = LENGTH.search(rom, max(0, at - 40), at - 16)
+            if length is None:
+                continue
+            data = lzari.unpack(rom[start : start + size], int.from_bytes(length[1], "little"))
             found.setdefault(name.decode(), data)
     return found
 

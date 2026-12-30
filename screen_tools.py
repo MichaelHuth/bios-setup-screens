@@ -70,6 +70,8 @@ import ami_qa_setup
 import uefi_setup
 import acer_setup
 import chips_setup
+import compaq_portable
+import compaq_setup
 import tandon_setup
 import texasmicro_setup
 import lzh
@@ -2092,6 +2094,10 @@ def _setup_screens(
                 return _insyde_scu_screens(path, raw, pages)
             if rbsu_setup.is_rbsu(raw):  # HP's RBSU (ProLiant servers), from the ROM
                 return _rbsu_screens(path, raw, pages)
+            if compaq_setup.is_compaq(raw):  # Compaq's and HP's business PCs, from about 1998
+                return _compaq_screens(path, raw, pages)
+            if compaq_portable.is_portable(raw):  # Compaq's portables of 1991-92
+                return _compaq_portable_screens(path, raw, pages)
             # IBM's own (PS/1, Aptiva, PS/ValuePoint; 1993-94)
             if ibm_setup.is_ibm(raw) or ibm_setup.valuepoint_image(raw) is not None:
                 return _ibm_screens(path, raw, pages)
@@ -2197,13 +2203,13 @@ UNSUPPORTED_FAMILIES = [
     ),
     (
         b"03COMPAQ",
-        "a Compaq BIOS, which has no setup program in the ROM: Compaq's Computer "
-        "Setup (F10) runs from the hard disk's system partition or a diskette",
+        "a Compaq BIOS; no setup program was found in this ROM (before about 1998 Compaq's "
+        "Computer Setup, F10, mostly ran from the hard disk's system partition or a diskette)",
     ),
     (
         b"01COMPAQ",  # (the earlier Compaq Deskpro ROMs: "Insert COMPAQ MS-DOS diskette")
-        "a Compaq BIOS, which has no setup program in the ROM: Compaq's setup runs "
-        "from the diagnostics/setup diskette",
+        "a Compaq BIOS; no setup program was found in this ROM (Compaq's setup of the time ran "
+        "from the diagnostics/setup diskette)",
     ),
     (
         b"AMIBIOS SIMPLE SETUP UTILITY",
@@ -2281,11 +2287,11 @@ def _unsupported_family(raw: bytes) -> str:
         pass
     for marker, description in UNSUPPORTED_FAMILIES:
         if marker == b"03COMPAQ" and len(raw) > 0x40000:
-            # (HP's later BIOSes keep the marker and do have Computer Setup in ROM)
+            # (HP's later BIOSes keep the marker and do have Computer Setup in the ROM)
             if any(marker in blob for blob in blobs):
                 return (
                     "an HP business-PC BIOS (of Compaq descent: its Computer Setup, F10, is "
-                    "in the ROM but is HP's own program, which this reader does not rebuild)"
+                    "in the ROM but is HP's own program, which was not found in this file)"
                 )
             continue
         if any(marker in blob for blob in blobs):
@@ -3001,6 +3007,58 @@ def _rbsu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "it offers, not with a setting. The layout is a plain list, not the utility's own "
         "drawing, and the order of the main menu is not from this ROM. Missing are the pages the "
         "utility fills in itself (PCI devices, boot orders, date and time). Images are attached."
+    )
+    return result
+
+
+def _compaq_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    kind = compaq_setup.is_compaq(rom)
+    if kind == "utility":
+        screens = _cached_screens(rom, lambda: compaq_portable.ServerUtility(rom).screens())
+    else:
+        screens = _cached_screens(rom, lambda: compaq_setup.ComputerSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    if kind == "utility":
+        result["bios"] = (
+            "Compaq server BIOS (1998) with its small ROM Based Setup Utility (F10), run in the "
+            "emulator without POST"
+        )
+        result["note"] = (
+            "The utility only offers actions, not settings with defaults. Missing is the list of "
+            "boot devices (Change BBS Priority), which POST finds. Images are attached."
+        )
+        return result
+    result["bios"] = (
+        "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the program itself run in the "
+        "emulator without POST"
+    )
+    result["note"] = (
+        "Values are the BIOS's own defaults (as after 'Set Defaults'). POST did not run, so what "
+        "it finds is missing: system information, drives, passwords and tags are empty or 'Not "
+        "Installed', and the lists of boot devices, PCI devices and temperatures are left out, "
+        "as are the entries that act at once. The date is the emulator's. Images are attached."
+    )
+    program = compaq_setup.find_program(rom)
+    if program and compaq_setup.table_defaults(program.modules, bytes(0x100)) is not None:
+        result["note"] += (
+            " In this BIOS of 1998 the defaults are a table that POST applies; it leaves some "
+            "bytes of the CMOS RAM as they are, and an option in one of those is shown as an "
+            "empty CMOS RAM gives it."
+        )
+    return result
+
+
+def _compaq_portable_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: compaq_portable.PortableSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Compaq portable BIOS (1991-92) with SETUP (F10) in its ROM, the program itself run in "
+        "the emulator without POST"
+    )
+    result["note"] = (
+        "Values are the program's own defaults (its 'Set Default Configuration'). What it asks "
+        "the hardware for (memory, drives, switches, revisions of other chips) is left empty. "
+        "Images are attached."
     )
     return result
 

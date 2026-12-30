@@ -2249,6 +2249,12 @@ class BiosEmulator:
         self.video_mode = 3
         self.graphics_font = None  # (font, height) a program draws its text with, if not VGA's
         self.graphics_grid = None  # the grid that recognised a screen well (kept on restore)
+        self.graphics_pitch = (
+            0  # the lines from one row of that font to the next, if not its height
+        )
+        # a program that saves what it draws over (Compaq's Computer Setup: its pull-down
+        # lists): the CPU reads the plane selected in the graphics controller
+        self.planes_read_back = False
         self.vga_planes = [bytearray(0x10000) for _ in range(4)]
         self.vga_latch, self.vga_seq, self.vga_gc = [0] * 4, bytearray(8), bytearray(16)
         self.vga_seq[2], self.vga_gc[8] = 0x0F, 0xFF  # as the VGA BIOS leaves them
@@ -2264,6 +2270,7 @@ class BiosEmulator:
         self.vga_status = 0
         self.palette_regs, self.dac = list(DEFAULT_PALETTE), list(DEFAULT_DAC)
         self.blink, self.dac_index = True, [0, 0]
+        self.dac_pages, self.dac_page = False, 0  # (INT 10h AX=1013h: 16 pages of 16 colors)
         self.char_height, self.scan_lines = 16, 400  # set by INT 10h AH=12h BL=30h + mode set
         self.pit_reload = self.pit_cycles = 0
         # channel 2 in mode 0: its output low until the count is over, as in the chip (set by a
@@ -2762,6 +2769,7 @@ class BiosEmulator:
         self.hw_paced, self.key_wanted, self.hw_prev = False, False, 0
         self.key_wait_blocking = False
         self.protected = [False] * 16
+        self.shadow_open = False  # C0000-FFFFF is RAM as after POST, whatever the chipset says
         self.uc.hook_add(UC_HOOK_MEM_WRITE_PROT, self._shadow_write, None, SHADOW_BASE, 0xFFFFF)
         # (the ROM below 4 GB: see _flash_write)
         self.flash_unlocked, self.flash_program = False, False
@@ -3735,7 +3743,7 @@ class BiosEmulator:
             # in the ROM there after POST used that space as RAM, see phoenix_setup)
             socket = self.protect_socket if b >= 12 else self.protect_e000 and b >= 8
             writable = (fallback and not socket) or (self._pam_bits(b) & 3 == 3)
-            writable = writable or (self.smram_at_d000 and 4 <= b < 8)
+            writable = writable or (self.smram_at_d000 and 4 <= b < 8) or self.shadow_open
             if self.protected[b] == (not writable):
                 continue
             self.uc.mem_protect(
@@ -5708,6 +5716,7 @@ class BiosEmulator:
             self._set_cursor(0, 0)
             self.uc.mem_write(FONT_PLANE, bytes(256 * 32))
             self.palette_regs, self.dac, self.blink = list(DEFAULT_PALETTE), list(DEFAULT_DAC), True
+            self.dac_pages, self.dac_page = False, 0
             self.char_height = {200: 8, 350: 14}.get(self.scan_lines, 16)
             # the BIOS data area describes the mode (programs look there rather than ask);
             # of the graphics modes the 16-color ones are kept in the planes (screen())
@@ -5873,13 +5882,25 @@ class BiosEmulator:
             data = uc.mem_read(table, 3 * min(count, 256 - start))
             for i in range(len(data) // 3):
                 self.dac[start + i] = tuple(v & 0x3F for v in data[3 * i : 3 * i + 3])
+        elif al == 0x13 and r(UC_X86_REG_BL) == 0:  # DAC pages of 64 or 16 colors
+            self.dac_pages = bool(r(UC_X86_REG_BH) & 1)
+        elif al == 0x13 and r(UC_X86_REG_BL) == 1:
+            self.dac_page = r(UC_X86_REG_BH) & 0x0F
+
+    def _palette(self) -> list[tuple[int, ...]]:
+        """The 16 colors as RGB, through the palette registers and the DAC's page."""
+        mask, page = (0x0F, self.dac_page << 4) if self.dac_pages else (0x3F, 0)
+        return [tuple(v * 255 // 63 for v in self.dac[p & mask | page]) for p in self.palette_regs]
 
     def _vga_read(
         self, uc: Uc, access: int, addr: int, size: int, value: int, _user: object
     ) -> None:
-        """A read loads the latches (what the program gets is not modelled)."""
+        """A read loads the latches (what the program gets: only with planes_read_back)."""
         if self._smram_in_view():
             return
+        if self.planes_read_back and self.video_mode in PLANAR_MODES:
+            start = addr & 0xFFFF
+            uc.mem_write(addr, bytes(self.vga_planes[self.vga_gc[4] & 3][start : start + size]))
         off = (addr + size - 1) & 0xFFFF
         self.vga_latch = [p[off] for p in self.vga_planes]
 
@@ -5925,7 +5946,8 @@ class BiosEmulator:
         if self.graphics_font is not None:  # the program's own font: one cell per glyph
             font, h = self.graphics_font
             font = font[: 256 * h].ljust(256 * h, bytes(1))
-            grids = [(h, top, (height - top) // h) for top in range(4)]
+            pitch = self.graphics_pitch or h
+            grids = [(pitch, top, (height - top) // pitch) for top in range(4)]
         else:
             font, h = FONTS[16], 16
             grids = [(16, 0, height // 16)]
@@ -5952,16 +5974,16 @@ class BiosEmulator:
         s.font, s.blink, s.char_height = font, False, h
         # the picture is made when the screen is rendered (most captures only need the text)
         planes = [bytes(p) for p in self.vga_planes]
-        palette = [tuple(v * 255 // 63 for v in self.dac[p]) for p in self.palette_regs]
+        palette = self._palette()
         s.image_factory = lambda: _planes_image(planes, palette, width, height)
-        s.palette = [tuple(v * 255 // 63 for v in self.dac[p]) for p in self.palette_regs]
+        s.palette = self._palette()
         if not any(any(c) for c in s.palette):
             s.palette = [tuple(v * 255 // 63 for v in DEFAULT_DAC[p]) for p in DEFAULT_PALETTE]
         return s
 
     def _graphics_image(self, width: int, height: int) -> Any:
         """The planes as a picture, in the program's palette."""
-        palette = [tuple(v * 255 // 63 for v in self.dac[p]) for p in self.palette_regs]
+        palette = self._palette()
         return _planes_image(self.vga_planes, palette, width, height)
 
     def _read_cells(
@@ -8858,7 +8880,7 @@ class BiosEmulator:
         s.font = self._font(normal, h)
         if bright != normal:
             s.bright_font = self._font(bright, h)
-        s.palette = [tuple(v * 255 // 63 for v in self.dac[p]) for p in self.palette_regs]
+        s.palette = self._palette()
         if not any(any(c) for c in s.palette):  # DAC cleared by POST and never reloaded (a
             s.palette = [
                 tuple(v * 255 // 63 for v in DEFAULT_DAC[p])  # real VGA BIOS would)

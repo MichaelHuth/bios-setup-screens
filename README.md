@@ -90,6 +90,9 @@ Run in the emulator (POST, then the setup):
 - **PhoenixBIOS before 4.0** (ROM BIOS PLUS, Phoenix SETUP Utility), **early PhoenixBIOS 4.0x**
   (NuBIOS, DragonBIOS and OEM setups) and **PhoenixBIOS 4.0 Release 6** (the graphical setup).
 - **MR BIOS** (Microid Research).
+- **Compaq's and HP's** Computer Setup (F10) of business PCs and Presarios (about 1998-2015;
+  the program is run without POST), Compaq's portables with SETUP in the ROM (1991-92) and a
+  server's small ROM Based Setup Utility (1998).
 - **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, about 2003-04).
 - **IBM's** own BIOSes with IBM SurePath Setup (PC 300, PC 365, IntelliStation, NetVista
   A21i, 1996-2002; Apricot Trent) and with its Configuration Utility (PS/1, Aptiva,
@@ -108,8 +111,8 @@ The emulator models what these BIOSes need from a PC of their time:
 - SMBus with SPD EEPROMs;
 - VGA text and 16-colour graphics, read back as text with the setup's own font.
 
-Recognised but not rebuilt: XT-class BIOSes, Compaq (setup not in the ROM), coreboot, U-Boot
-and the NeXT ROM Monitor. Values on the pages are the defaults stored in the ROM; a real PC
+Recognised but not rebuilt: XT-class BIOSes, Compaqs whose setup is not in the ROM, coreboot,
+U-Boot and the NeXT ROM Monitor. Values on the pages are the defaults stored in the ROM; a real PC
 shows what its CMOS holds.
 
 ## Installation

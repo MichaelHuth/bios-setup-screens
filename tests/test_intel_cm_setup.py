@@ -9,48 +9,7 @@ import pytest
 from unicorn import UC_ARCH_X86, UC_MODE_32, Uc
 
 import intel_cm_setup as cm
-
-
-def lzari(symbols: list[int | tuple[int, int]]) -> bytes:
-    """Packs bytes and (distance, length) pairs with the coder that unlzari() undoes."""
-    count = 256 - cm.THRESHOLD + cm.LOOKAHEAD
-    freq = [1] * count  # by symbol; the decoder's order only matters among equal counts
-    order = list(range(count))
-    place = [0] * (cm.WINDOW + 1)
-    for i in range(cm.WINDOW, 0, -1):
-        place[i - 1] = place[i] + 10000 // (i + 200)
-    low, high, waiting, bits = 0, 4 * cm.QUARTER, 0, ""
-
-    def put(above: int, below: int, total: int) -> None:
-        nonlocal low, high, waiting, bits
-        span = high - low
-        low, high = low + span * below // total, low + span * above // total
-        while True:
-            if high <= 2 * cm.QUARTER:
-                bits += "0" + "1" * waiting
-                waiting = shift = 0
-            elif low >= 2 * cm.QUARTER:
-                bits += "1" + "0" * waiting
-                waiting, shift = 0, 2 * cm.QUARTER
-            elif low >= cm.QUARTER and high <= 3 * cm.QUARTER:
-                waiting += 1
-                shift = cm.QUARTER
-            else:
-                return
-            low, high = 2 * (low - shift), 2 * (high - shift)
-
-    for item in symbols:
-        char = item if isinstance(item, int) else item[1] + 255 - cm.THRESHOLD
-        at = order.index(char)
-        put(sum(freq[at:]), sum(freq[at + 1 :]), sum(freq))
-        first = freq.index(freq[at])
-        order[first], order[at] = order[at], order[first]
-        freq[first] += 1
-        if not isinstance(item, int):
-            put(place[item[0] - 1], place[item[0]], place[0])
-    bits += ("0" + "1" * (waiting + 1)) if low < cm.QUARTER else ("1" + "0" * (waiting + 1))
-    bits += "0" * (-len(bits) % 8)
-    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+from test_lzari import pack
 
 
 def packed_object(name: bytes, packed: bytes, size: int) -> bytes:
@@ -62,17 +21,9 @@ def packed_object(name: bytes, packed: bytes, size: int) -> bytes:
     return body + length.ljust(16, b"\xff") + name.ljust(16, b"\xff") + header
 
 
-def test_lzari_is_unpacked() -> None:
-    text = b"Serial Port 1 (COM): Auto. "
-    assert cm.unlzari(lzari([*text, (27, 27), (54, 40)])).startswith(text * 3)
-    assert cm.unlzari(lzari([*b"abc", (3 + 5, 4)])).startswith(b"abc" + b"    ")  # (the window)
-    many = bytes(i * i % 251 for i in range(3000))
-    assert cm.unlzari(lzari([*many])).startswith(many)
-
-
 def test_objects_are_found_by_their_headers() -> None:
     text = b"BIOS Configuration Manager"
-    rom = bytes(64) + packed_object(b"CMHelpFile", lzari([*text]), len(text)) + bytes(64)
+    rom = bytes(64) + packed_object(b"CMHelpFile", pack([*text]), len(text)) + bytes(64)
     assert cm.objects(rom) == {"CMHelpFile": text}
 
 
