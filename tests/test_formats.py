@@ -1355,3 +1355,38 @@ def test_acers_first_setup_menu_is_read_from_its_frame() -> None:
     assert acer_setup.has_menu(menu.text())
     assert acer_setup.menu_entries(menu) == ["System Configuration Setup", "System Security Setup"]
     assert not acer_setup.has_menu("── Setup Utility ──")
+
+
+def zipped(files: dict[str, bytes]) -> zipfile.ZipFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return zipfile.ZipFile(buffer)
+
+
+def test_the_two_chips_are_found_among_other_files() -> None:
+    image = bytes(0x7FF0) + b"\xea\x5b\xe0\x00\xf005/15/87\xfc\x00\x00"
+    even, odd = image[::2], image[1::2]
+    photo, video = bytes(0x9001), b"\x55\xaa".ljust(0x8000, b"\1")
+    files = {"PBU7.BIN": odd, "PBU7.jpg": photo, "PBU6.BIN": even, "vga.bin": video}
+    assert screen_tools._rom_pair(zipped(files)) == image * 2
+    files["PBU6.BIN"] = bytes(0x4000)
+    assert screen_tools._rom_pair(zipped(files)) is None
+    # two chips of a card
+    assert screen_tools._rom_pair(zipped({"1": video, "2": bytes(0x8000)})) == video
+
+
+def test_one_of_two_chips_is_told() -> None:
+    image = bytes(0xFFF0) + b"\xea\x5b\xe0\x00\xf004/30/90\x00\xfc\x00"
+    assert screen_tools._paired_halves(image[::2]) == image[::2]
+    assert "every second byte" in screen_tools._unsupported_family(image[::2])
+    assert screen_tools._paired_halves(image[1::2] + image[::2]) == image
+
+
+def test_a_bios_that_only_asks_for_setup_has_none() -> None:
+    reset = b"\xea\x5b\xe0\x00\xf0".ljust(16, b"\xfc")
+    asks = b"Battery bad, RUN SETUP.".ljust(0x7FF0, b"\0") + reset
+    assert "program on a diskette" in screen_tools._unsupported_family(asks)
+    own = b"Battery bad, RUN SETUP. ESC leaves SETUP".ljust(0x7FF0, b"\0") + reset
+    assert "program on a diskette" not in screen_tools._unsupported_family(own)

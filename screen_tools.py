@@ -1036,6 +1036,8 @@ def _without_boot_block(blocks: dict) -> bytes | None:
     return best
 
 
+# every second byte of the reset vector EA 5B E0 00 F0: an EPROM with the even ones only
+ONE_CHIP = b"\xea\xe0\xf0"
 PAIR_NAMES = [
     ("EVEN", "ODD"),
     ("LOW", "HIGH"),
@@ -1099,9 +1101,12 @@ def _rom_pair(archive: zipfile.ZipFile, named: bool = False) -> bytes | None:
         return re.search(rf"(?<![A-Z]){w}(?![A-Z])", name.upper()) is not None
 
     if len(members) > 2:  # (the pair beside a merged copy: Protech Suntac's bios_low,
-        members = [  # bios_high and bios_merged_for_test)
+        by_name = [  # bios_high and bios_merged_for_test)
             i for i in members if any(word(i.filename, w) for p in PAIR_NAMES for w in p)
         ]
+        # (or beside other files: Olivetti M28 with a photo and the same as hex, Amstrad PC1640
+        # with its video ROM)
+        members = by_name if len(by_name) == 2 else _twins(archive, members)
     if len(members) != 2 or members[0].file_size != members[1].file_size:
         return None
 
@@ -1129,9 +1134,28 @@ def _rom_pair(archive: zipfile.ZipFile, named: bool = False) -> bytes | None:
     if named and not any(d[-16] == 0xEA for d in images):
         return None
     data = next((d for d in images if d[-16] == 0xEA), images[0])
+    if data[-16] != 0xEA and (card := _card_rom(archive)) is not None:
+        return card
     if len(data) < 0x10000:
         data *= 0x10000 // len(data)
     return data
+
+
+def _twins(archive: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> list[zipfile.ZipInfo]:
+    """The two EPROMs among an archive's files: the only two of one chip's size, with the reset
+    vector's far jump in place when they are interleaved."""
+    sizes = collections.Counter(i.file_size for i in members)
+    for size in (s for s, count in sizes.items() if count == 2 and not s & (s - 1)):
+        pair = [i for i in members if i.file_size == size]
+        if {archive.read(i)[-8] for i in pair} == {0xEA, 0x5B}:
+            return pair
+    return []
+
+
+def _card_rom(archive: zipfile.ZipFile) -> bytes | None:
+    """An expansion card's ROM among an archive's small files (Acer 1116SX's VGA)."""
+    small = (i for i in archive.infolist() if 0x2000 <= i.file_size < 0x10000)
+    return next((d for i in small if (d := archive.read(i))[:2] == b"\x55\xaa"), None)
 
 
 # a word in quotes next to "password", or after "password is" / "password:"
@@ -1374,6 +1398,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
                     "carry the OpenBoot firmware in such a program), not a PC BIOS: OpenBoot "
                     "has no setup program of the kind rebuilt here"
                 )
+            if not images and (card := _card_rom(archive)) is not None:
+                return card
             if not images:
                 raise ValueError(
                     "this ZIP archive holds no file of a flash chip's size (a "
@@ -1851,6 +1877,8 @@ def _paired_halves(raw: bytes) -> bytes:
     if not 0x8000 <= len(raw) <= 0x40000 or len(raw) & (len(raw) - 1) or raw[-16] in (0xEA, 0xE9):
         return raw
     half = len(raw) // 2
+    if raw[-8:-5] == ONE_CHIP and len(set(raw[half - 8 : half])) == 1:
+        return raw  # (one of two chips; the other one's part of the reset vector is not here)
     for low, high in ((raw[:half], raw[half:]), (raw[half:], raw[:half])):
         image = bytearray(len(raw))
         image[0::2], image[1::2] = low, high
@@ -2317,12 +2345,29 @@ def _unsupported_family(raw: bytes) -> str:
     if (  # (IBM 5160, Sanyo SPC-400D, Ericsson Portable, Corona PPC-400, Amstrad PC1640)
         len(raw) <= 0x10000
         and raw[-16:-15] == b"\xea"
-        and raw[-2] in (0xFB, 0xFE, 0xFF)  # the model byte of the PC and the XT
+        # the model byte of the PC, the XT and (Epson Equity Ie) the PS/2 Model 30 with its 8086
+        and raw[-2] in (0xFA, 0xFB, 0xFE, 0xFF)
         and not re.search(rb"(?i)setup", raw)
     ):
         return (
             "an XT-class BIOS (its model byte says PC or XT), which has no setup program "
             "at all: those machines are configured with DIP switches or a diskette"
+        )
+    calls = re.findall(rb"(?i)(run |)set-?up( by diag|)", raw)
+    if (  # (Copam PC-501, Olivetti M28, Mitsubishi 1.57F: AT-class, 1985-87)
+        len(raw) <= 0x10000
+        and raw[-16:-15] == b"\xea"
+        and calls
+        and all(before or after for before, after in calls)
+    ):
+        return (
+            "an early AT-class BIOS with no setup program in the ROM: POST only asks to run "
+            "SETUP, which was a program on a diskette"
+        )
+    if len(raw) <= 0x10000 and raw[-8:-5] == ONE_CHIP:
+        return (  # (AM27C256 "U12")
+            "one of the two chips of a board with a 16-bit ROM: this file has only every second "
+            "byte of the BIOS. Attach a ZIP archive with the dumps of both chips"
         )
     if len(raw) <= 0x2000 and raw[-16:-15] == b"\xea":  # (Laser Turbo XT, Central Point 1987)
         return (
