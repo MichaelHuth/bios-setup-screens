@@ -93,6 +93,7 @@ from unicorn.x86_const import (
     UC_X86_REG_EDI,
 )
 
+import ich_usb
 import megaplex
 import necserver
 import rdram
@@ -193,7 +194,7 @@ EMULATED = (
     "chipsets with a VT82C586/596/686 or VT8231/8233/8235/8237 south bridge, loosely)"
 )
 # hosts whose PAM registers are at 90h-96h (865/875 and later) instead of 59h-5Fh
-PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578, 0x2778}
+PAM_AT_90 = {0x1A30, 0x2560, 0x2570, 0x2578, 0x2770, 0x2778, 0x29A0}
 # hosts with DRAM row boundaries at 60h-67h (row 0 at 60h) that AMI sizes row by row from
 # address 0: 430FX, HX, VX, TX (4 MB units), 440FX, 440BX (8 MB units) -> the units' shift
 ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0x7190: 23}
@@ -202,7 +203,7 @@ ROW_SIZED_HOSTS = {0x122D: 22, 0x1237: 23, 0x1250: 22, 0x7030: 22, 0x7100: 22, 0
 PAM_CACHE_HOSTS = {0x0483, 0x04A3, 0x122D, 0x1250, 0x7030, 0x7100}
 # boards whose BIOS only shows anything once it has found a VGA card on the PCI bus (and run
 # its expansion ROM): a plain one is put on bus 0 (QEMU's standard VGA IDs)
-VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578, 0x2778}
+VGA_CARD_HOSTS = {0x1130, 0x1A30, 0x2530, 0x2560, 0x2570, 0x2578, 0x2770, 0x2778, 0x29A0}
 VGA_CARD = (2, 0, 0x1234, 0x1111)
 DDR_HOSTS = {0x2560, 0x2570, 0x2578}
 # read-only strap bits: device ID -> {register: (mask, value)} (845G/GE/PE: DRC bits 1-0 tell
@@ -230,6 +231,8 @@ STRAPS = {
 # SMM, which is how POST copies the SMM handler there): host ID -> register
 SMRAM_REGS = {
     **dict.fromkeys((0x1A30, 0x2500, 0x2530, 0x2560, 0x2570, 0x2578, 0x3340, 0x3580), 0x9D),
+    0x2770: 0x9D,  # (945G)
+    0x29A0: 0x9D,  # (P965)
     0x2778: 0x9D,  # (3000)
     **dict.fromkeys((0x7180, 0x7190, 0x7192, 0x7120, 0x7122, 0x7124), 0x72),
 }
@@ -429,6 +432,12 @@ PCI_BARS = {
     0x2423: {0x20: _IO16},
     0x24D3: {0x20: _IO16},
     0x27DA: {0x20: 0xFFFFFFE1},  # (ICH7 SMBus: 32 ports)
+    **dict.fromkeys(ich_usb.UHCI, {0x20: 0xFFFFFFE1}),
+    ich_usb.EHCI: {0x10: 0xFFFFFC00},
+    # (ICH7 SATA in native mode)
+    0x27C0: dict.fromkeys((0x10, 0x18), 0xFFFFFFF9)
+    | dict.fromkeys((0x14, 0x1C), 0xFFFFFFFD)
+    | {0x20: _IO16},
     0x24DB: {0x20: _IO16},
     0x24C3: {0x20: _IO16},
     0x24CB: {0x20: _IO16},
@@ -1461,6 +1470,8 @@ GENERAL_REGS = (  # (as an instruction numbers them)
     UC_X86_REG_ESI,
     UC_X86_REG_EDI,
 )
+SVGA_WINDOW = 0x3F00  # (free in the emulator's video ROM)
+SVGA_MODE, SVGA_SIZE = 0x103, (800, 600)  # (not a VGA mode number: 7 bits)
 PLANAR_MODES = {0x0D: (320, 200), 0x0E: (640, 200), 0x10: (640, 350), 0x12: (640, 480)}
 
 
@@ -1505,8 +1516,32 @@ def _box_char(lines: list[int]) -> int | None:
     return BOX_CHARS.get((left, right, up, down))
 
 
+def _picture_screen(picture: Image.Image) -> Screen:
+    """The picture as a screen of 8 x 16 cells with the characters of the VGA's font found in
+    them; anything else (frames, icons) is only in the picture."""
+    glyphs = {FONTS[16][ch * 16 : ch * 16 + 16]: ch for ch in range(255, 0x1F, -1)}
+    screen = Screen(picture.width // 8, picture.height // 16)
+    screen.image = picture
+    pixels = picture.tobytes()
+    line = 3 * picture.width
+    for row in range(screen.rows):
+        for col in range(screen.cols):
+            start = 16 * row * line + 24 * col
+            cell = [pixels[at : at + 24] for at in range(start, start + 16 * line, line)]
+            back = cell[0][:3]
+            if all(part == back * 8 for part in cell):
+                continue
+            glyph = bytes(
+                sum(0x80 >> x for x in range(8) if part[3 * x : 3 * x + 3] != back) for part in cell
+            )
+            screen.put(col, row, glyphs.get(glyph, 0x20), 0x07)
+    return screen
+
+
 # processor names shown by BIOSes of these hosts (Intel pads the name in front)
-CPU_BRANDS = dict.fromkeys((0x2560, 0x2570, 0x2578, 0x2778), "Intel(R) Pentium(R) 4 CPU 3.00GHz")
+CPU_BRANDS = dict.fromkeys(
+    (0x2560, 0x2570, 0x2578, 0x2770, 0x2778, 0x29A0), "Intel(R) Pentium(R) 4 CPU 3.00GHz"
+)
 # boards that take only a Pentium 4 and look its signature up (CPUID 1): a Northwood, family F
 # model 2 stepping 7, brand index 9 (Fujitsu-Siemens D1326's Phoenix, 845: Unicorn's own
 # signature 306C4h is not in its table, and it searches the table again for good)
@@ -1552,6 +1587,9 @@ KBC_REPLIES = (0xFA, 0xAA)  # acknowledge, self-test passed
 DELIVER_STUB_AT = 0x4F0
 IDLE_LOOKS = 10  # looks at the empty key buffer before a paced key is pressed
 RDMSR_RATIO = bytes.fromhex("66B92A0000000F32")  # mov ecx,2Ah / rdmsr
+# an ICH's LPC registers that its battery keeps over a hard reset: GEN_PMCON_3 and the
+# processor clock straps in GEN_STS
+ICH_RTC_WELL = (0xA4, 0xD5)
 BOOT_SUM_HALT = re.compile(
     rb"\x66\x2E\x03\x44\xFC\xE2.\x75\xFE", re.S
 )  # add eax,cs:[si-4] / loop / jne $
@@ -1932,6 +1970,38 @@ time_limits_hit: contextvars.ContextVar[list | None] = contextvars.ContextVar(
 )
 
 
+class FirmwareHub:
+    """The command cycles of SST's 49LF004A (data sheet S71161; mapped below 4 GB): AAh to 5555h
+    and 55h to 2AAAh, then a command to 5555h. 90h shows its maker and type (F0h: the contents
+    again), A0h and a byte program one, 80h, the two cycles again and 30h or 50h erase a 4 KB
+    sector or a 64 KB block. Anything else it ignores."""
+
+    ID = b"\xbf\x60"
+
+    def __init__(self) -> None:
+        self.cycles = b""
+        self.hidden: tuple[int, bytes] | None = None  # what the ID covers
+
+    def write(self, uc: Uc, addr: int, value: int) -> None:
+        cycles, self.cycles = self.cycles, b""
+        if cycles.endswith(b"\xaa\x55\xa0"):
+            uc.mem_write(addr, bytes([uc.mem_read(addr, 1)[0] & value]))
+        elif cycles == b"\xaa\x55\x80\xaa\x55" and value in (0x30, 0x50):
+            size = 0x1000 if value == 0x30 else 0x10000
+            uc.mem_write(addr & -size, b"\xff" * size)
+        elif (addr & 0x7FFF, value) in ((0x5555, 0xAA), (0x2AAA, 0x55)):
+            self.cycles = cycles + bytes([value])
+        elif value in (0x80, 0xA0) and cycles == b"\xaa\x55":
+            self.cycles = cycles + bytes([value])
+        elif value == 0x90 and cycles == b"\xaa\x55" and self.hidden is None:
+            start = addr & ~0x7FFF
+            self.hidden = start, bytes(uc.mem_read(start, len(self.ID)))
+            uc.mem_write(start, self.ID)
+        elif value == 0xF0 and self.hidden is not None:
+            uc.mem_write(*self.hidden)
+            self.hidden = None
+
+
 class BiosEmulator:
     # (attributes first set to None or to an empty container in __init__)
     post_codes_seen: set[int]
@@ -2073,6 +2143,13 @@ class BiosEmulator:
         # the 32-byte block buffer (AUX_CTL, register 0Dh, bit 1: E32B) and the next byte's
         # place in it: read from the block data register, the pointer reset by reading control
         self.smbus_buffer, self.smbus_buffer_at = b"", 0
+        self.firmware_hub: FirmwareHub | None = None
+        self.tseg_guarded: range | None = None  # range(0): once the handler has moved there
+        self.usb: ich_usb.UsbHosts | None = None
+        self.ich_smi_status = False  # an ICH says in SMI_STS that software raised the SMI
+        self.on_post_step: Callable[[], None] | None = None  # called at each new POST code
+        self.kept_space = range(0)  # addresses above the RAM a driver has put something at
+        self.delay_84 = False  # port 84h (a spare DMA page register) is a delay port too: Dell
         self.delay_loops: dict[bytes, bool] = {}  # delay port writes' code: in a bare loop?
         self.ich_gpio = bytearray(b"\xff" * 0x40)  # the ICH GPIO registers (_ich_gpio_byte)
         # the levels of its input pins, or None: the block not modelled (MSI's 815 boards tell
@@ -2083,6 +2160,8 @@ class BiosEmulator:
         # VBE mode information for mode 101h (set by acer_setup): ed71d1 draws its logo through
         # the window segment it names without looking at the result, else over segment 0
         self.vbe_info = False
+        self.svga: bytearray | None = None  # the memory of a card with VESA mode 103h
+        self.svga_bank = 0
         # ICH power management I/O (PMBASE, LPC register 40h): registers read back, status
         # bits (e.g. TCO "intruder detected") are clear, the ACPI PM timer (+08h) runs
         self.pm_regs, self.pm_timer = bytearray(256), 0
@@ -2153,6 +2232,9 @@ class BiosEmulator:
         # CF9h resets done in place (the CPU only, memory and chipset kept) before one ends
         # the run: Acer's boot block resets once after setting a CMOS flag
         self.cf9_resets_in_place = 0
+        # the devices' configuration registers as after power-on, for a boot block that looks
+        # whether a hard reset cleared them (Dell's of 2001-03: a mark in the ICH's E6h)
+        self.power_on_pci: dict[tuple[int, int], bytes] | None = None
         self.event_wait_over = False  # (see _intr)
         self.kbc_mode = 0x01  # AMI keyboard controller mode (CAh/CBh): PS/2
         self.kbc_ram = bytearray(32)  # the 8042's internal RAM (byte 0: the command byte)
@@ -2222,6 +2304,9 @@ class BiosEmulator:
         # rtc_frozen: the clock (RTC seconds, timer ticks) stops, for a setup redrawing its
         # clock lines on every page
         self.rtc_frozen = False  # power-on: system flag 0
+        # register 0Dh, read-only: bit 7 says that the battery kept the CMOS. After a power loss
+        # it is clear and set by the first read (None: a byte of the CMOS like the others)
+        self.rtc_valid: int | None = None
         self.uc.mem_write(0x100000 - len(rom), rom)
         if len(rom) == 0x10000:  # many boards mirror a 64 KB BIOS at E0000 too
             self.uc.mem_write(0xE0000, rom)
@@ -3148,6 +3233,9 @@ class BiosEmulator:
             self._park("dram_hook")
 
     def _remove_retired_hooks(self) -> None:
+        if self.retired_hooks:
+            # (Unicorn 2.1.4 crashes in hook_del over translated code: Dell Dimension 8200)
+            _flush_tb(self.uc)
         for handle in self.retired_hooks:
             self.uc.hook_del(handle)
         self.retired_hooks, self.stale_irq0 = [], 0
@@ -3636,7 +3724,14 @@ class BiosEmulator:
             at = bytes(self.uc.mem_read(0xC0000, 0x8000)).find(letters) - 0x41 * 8
             if at >= 0:
                 return 0xC0000 + at + {8: 0, 14: 0x800, 16: 0x1600}[height]
+        if self.svga is not None:  # (the Dimension 5000 puts the card's ROM at C8000)
+            return FONT_ADDRS[height] - 0xC0000 + self._video_rom_at()
         return FONT_ADDRS[height]
+
+    def _video_rom_at(self) -> int:
+        """Where the plain VGA card's ROM is, which INT 10h points into."""
+        segment = int.from_bytes(self.uc.mem_read(0x10 * 4 + 2, 2), "little")
+        return segment << 4 if 0xC000 <= segment < 0xE000 else 0xC0000
 
     def hooking_video_rom(self) -> None:
         """The video ROM that points INT 10h into itself, also behind the shadow RAM: some POSTs
@@ -3833,6 +3928,10 @@ class BiosEmulator:
             if size == 1 and addr >= 0xFFFE0000:
                 self._intel_flash_write(addr - 0xFFFE0000, value & 0xFF)
             return True
+        if self.firmware_hub is not None:
+            if size == 1:
+                self.firmware_hub.write(uc, addr, value & 0xFF)
+            return True
         data = (value & ((1 << 8 * size) - 1)).to_bytes(size, "little")
         if self.flash_program:
             self.flash_program = False
@@ -3997,6 +4096,14 @@ class BiosEmulator:
         self.kbc_command_byte &= ~0x04  # the 8042 too: a cold start for POST
         if self.dell_server and 0xF0 in self.board_chips:
             self.board_chips[0xF0].write(0xF0, 0)  # (see dell_server)
+        if self.power_on_pci is not None:
+            for slot, registers in self.power_on_pci.items():
+                kept = {r: self.pci_devices[slot][r] for r in ICH_RTC_WELL if slot == (31, 0)}
+                self.pci_devices[slot][:] = registers
+                for register, value in kept.items():  # (these the battery keeps)
+                    self.pci_devices[slot][register] = value
+            self.io_bases.clear()
+            self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
         if self.logic_chip:
             # and the 430HX's shadow registers: the boot block unpacks the BIOS again
             self._logic_chip_page(5)
@@ -4211,6 +4318,11 @@ class BiosEmulator:
                 self._shadow_change(lambda: self.pam.__setitem__(slice(0, 7), bytes(7)))
                 self._reset_control(0x04)
                 return
+        if cfg is not None and cfg[0:4] == b"\x86\x80\x37\x12" and reg == 0x93:
+            # the 440FX's turbo reset control register, as CF9h (PowerEdge 2100)
+            cfg[0x93] &= ~0x04
+            self._reset_control(value)
+            return
         samurai = cfg is not None and cfg[0:4] == b"\x42\x10\x00\x30"
         if samurai and cfg is not None and reg == 0xCC:  # (its reset control register; POST
             cfg[0xCC] &= ~0x04  # sets bit 1, then bit 2, and waits in "jmp $")
@@ -4990,6 +5102,8 @@ class BiosEmulator:
             # DIMMs with fewer address lines than the row is set for are: AMI finds its size so
             uc.mem_write(addr, bytes(uc.mem_read(addr % self.ram_top, size)))
             return
+        if addr in self.kept_space:
+            return
         if 0xFFB00000 <= addr < 0xFFC00000 and addr & 0xFFFF == 2:
             # a firmware hub's block lock registers (Intel 82802, at +2 in each 64 KB block
             # of its register space) keep what is written: AMI Hi-Flex on the 810 (MSI
@@ -5061,8 +5175,9 @@ class BiosEmulator:
             self.smm = True
             self._smi()
             return
-        # (the wait comes after the SMI)
-        if not (self.smi_flag_wait or self.dell_server or DELL_MARK in self.acc_rom):
+        # (the wait comes after the SMI; dell_nvram: a Dell without the mark, GX240)
+        dell = self.dell_server or self.dell_nvram or DELL_MARK in self.acc_rom
+        if not (self.smi_flag_wait or dell):
             return
         if DELL_SMI_WAIT.search(bytes(uc.mem_read(0, 0x100000))):
             self.smi_ack_pending = self.flush_pending = True
@@ -5092,7 +5207,26 @@ class BiosEmulator:
             self.pm_regs[0x28] |= 0x40
         elif self._piix4_pm():
             self.pm_regs[0x18] |= 0x20  # GLBSTS, APM_STS
+        elif self.ich_smi_status:
+            self.pm_regs[0x34] |= 0x20  # SMI_STS, APM_STS
+            if self.smm_outside is not None:  # (Dell's handler writes 0 there, then clears it)
+                return
         self._smi()
+
+    def _guard_tseg(self, closed: bool) -> None:
+        """The top of the RAM as the SMM handler's own (TSEG; the 945G's ESMRAMC, 0:0.0 9Eh):
+        outside SMM writes do not reach it. (POST clears all of the RAM.)"""
+        if self.tseg_guarded is None or self.smbase < 0x100000:
+            return
+        if self.smbase not in self.tseg_guarded:  # (DXP061 moves its handler there later)
+            size = 1 << 20
+            if self.tseg_guarded:
+                self.uc.mem_protect(self.tseg_guarded[0], size, UC_PROT_ALL)
+            self.tseg_guarded = range(self.smbase, self.smbase + size)
+            hook = UC_HOOK_MEM_WRITE_PROT
+            self.uc.hook_add(hook, lambda *_: True, None, self.smbase, self.smbase + size - 1)
+        area = self.tseg_guarded
+        self.uc.mem_protect(area[0], len(area), UC_PROT_READ if closed else UC_PROT_ALL)
 
     def _smm_switch(self) -> None:
         """Into SMM after an SMI: the state saved at SMBASE + FE00h and up, then real mode at
@@ -5100,6 +5234,7 @@ class BiosEmulator:
         SMBASE the handler left in that area. (Unicorn's own copy of the state keeps what the
         area has no documented place for, as the segments' bases.)"""
         uc = self.uc
+        self._guard_tseg(self.smm_outside is not None)
         if self.smm_outside is None:
             self.smi_pending = False
             if self._code_address() != self.smi_from:
@@ -5868,6 +6003,8 @@ class BiosEmulator:
             info += struct.pack("<HHBBBBBBBB", 640, 480, 8, 16, 1, 8, 1, 4, 0, 1)
             uc.mem_write((r(UC_X86_REG_ES) << 4) + r(UC_X86_REG_DI), info.ljust(256, bytes(1)))
             uc.reg_write(UC_X86_REG_AX, 0x004F)
+        elif ah == 0x4F and self.svga is not None:
+            self._svga(r(UC_X86_REG_AL))
         elif r(UC_X86_REG_AX) in (0x4F02, 0x4F05) and self.vbe_info:  # its mode, its bank: done
             uc.reg_write(UC_X86_REG_AX, 0x004F)  # (r105 draws its logo over segment 0 otherwise)
         elif ah == 0x10:
@@ -5881,6 +6018,51 @@ class BiosEmulator:
         elif ah == 0x1A:
             uc.reg_write(UC_X86_REG_AL, 0x1A)
             uc.reg_write(UC_X86_REG_BX, 0x0008)  # VGA color
+
+    def _svga(self, function: int) -> None:
+        """VESA's BIOS extensions for the one mode a Dell's setup draws in: 103h, 800 x 600 in 256
+        colors through the window at A0000, in banks of 64 KB."""
+        r, uc, svga = self.uc.reg_read, self.uc, self.svga
+        assert svga is not None
+        done = 0x004F
+        if function == 0x02 and r(UC_X86_REG_BX) & 0x1FF == 0x103:
+            svga[:] = bytes(len(svga))
+            self.svga_bank, self.video_mode = 0, SVGA_MODE
+            uc.mem_write(0xA0000, bytes(0x10000))
+            self._patch_msr_reads()  # (the setup, just unpacked, reads the bus clock)
+        elif function == 0x01 and r(UC_X86_REG_CX) & 0x1FF == 0x103:
+            width, height = SVGA_SIZE
+            # (the bank function to call directly: mov ax,4F05h / int 10h / retf)
+            rom = self._video_rom_at()
+            window = rom << 12 | SVGA_WINDOW
+            uc.mem_write(rom + SVGA_WINDOW, bytes.fromhex("B8054FCD10CB"))
+            info = struct.pack("<HBBHHHHIH", 0x1B, 7, 0, 64, 64, 0xA000, 0, window, width)
+            info += struct.pack("<HHBBBBBBBB", width, height, 8, 16, 1, 8, 1, 4, 0, 1)
+            uc.mem_write((r(UC_X86_REG_ES) << 4) + r(UC_X86_REG_DI), info.ljust(256, bytes(1)))
+        elif function == 0x03:
+            uc.reg_write(UC_X86_REG_BX, 0x103 if self.video_mode == SVGA_MODE else self.video_mode)
+        elif function == 0x05 and r(UC_X86_REG_BH) == 0:
+            self._keep_bank()
+            self.svga_bank = r(UC_X86_REG_DX) & 7
+            start = self.svga_bank << 16
+            uc.mem_write(0xA0000, bytes(svga[start : start + 0x10000]))
+        else:
+            done = 0x014F
+        uc.reg_write(UC_X86_REG_AX, done)
+
+    def _keep_bank(self) -> None:
+        assert self.svga is not None
+        start = self.svga_bank << 16
+        self.svga[start : start + 0x10000] = self.uc.mem_read(0xA0000, 0x10000)
+
+    def picture(self) -> Image.Image | None:
+        """What an 800 x 600 setup has drawn; None in any other mode."""
+        if self.svga is None or self.video_mode != SVGA_MODE:
+            return None
+        self._keep_bank()
+        image = Image.frombytes("P", SVGA_SIZE, bytes(self.svga[: SVGA_SIZE[0] * SVGA_SIZE[1]]))
+        image.putpalette([v * 255 // 63 for color in self.dac for v in color])
+        return image.convert("RGB")
 
     def _int10_font(self, al: int) -> None:
         """INT 10h, AH = 11h: a program loads characters of its own (AL = 00h or 10h: CX of
@@ -6536,6 +6718,8 @@ class BiosEmulator:
             return self.sio_timer
         if port in self.board_chips:
             return self.board_chips[port].read(port)
+        if self.usb is not None and (found := self.usb.read(port, size)) is not None:
+            return found
         if self.fc_regs is not None and 0xFC20 <= port <= 0xFC2F and size == 1:
             return self.fc_regs.get(self._fc_register(port), 0)
         if self.bank_chip and port in (0x26, 0x27):
@@ -6785,6 +6969,9 @@ class BiosEmulator:
             if self.cmos_index == 0x00:  # the clock runs: seconds advance as they are read
                 return self._rtc_seconds()
             index = self.cmos_index & 0x7F
+            if index == 0x0D and self.rtc_valid is not None:
+                valid, self.rtc_valid = self.rtc_valid, 0x80
+                return valid
             if index >= 0x0E:  # (no clock register: only a program changes it)
                 if index != self.cmos_polled:
                     self.cmos_polled, self.cmos_polls = index, 0
@@ -7364,8 +7551,9 @@ class BiosEmulator:
         """A loop of nothing but a delay port write (out to it, jmp $+2s, loop back: Gigabyte
         GA-6VXD7's AMI waits 4096 of them, again and again) ends after this pass: CX = 1.
         The same for "rep outsb" there (NEC Ready 325's delay of 10 to 94 bytes: 4 million
-        writes in a POST), with SI where it would end."""
-        if uc.reg_read(UC_X86_REG_CR0) & 1:
+        writes in a POST), with SI where it would end. In protected mode only a Dell's (the SMI
+        handler of the Dimension 5000)."""
+        if uc.reg_read(UC_X86_REG_CR0) & 1 and not self.delay_84:
             return
         code = bytes(uc.mem_read(self._code_address(), 12))
         if code[:2] == b"\xf3\x6e":
@@ -7438,6 +7626,8 @@ class BiosEmulator:
                 if port + i in self.board_chips:
                     self.board_chips[port + i].write(port + i, value >> 8 * i & 0xFF)
             return
+        if self.usb is not None and self.usb.write(port, size, value):
+            return
         if self.hp_port and size == 1 and port - self.hp_port in (0, 1):
             if port == self.hp_port:
                 self.hp_index = value & 0xFF
@@ -7460,6 +7650,8 @@ class BiosEmulator:
         if port in DELAY_PORTS:  # (nothing there: delays, millions in a row)
             self._end_delay_loop(uc)
             return
+        if port == 0x84 and self.delay_84:
+            self._end_delay_loop(uc)
         if self.flash_half and port == 0x94:
             self._flash_half(value & 0xFF)
         elif self.logic_chip and port == 0xF0 and value & 0xFF == 0x31:
@@ -7547,6 +7739,8 @@ class BiosEmulator:
             self.post_codes_seen.add(value & 0xFF)  # a new POST step: modules may be unpacked
             if self.msr_patches:
                 self._patch_msr_reads()
+            if self.on_post_step is not None:
+                self.on_post_step()
             if value & 0xFF == 0xD6 and self.rom_sum_check:
                 self._pass_rom_sum()
             if self.phoenix_rom:
@@ -8916,6 +9110,8 @@ class BiosEmulator:
     def screen(self) -> Screen:
         if self.video_mode in PLANAR_MODES:
             return self._graphics_screen()
+        if (picture := self.picture()) is not None:
+            return _picture_screen(picture)
         raw = self.uc.mem_read(self._page_start(), COLS * ROWS * 2)
         if self.video_mode == 7 and not _has_text(raw):
             # (mode 7, monochrome: its page at B0000h - Gateway's AMIBIOS 6 on the 430TX,

@@ -93,7 +93,9 @@ Run in the emulator (POST, then the setup):
 - **Compaq's and HP's** Computer Setup (F10) of business PCs and Presarios (about 1998-2015;
   the program is run without POST), Compaq's portables with SETUP in the ROM (1991-92) and a
   server's small ROM Based Setup Utility (1998).
-- **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, about 2003-04).
+- **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, Precision, PowerEdge, about
+  1996-2008; the graphical one of the Dimension 5000 and XPS as well), the Dimension XPS P60's
+  and the PowerEdge 2100's.
 - **IBM's** own BIOSes with IBM SurePath Setup (PC 300, PC 365, IntelliStation, NetVista
   A21i, 1996-2002; Aptiva 2144/2168, 1995-98; Apricot Trent), with its first version
   (PS/ValuePoint, PS/1, 1993-95) and with its Configuration Utility (PS/1, Aptiva,

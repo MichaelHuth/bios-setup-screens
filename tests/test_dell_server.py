@@ -12,6 +12,8 @@ from minirom import HALT, rom
 from textscreen import Screen
 from unicorn import x86_const
 
+HOST_3000 = next(mark for mark, board in dell_3000.BOARDS.items() if board.host == 0x2778)
+
 
 def server_rom(code: bytes = dell_server.GRAND_CHAMPION_CODE) -> bytes:
     image = bytearray(rom(HALT))
@@ -89,16 +91,16 @@ def test_the_cnb20he_takes_a_pair_of_registered_dimms() -> None:
 
 
 def test_a_poweredge_860_is_known_by_its_memory_controller() -> None:
-    emu = server(dell_3000.HOST_CODE)
+    emu = server(HOST_3000)
     assert emu.pci_devices[(0, 0)][2:4] == b"\x78\x27"
-    assert dell_setup.is_dell_phoenix(server_rom(dell_3000.HOST_CODE))
+    assert dell_setup.is_dell_phoenix(server_rom(HOST_3000))
     assert dell_server.ram_mb(emu.pci_devices) == 256 and dell_server.ram_mb(None) == 64
-    assert dell_server.devices(rom(dell_3000.HOST_CODE + HALT)) is None  # (no PowerEdge)
+    assert dell_server.devices(rom(HOST_3000 + HALT)) is None  # (no PowerEdge)
     assert 0xF0 not in emu.board_chips  # (the ServerWorks boards' latch)
 
 
 def test_the_860s_straps_and_silent_management_controller() -> None:
-    emu = server(dell_3000.HOST_CODE)
+    emu = server(HOST_3000)
     ports = {port: emu._in(emu.uc, port, 1, None) for port in (0x8B8, 0x88F, 0xCA4, 0xCAC)}
     assert ports[0x8B8] & 0xC0 == 0 and ports[0x88F] & 0x40
     assert not ports[0xCA4] & 0x03 and not ports[0xCAC] & 0x03
@@ -106,7 +108,7 @@ def test_the_860s_straps_and_silent_management_controller() -> None:
 
 
 def test_the_860s_smbus_sits_where_its_bar_puts_it() -> None:
-    emu = server(dell_3000.HOST_CODE)
+    emu = server(HOST_3000)
     emu._out(emu.uc, 0xCF8, 4, 0x80000000 | 31 << 11 | 3 << 8 | 0x20, None)
     emu._out(emu.uc, 0xCFC, 4, 0xFFFFFFFF, None)
     assert emu._in(emu.uc, 0xCFC, 4, None) == 0xFFFFFFE1  # (32 ports)
@@ -116,19 +118,19 @@ def test_the_860s_smbus_sits_where_its_bar_puts_it() -> None:
 
 def test_the_3000s_memory_controller_answers_the_boot_block() -> None:
     code = b"\x31\xc0\x8e\xd8"  # xor ax,ax ; mov ds,ax
-    out = 0x500
+    out, mch = 0x500, dell_3000.BOARDS[HOST_3000].mch
     for at, value, back in (
         (dell_3000.CLOCK_START, 0x07, dell_3000.CLOCK_START),
         (dell_3000.STROBE_DELAYS[0], 0x10, dell_3000.STROBE_RESULT),
         (dell_3000.STROBE_DELAYS[1], 0xF0, dell_3000.STROBE_RESULT),
     ):
-        code += b"\x66\xbf" + at.to_bytes(4, "little") + b"\x67\xc6\x07" + bytes([value])
-        code += b"\x66\xbf" + back.to_bytes(4, "little") + b"\x67\x8a\x07"  # mov al,[edi]
+        code += b"\x66\xbf" + (mch + at).to_bytes(4, "little") + b"\x67\xc6\x07" + bytes([value])
+        code += b"\x66\xbf" + (mch + back).to_bytes(4, "little") + b"\x67\x8a\x07"  # mov al,[edi]
         code += b"\xa2" + out.to_bytes(2, "little")  # mov [out],al
         out += 1
     image = bytearray(rom(code + HALT))
     image[0x100 : 0x100 + len(dell_server.MARK)] = dell_server.MARK
-    image[0x140 : 0x140 + len(dell_3000.HOST_CODE)] = dell_3000.HOST_CODE
+    image[0x140 : 0x140 + len(HOST_3000)] = HOST_3000
     devices = dell_server.devices(bytes(image))
     emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64, devices=devices)
     dell_server.fit(emu)
@@ -141,7 +143,7 @@ def test_the_860s_processor_and_its_clock() -> None:
     code += b"\x31\xc0\x8e\xd8\x66\x89\x1e\x00\x05"  # xor ax,ax ; mov ds,ax ; mov [500h],ebx
     image = bytearray(rom(code + HALT))
     image[0x100 : 0x100 + len(dell_server.MARK)] = dell_server.MARK
-    image[0x140 : 0x140 + len(dell_3000.HOST_CODE)] = dell_3000.HOST_CODE
+    image[0x140 : 0x140 + len(HOST_3000)] = HOST_3000
     devices = dell_server.devices(bytes(image))
     emu = bios_emu.BiosEmulator(bytes(image), ram_mb=64, devices=devices)
     dell_server.fit(emu)

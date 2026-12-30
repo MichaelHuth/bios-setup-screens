@@ -29,6 +29,7 @@ from collections.abc import Callable
 
 import ami_setup
 import bios_emu
+import dell_2100
 import phoenix
 from textscreen import Screen
 
@@ -407,8 +408,8 @@ def _box_entries(text: str) -> list[str]:
 
 def _setup_heading(text: str) -> bool:
     """The setup's screen: its title, or the help column of a setup without one (a
-    PhoenixBIOS 4.05 with only Main, Advanced and Exit, PR11)."""
-    return "PhoenixBIOS Setup" in text or "Item Specific Help" in text
+    PhoenixBIOS 4.05 with only Main, Advanced and Exit, PR11; Dell's has a hyphen in it)."""
+    return "PhoenixBIOS Setup" in text or re.search("Item[ -]Specific Help", text) is not None
 
 
 TEXT_POST_SECONDS = 240  # (ALR 9200's POST takes 50 s alone, more on a busy PC)
@@ -444,7 +445,11 @@ class PhoenixTextSetup(PhoenixSetup):
 
     @staticmethod
     def _emulator(rom: bytes, protect_e000: bool) -> bios_emu.BiosEmulator:
-        emu = bios_emu.BiosEmulator(rom, cmos=ami_setup.bad_cmos(), max_instructions=300_000_000)
+        cmos = ami_setup.bad_cmos()
+        if dell_2100.is_poweredge_2100(rom):
+            emu = dell_2100.emulator(rom, cmos)
+        else:
+            emu = bios_emu.BiosEmulator(rom, cmos=cmos, max_instructions=300_000_000)
         emu.protect_e000 = protect_e000
         emu._protect()
         emu.max_seconds = TEXT_POST_SECONDS

@@ -54,6 +54,7 @@ import award_medallion_setup
 import award_menubar_setup
 import award_setup
 import bios_emu
+import dell_2100
 import dell_setup
 import dtk_setup
 import intelbio
@@ -1695,6 +1696,8 @@ def _dell_lzexe_image(raw: bytes) -> bytes | None:
     for m in re.finditer(rb"\xea\x5b\xe0\x00\xf0\d\d/\d\d/\d\d", data):
         image = data[m.start() + 16 - 0x20000 : m.start() + 16]
         if len(image) == 0x20000 and not sum(image) & 0xFF:
+            if dell_2100.COPY_TO_RAM in image and m.start() + 16 >= 0x60000:
+                return dell_2100.whole_flash(data, m.start() + 16)
             return image
     return None
 
@@ -2084,6 +2087,8 @@ def _setup_screens(
                 return _ncr_screens(path, raw, pages)
             if dell_setup.is_dell_phoenix(raw):  # Dell's Phoenix 1.10 of about 2003-04
                 return _dell_screens(path, raw, pages)
+            if dell_setup.is_dell_p60(raw):  # Dell's setup in the AMIBIOS of 1993
+                return _dell_p60_screens(path, raw, pages)
             if dell_setup.is_dell_paged(raw):  # the same BIOS of about 1997
                 return _dell_paged_screens(path, raw, pages)
             if novell_setup.is_novell(raw):  # the ATterminal's ROM SETUP (1987-88)
@@ -2360,13 +2365,8 @@ def _unsupported_family(raw: bytes) -> str:
             f'"Auto Setup" and copies it from the other half of the flash chip, and this '
             f"file of {len(raw) // 1024} KB holds only the half with POST"
         )
-    if b"Dell System" in raw and len(raw) in (0x70000, 0x1F0000):  # (Dimension 4550,
-        # Precision 350/T5500, OptiPlex 780: DELLXBIOS, PLUS)
-        return (
-            f"a Dell BIOS without its boot block ({len(raw) // 1024} KB, the part its update "
-            "writes: the flash chip's top 64 KB, which starts the machine, stays on the "
-            "board and is not in this file, so the BIOS cannot be run here)"
-        )
+    if dell_setup.system_name(raw) and len(raw) in (0x70000, 0x1F0000):
+        return dell_setup.packed_setup(raw)
     if (  # (PS/2 Model 70 and 55SX: model byte F8h, Micro Channel)
         raw[-16:-15] == b"\xea"
         and raw[-2] == 0xF8
@@ -3319,14 +3319,33 @@ def _dell_paged_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _dell_p60_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellP60Setup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "AMIBIOS of the Dell Dimension XPS P60 (1993) with Dell's own text-mode System Setup in "
+        "pages, captured by running the whole ROM in an x86 emulator (F1 at POST's error; "
+        "Alt-P for the next page)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, "
+        "memory and drives are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
 def _dell_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
+    if any(screen.image is not None for _, screen, _ in screens):  # (Dimension 5000, XPS)
+        kind, way = "graphical", "each group of the tree opened with + and each entry selected"
+    else:
+        kind, way = "text-mode", "the list scrolled with Down, each <ENTER> entry opened"
     result["bios"] = (
-        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's own text-mode System "
+        f"Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's own {kind} System "
         "Setup), captured by running the whole image in an x86 emulator (POST with "
         "its CPU resets, the SMI it sends to itself left out; F2 during POST starts "
-        "setup; the list scrolled with Down, each <ENTER> entry opened)"
+        f"setup; {way})"
     )
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: "

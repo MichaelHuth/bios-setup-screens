@@ -2,7 +2,7 @@
 Dell's PowerEdge servers of about 2000-04 with ServerWorks chipsets (PowerEdge 2500, 1600SC), as
 far as their Phoenix "ROM BIOS PLUS" uses the board: a latch, the south bridge's power management
 registers, the Super I/O's and the memory. The setup itself is that of the OptiPlex (dell_setup).
-The PowerEdge 840/860 (Intel 3000) is in dell_3000.
+The PowerEdge 840/860 (Intel 3000), the Dimension 5000 (945G) and the XPS (P965) are in dell_3000.
 """
 
 from __future__ import annotations
@@ -39,14 +39,14 @@ def _cnb20he_devices() -> dict[tuple[int, int], bytearray]:
 
 def devices(rom: bytes) -> dict[tuple[int, int], bytearray] | None:
     """The chipset of a PowerEdge BIOS, None if the ROM is not one or its chipset not known."""
+    if (board := dell_3000.board_of(rom)) is not None:
+        return dell_3000.devices(board)
     if MARK not in rom:
         return None
     if CNB20HE_CODE in rom:
         return _cnb20he_devices()
     if GRAND_CHAMPION_CODE in rom:
         return bios_emu.grand_champion_devices()
-    if MARK in rom and dell_3000.HOST_CODE in rom:
-        return dell_3000.devices()
     return None
 
 
@@ -56,7 +56,8 @@ def ram_mb(server: dict[tuple[int, int], bytearray] | None) -> int:
 
 
 def _is_3000(server: dict[tuple[int, int], bytearray] | None) -> bool:
-    return server is not None and server[(0, 0)][2:4] == dell_3000.HOST.to_bytes(2, "little")
+    hosts = [board.host.to_bytes(2, "little") for board in dell_3000.BOARDS.values()]
+    return server is not None and server[(0, 0)][2:4] in hosts
 
 
 class ServerChips:

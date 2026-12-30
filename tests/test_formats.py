@@ -949,12 +949,13 @@ def test_an_ibm_surepath_bios_is_named() -> None:
     assert "IBM PC Company BIOS" in screen_tools._unsupported_family(bytes(raw))
 
 
-def test_a_dell_image_short_of_its_boot_block_is_named_as_one() -> None:
+def test_a_dell_image_whose_board_is_not_known_names_the_machine() -> None:
     raw = bytearray(0x70000)  # 448 KB of a 512 KB chip
-    raw[0x1000:0x100B] = b"Dell System"
-    assert "without its boot block (448 KB" in screen_tools._unsupported_family(bytes(raw))
+    raw[0x1000:0x1011] = b"Dell System 9999\0"
+    message = screen_tools._unsupported_family(bytes(raw))
+    assert '"Dell System 9999"' in message and "memory controller" in message
     raw += bytes(0x10000)  # (the whole chip: not this case)
-    assert "boot block" not in screen_tools._unsupported_family(bytes(raw))
+    assert "memory controller" not in screen_tools._unsupported_family(bytes(raw))
 
 
 def test_winbios_entry_is_the_longest_run_of_calls_before_the_setup_loader() -> None:
