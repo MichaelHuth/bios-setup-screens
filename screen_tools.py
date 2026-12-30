@@ -33,6 +33,7 @@ import ami
 import ami7_setup
 import asrock_gui
 import asus_gui
+import ast_setup
 import evga_gui
 import gigabyte_gui
 import msi_gui
@@ -47,6 +48,7 @@ import hfjump_setup
 import ami_setup
 import award6_setup
 import award_emu_setup
+import award_ext_setup
 import award_post
 import award_medallion_setup
 import award_menubar_setup
@@ -999,6 +1001,15 @@ def _intel_split(parts: list[bytes]) -> bytes | None:
         # in the parts' headers say
         end = 1 << (len(low) + len(blocks[top]) - 1).bit_length()
         layouts.append(low + blocks[top].rjust(end - len(low), b"\xff"))
+    if len(blocks) % 2 == 0 and top == len(blocks) - 2 and len(low) == top * 0x10000:
+        # a flash whose address line A16 is inverted (its small blocks are at the bottom), in
+        # its own order, so each pair of 64 KB blocks changed over (Intel's P15 of 1998)
+        image = b"".join(blocks[n ^ 1].ljust(0x10000, b"\xff") for n in sorted(blocks))
+        try:
+            if not any("error" in m for m in phoenix.extract(image)[1]):
+                return image
+        except (ValueError, IndexError, struct.error):
+            pass
     best, found = None, -1
     for image in layouts:
         size = 1 << (len(image) - 1).bit_length()
@@ -1426,6 +1437,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
         return _paired_halves(data)
     if program and (plain := _xored_zip(raw)) is not None:
         return _unzipped(plain, nested=nested)
+    if program and (bio_part := intelbio.embedded(raw)) is not None:
+        return intelbio.image(bio_part)
     if program and (image := _dell_lzexe_image(raw)) is not None:
         return image
     if program and (image := _biofile_image(raw)) is not None:
@@ -1597,6 +1610,8 @@ def _fat_files(img: bytes) -> dict[str, bytes]:
 def _from_disk(img: bytes) -> bytes | None:
     """The flash image on a BIOS update diskette (an image of it, .IMA/.IMG): the largest file
     of a flash chip's size, else what an archive or program on it holds."""
+    if (image := ast_setup.flash_image(img[_floppy_header(len(img)) or 0 :])) is not None:
+        return image
     try:
         files = _fat_files(img[_floppy_header(len(img)) or 0 :])
     except (ValueError, struct.error):
@@ -2055,6 +2070,8 @@ def _setup_screens(
                 ) from award_error
             if award_emu_setup.is_early_award(raw):  # Award before the screen scripts
                 return _award_emu_screens(path, raw, pages)
+            if ast_setup.is_ast(raw):  # AST's own BIOS of 1997-98 (Bravo MS and LC)
+                return _ast_screens(path, raw, pages)
             if dtk_setup.is_dtk(raw):  # DTK's own BIOS
                 return _dtk_screens(path, raw, pages)
             if mylex_setup.is_mylex(raw):  # Mylex's own BIOS (MVI486, 1993)
@@ -2116,6 +2133,14 @@ def _setup_screens(
                 return _phoenix_old_screens(path, raw, pages)
             uefi_failure = None
             if uefi_setup.is_uefi(raw):  # UEFI firmware: its HII forms, read statically
+                if intelbio.is_filtered(archive):  # (Intel, 2007: the image has the same
+                    # forms, but in the linker's order; the .ITK part in the menu bar's)
+                    part = intel_itk.itk_part(archive)
+                    if part is not None:
+                        try:
+                            return _itk_screens(path, part, pages)
+                        except ValueError:
+                            pass
                 try:
                     return _uefi_screens(path, raw, pages)
                 except ValueError as e:
@@ -2850,6 +2875,22 @@ def _intelexp_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _ast_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(ast_setup.AstSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "AST's own BIOS (Bravo MS and LC, 1997-98) with its System Setup, from the update "
+        "diskette's flash image, captured by running it in an x86 emulator (Ctrl-Alt-Esc at "
+        "POST's error pause, then each entry of the Main Menu)"
+    )
+    result["note"] = (
+        "Values are the defaults the setup loaded for the empty CMOS. The PC is emulated: "
+        "processor, memory, cache and drives are the emulator's, and the board is taken to have "
+        "audio and LAN. Images are attached."
+    )
+    return result
+
+
 def _acer_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(acer_setup.AcerSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -2861,7 +2902,7 @@ def _acer_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "main menu and its pages with PgDn)"
     )
     result["note"] = (
-        "Values are Acer's setup defaults. The PC is emulated: memory (16 MB), "
+        "Values are Acer's setup defaults. The PC is emulated: memory, "
         "drives and devices are what POST found in the emulator. "
         "Images are attached."
     )
@@ -3383,6 +3424,23 @@ def _award_emu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _award_ext_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    # (without the emulator's POST screen: its Energy Star logo is drawn with a font of its own)
+    screens = _cached_screens(rom, lambda: award_ext_setup.AwardExtSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Award 4.51PG with its menus in the extension module (awardext.rom), captured by "
+        "running the whole ROM in an x86 emulator (setup entered with DEL at POST's error "
+        "pause; LOAD SETUP DEFAULTS, then each entry of the main menu)"
+    )
+    result["note"] = (
+        "Values are the BIOS's own setup defaults, texts its English ones (F9 switches to the "
+        "others in the ROM). The PC is emulated: CPU, memory and drives are what POST found in "
+        "the emulator. Images are attached."
+    )
+    return result
+
+
 def _phoenix_old_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(phoenix_old_setup.PhoenixOld(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -3586,7 +3644,7 @@ def _uefi_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
-def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception) -> dict:
+def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception | None = None) -> dict:
     screens = _cached_screens(part, lambda: _with_post(intel_itk.ItkSetup(part)))
     result = _mr_screens(path, part, pages, screens)
     result["bios"] = (
@@ -3599,8 +3657,9 @@ def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception) -> 
         "Values are the defaults the forms name; values found only at run time (time, "
         "devices, versions) are left open. The title bar 'BIOS Setup Utility' is this "
         "reader's label (the part does not name the program), and the menu order is the "
-        "order the part stores them in. The image's own forms could not be reached: "
-        f"{why}. Images are attached."
+        "order the part stores them in. "
+        + (f"The image's own forms could not be reached: {why}. " if why else "")
+        + "Images are attached."
     )
     return result
 
@@ -3739,6 +3798,8 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
         try:
             award_setup.main_menu(data)
         except ValueError:
+            if award_ext_setup.has_menus(image):
+                return _award_ext_screens(path, image, pages)
             raise ValueError(  # pylint: disable=raise-missing-from
                 "this Award BIOS has the setup screen interpreter, but no menu tables in a "
                 "supported layout in this file. Award 6.00PG keeps its setup menus in a "

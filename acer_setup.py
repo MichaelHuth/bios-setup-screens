@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 
+import acer_server
 import ami_setup
 import bios_emu
 from textscreen import Screen
@@ -66,6 +67,9 @@ def is_acer(rom: bytes) -> bool:
             or b"A!00" in rom
             and b"A!F0" in rom
         )
+        # (or its boot block, all the texts packed: AOpen's M51SLG, r105)
+        or b"Acer Boot Block" in rom
+        and b"A!F0" in rom
     )
 
 
@@ -400,6 +404,7 @@ def chipset_devices(
     """The devices of the chipset POST set up in a run without them, if it is one of these."""
     known = ali_devices(written) or sis_devices(written) or via_devices(written)
     known = known or nx450_devices(written) or intel_devices(written)
+    known = known or acer_server.devices(written)
     return known or i820_devices(written, rom)
 
 
@@ -454,11 +459,12 @@ class AcerSetup:
         # (V35ND1S1's memory test runs in protected mode: about 1 G instructions, 40 s)
         # (V68X1D4 tries each RDRAM device of the 820's 64 MB module: rdram.TOTAL_MB)
         rdram = devices is not None and devices.get((0, 0), b"")[0:4] == b"\x86\x80\x00\x25"
+        server = acer_server.is_board(devices)
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=self.cmos,
             max_instructions=1_500_000_000,
-            ram_mb=64 if rdram else 16,
+            ram_mb=acer_server.RAM_MB if server else 64 if rdram else 16,
             host_id=host_id,
             devices=devices,
         )
@@ -471,6 +477,8 @@ class AcerSetup:
             emu.pm_regs[0x37] = 0x7F  # (a PIIX4's GPOREG after a reset: its pins high)
         if devices is not None and devices.get((0, 0), b"")[0:2] == b"\x39\x10":
             emu.sis_dimm()
+        if server:
+            acer_server.fit(emu, rom)
         if emu.nx450:  # GPI 3 low: a display in the front panel, told each POST code by SMBus
             emu.piix4_gpi |= 0x08
         if It8661.IN_ROM in rom:

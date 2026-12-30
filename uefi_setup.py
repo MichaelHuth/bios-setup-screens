@@ -30,6 +30,7 @@ import struct
 import uuid
 from collections.abc import Callable
 
+import intel_x86split
 import tiano
 from textscreen import Screen
 
@@ -172,7 +173,7 @@ def _walk_sections(
                             _lzma(payload)
                             if ctype == 2 and payload[:1] == b"]"
                             else (
-                                _lzma(payload[4:])
+                                intel_x86split.undone(payload[:4], _lzma(payload[4:]))
                                 if ctype == 2 and payload[4:5] == b"]"
                                 else tiano.decompress(payload) if ctype == 2 else b""
                             )

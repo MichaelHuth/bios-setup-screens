@@ -92,6 +92,8 @@ def lzss_decode(data: bytes) -> bytes:
 
 def _offset(address: int, size: int) -> int:
     """A module address as a file offset (the image is mapped at the top of memory)."""
+    if size > 0x100000 and size & (size - 1):  # (a whole image of 1.5 MB)
+        return (address + size) & 0xFFFFFFFF if address else 0
     return address & (size - 1) if not size & (size - 1) else address % size
 
 
@@ -305,7 +307,8 @@ def _chain(data: bytes, size: int, at: int, known: set[int]) -> list[dict]:
     """The modules from the header at at backwards, unpacked; stops at a module in known."""
     modules: list[dict] = []
     visited: set[int] = set()
-    while at and len(modules) < MAX_MODULES and at not in visited and at not in known:
+    # (0 ends the chain; an orphan may be at the image's first byte)
+    while (at or not visited) and len(modules) < MAX_MODULES and at not in visited | known:
         visited.add(at)
         if at + MODULE_HEADER.size > size:
             modules.append({"error": f"module pointer 0x{at:X} is outside the image"})
@@ -343,6 +346,12 @@ def _chain(data: bytes, size: int, at: int, known: set[int]) -> list[dict]:
 def _overlaps(span: tuple[int, int], spans: list[tuple[int, int]]) -> bool:
     start, end = span
     return any(a <= start < b or a < end <= b or start <= a < end for a, b in spans)
+
+
+# the header of a strings module in a flash block of its own, which Intel's update can write in
+# another language (4L3TT0X0.15A, 1998: STRFRGR.LNG, STRITSP.LNG): in place of the previous
+# module's address
+LANGUAGE = b"\xed\xac\xed\xac\x0011"
 
 
 def _orphans(data: bytes, size: int, found: list[dict]) -> list[dict]:
@@ -385,7 +394,10 @@ def extract(data: bytes) -> tuple[dict, list[dict]]:
     """Returns (image info, modules). Each module has offset, type, name, id, file_name,
     compression, size, load, packed, and either 'data' or 'error'."""
     size = len(data)
-    if size > 0x100000 and size & (size - 1):  # (data after the flash image: Supermicro X7DB8)
+    # an image of 1.5 MB, a jump at its reset vector (Lenovo ThinkCentre, 5CKT), or data
+    # after the flash image (Supermicro X7DB8)
+    whole = not size % 0x10000 and data[-16:-15] in (b"\xe9", b"\xea")
+    if size > 0x100000 and size & (size - 1) and not whole:
         size = 1 << (size.bit_length() - 1)
         data = data[:size]
     segment = find_segment(data)
@@ -417,5 +429,7 @@ def extract(data: bytes) -> tuple[dict, list[dict]]:
         return info, modules
     modules = _chain(data, size, last, set())
     if any("error" in m for m in modules) and not any(m.get("name") == "setup" for m in modules):
+        modules += _orphans(data, size, modules)
+    elif LANGUAGE in data and not any(m.get("name") == "strings" for m in modules):
         modules += _orphans(data, size, modules)
     return info, modules

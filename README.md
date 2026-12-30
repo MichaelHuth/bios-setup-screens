@@ -98,8 +98,8 @@ Run in the emulator (POST, then the setup):
   A21i, 1996-2002; Aptiva 2144/2168, 1995-98; Apricot Trent), with its first version
   (PS/ValuePoint, PS/1, 1993-95) and with its Configuration Utility (PS/1, Aptiva,
   PS/ValuePoint, 1993-94).
-- The vendors' own BIOSes of **Acer**, **Chips and Technologies** (SCAT), **DTK**, **Mylex**,
-  **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
+- The vendors' own BIOSes of **Acer**, **AST** (Bravo), **Chips and Technologies** (SCAT),
+  **DTK**, **Mylex**, **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
 - Simple one-screen setups offered at a POST error (AST, Philips, Schneider Euro XT, TriGem)
   and **Wang's** security options.
 - **Intel's workstation boards** with Intel's own firmware (OR840): the BIOS Configuration

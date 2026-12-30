@@ -238,7 +238,8 @@ SMRAM_REGS = {
 I810_HOSTS = (0x7120, 0x7122, 0x7124, 0x1130)
 PC133_HOSTS = (0x1A30,)  # SDRAM boards whose DIMMs must be PC133 (845)
 SELF_CLEARING = {
-    0x0017: {0x74: 0x0C, 0x93: 0x40},  # (ServerWorks GC-SL: DDR training engine; DRAM initialised)
+    # (ServerWorks GC-LE and GC-SL: DDR training engine; DRAM initialised)
+    **dict.fromkeys((0x0014, 0x0017), {0x74: 0x0C, 0x93: 0x40}),
     0x2560: {0x57: 0x02},
     0x7006: {0x5A: 0x80},
     0x0691: {0x5A: 0x80},
@@ -515,7 +516,7 @@ def _spd_ddr(mb: int) -> bytes:
     return bytes(spd)
 
 
-def _spd_registered(mb: int) -> bytes:
+def registered_ddr_spd(mb: int) -> bytes:
     """SPD EEPROM of a registered DDR266 DIMM with ECC (CL 2.5), as server boards take them."""
     spd = bytearray(_spd_ddr(mb))
     spd[6], spd[9], spd[10], spd[11] = 0x48, 0x75, 0x75, 0x02  # 72 bits, 7.5 ns, ECC
@@ -1030,7 +1031,7 @@ def registered_sdram_spd(mb: int) -> bytes:
 def _dimm_spd(host_id: int, ram_mb: int) -> bytes:
     """The SPD EEPROM of the DIMM that a board with this host takes."""
     if host_id == 0x0017:
-        return _spd_registered(ram_mb)
+        return registered_ddr_spd(ram_mb)
     if host_id in DDR_HOSTS:
         return _spd_ddr(ram_mb)
     return _spd(ram_mb, pc133=host_id in PC133_HOSTS)
@@ -2175,6 +2176,9 @@ class BiosEmulator:
         self.smi_from, self.smi_io = -1, 0  # (smi_io: see SMM_IO_STATE)
         self.smm_outside: tuple[Any, dict[int, int], bool] | None = None
         self.smi_ack_pending = False  # Dell's SMI waits to skip (DELL_SMI_WAIT)
+        # AST's Bravo MS (1998): its PIIX4 is device 1, and POST calls the SMM handler with the
+        # global release bit of PM1 control
+        self.release_smi = False
         # Dell's NVRAM through its SMM handler (set by dell_setup): B2h = 67h asks for the
         # next byte, which the handler puts in B3h; it reads 00h, an empty NVRAM (the
         # service tag, asset tag and their checksums)
@@ -2230,6 +2234,7 @@ class BiosEmulator:
         self.smi_flag_wait = SMI_FLAG_WAIT in hints + rom
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self._apic_smi, None, 0xFEE00300, 0xFEE00303)
         self.dell_server = DELL_SERVER in full_rom
+        self.csb5 = self.dell_server  # (its SMBus host's base in 0:0Fh.0 90h; or acer_server)
         # Time passes while a program polls the BIOS tick counter (0040:006C), as if the
         # timer interrupt were running, so "wait N ticks" delay loops come to an end
         self.tick_reads = 0
@@ -4161,7 +4166,7 @@ class BiosEmulator:
             if key == (1, 0) and self.sis630 and reg <= 0x75 < reg + size:
                 # a SiS 630's SMBus host: in the ACPI space, laid out as the 96x's
                 self.smbus_base = (cfg[0x75] << 8) + 0x80 if cfg[0x75] else None
-            if self.dell_server and key == (15, 0) and reg <= 0x91 and 0x90 < reg + size:
+            if self.csb5 and key == (15, 0) and reg <= 0x91 and 0x90 < reg + size:
                 # the CSB5's SMBus base
                 self.smbus_base = int.from_bytes(bytes(cfg[0x90:0x92]), "little") & 0xFFF0 or None
             smbus_bar = SMBUS_FUNCTIONS.get(key)
@@ -5863,6 +5868,8 @@ class BiosEmulator:
             info += struct.pack("<HHBBBBBBBB", 640, 480, 8, 16, 1, 8, 1, 4, 0, 1)
             uc.mem_write((r(UC_X86_REG_ES) << 4) + r(UC_X86_REG_DI), info.ljust(256, bytes(1)))
             uc.reg_write(UC_X86_REG_AX, 0x004F)
+        elif r(UC_X86_REG_AX) in (0x4F02, 0x4F05) and self.vbe_info:  # its mode, its bank: done
+            uc.reg_write(UC_X86_REG_AX, 0x004F)  # (r105 draws its logo over segment 0 otherwise)
         elif ah == 0x10:
             self._int10_palette(r(UC_X86_REG_AL))
         elif ah == 0x12 and r(UC_X86_REG_BL) == 0x30:  # scan lines for the next mode set
@@ -6096,7 +6103,7 @@ class BiosEmulator:
 
     def _piix4_function(self) -> bytearray | None:
         """A PIIX4's power management function: 7.3, on Acer's x5-r01b4 2.3."""
-        for at in ((7, 3), (2, 3)):
+        for at in ((7, 3), (2, 3)) if not self.release_smi else ((1, 3),):
             pm = self.pci_devices.get(at)
             if pm is not None and pm[0:4] == bytes((0x86, 0x80, 0x13, 0x71)):
                 return pm
@@ -7579,9 +7586,16 @@ class BiosEmulator:
                 self.pm_regs[0x40] |= 0x21  # SMICMD_STS, SMI_STS
                 self.smm, self.smi_io = True, port << 16 | size << 1 | 1
                 self._smi()
+            if self.release_smi and pm == 4 and value & 0x04:  # GBL_RLS
+                self.pm_regs[0x18] |= 0x01  # GLBSTS, BIOS_STS
+                self._smi()
             for i, b in enumerate(data):
                 if pm + i < len(self.pm_regs):
-                    if pm + i in (0x34, 0x35) and self._piix4_pm():
+                    if self.release_smi and 0x28 <= pm + i < 0x2C:  # GLBCTL (an ICH's GPE0_STS)
+                        self.pm_regs[pm + i] = b
+                    elif self.release_smi and pm + i in (0x0C, 0x0D):  # GPSTS
+                        self.pm_regs[pm + i] &= ~b & 0xFF
+                    elif pm + i in (0x34, 0x35) and self._piix4_pm():
                         # a PIIX4's output pins (GPOREG), kept over a reset: MSI MS-6119 sets
                         # the CPU ratio there, resets and reads it back
                         self.pm_regs[pm + i] = b
