@@ -4,6 +4,7 @@ readers of Whizpro's, Insyde's and HP's setup tables, on images made here of our
 from __future__ import annotations
 
 import struct
+import zlib
 
 import pytest
 
@@ -18,6 +19,7 @@ import rbsu_setup
 import schneider
 import screen_tools
 import surepath_setup
+import sxd
 import wang_setup
 import whizpro_setup
 from builders import lha_module
@@ -481,6 +483,81 @@ def test_a_surepath_windows_lines_and_the_selected_one() -> None:
     assert surepath_setup.opened(after, after) is None
 
 
+def early_image() -> bytes:
+    low = bytes(0x8000) + b"\x04\x00" + surepath_setup.EARLY_PROMPT + b" SurePath"
+    return low.ljust(0x10000, b"\1") + ibm_setup.VALUEPOINT.ljust(0x10000, b"\1")
+
+
+def aptiva_image(code: bytes = b"") -> bytes:
+    high = b"BG2US0M (C) COPYRIGHT IBM CORPORATION 1981, 1995 " + code
+    return b"\4".ljust(0x10000, b"\0") + high.ljust(0xFFF0, b"\0") + b"\xea\x54\0\0\xf0".ljust(16)
+
+
+def test_ibms_boards_of_1993_to_1998_and_their_chips() -> None:
+    assert surepath_setup.is_early(early_image()) and not surepath_setup.is_aptiva(early_image())
+    assert not surepath_setup.is_surepath(early_image()[0x10000:] + early_image()[:0x10000])
+    aptiva = aptiva_image()
+    assert surepath_setup.is_aptiva(aptiva) and not surepath_setup.is_early(aptiva)
+    assert not surepath_setup.is_surepath(aptiva[:-16] + bytes(16))
+    board = surepath_setup.early_board(aptiva)
+    assert isinstance(board.board_chips[0x3F0], ibm_setup.Fdc37c665) and board.protect_socket
+    board = surepath_setup.early_board(aptiva_image(surepath_setup.PNP_IO))
+    assert isinstance(board.board_chips[0x370], ibm_setup.Fdc37c93x)
+    board.board_chips[0xEA].write(0xEA, 2)
+    assert board.board_chips[0xEB].read(0xEB) & 3 == 0  # (66 MHz)
+
+
+def test_a_window_on_a_page_is_new_by_its_frame_or_title() -> None:
+    def window(screen: Screen, corners: bytes, side: int, title: bytes) -> Screen:
+        screen.write(10, 3, corners[:1] + b"\xc4" * 19 + corners[1:2], 0x17)
+        screen.write(10, 8, corners[2:3] + b"\xc4" * 19 + corners[3:], 0x17)
+        for row in range(4, 8):
+            screen.put(10, row, side, 0x17)
+            screen.put(30, row, side, 0x17)
+        screen.write(12, 4, title, 0x17)
+        return screen
+
+    single, double = (b"\xda\xbf\xc0\xd9", 0xB3), (b"\xc9\xbb\xc8\xbc", 0xBA)
+    first = window(Screen(), *double, b"Main Menu")
+    assert surepath_setup.framed(Screen(), first) == (10, 3, 30, 8)
+    clock = window(Screen(), *double, b"Main Menu")
+    clock.write(12, 6, b"12:00:01", 0x17)  # (what changes inside is no new window)
+    assert surepath_setup.framed(first, clock) is None
+    assert surepath_setup.framed(first, window(Screen(), *double, b"Drives")) is not None
+    assert surepath_setup.framed(Screen(), window(Screen(), *single, b"Drives")) is not None
+    clock.put(10, 5, 0x20, 0x17)  # a window behind another one: its frame is not whole
+    assert surepath_setup.framed(Screen(), clock) is None
+
+
+@pytest.mark.parametrize("page", (0, 2))
+def test_the_lines_of_1993_are_drawn_the_same_on_their_page(page: int) -> None:
+    def drawn(routine: bytes) -> bytes:
+        code = b"\xfc\x0e\x1f\xbe\x00\xe1\xbf\x0c\x00\xb9\x01\x00"  # ds:si text, di width, cx 1
+        code += b"\xbb\x1e" + bytes((page,)) + b"\xba\x07\x05" + routine + HALT  # color, place
+        emu = bios_emu.BiosEmulator(rom(code.ljust(0x100, b"\x90") + b"Setup\0"))
+        emu.text_pages = True
+        emu.run(0xF000, 0xFFF0)
+        return bytes(emu.uc.mem_read(0xB8000 + page * 0x1000 + (5 * 80 + 6) * 2, 28))
+
+    loops, direct = surepath_setup.DRAW_LINE_1993, surepath_setup.DRAW_LINE_1993_DIRECT
+    line = drawn(loops)
+    assert line[2:26] == b"".join(bytes((c, 0x1E)) for c in b"Setup       ")
+    assert drawn(direct.ljust(len(loops), b"\x90")) == line
+
+
+def test_an_ardi_programs_diskette_is_unpacked() -> None:
+    disk = b"\xeb\x3c\x90".ljust(1474560, b"\5")
+    packer = zlib.compressobj(wbits=-15)
+    packed = packer.compress(b"Insert a diskette\0" + disk) + packer.flush()
+    header = struct.pack("<HBHBHH", 512, 1, 1, 2, 224, 2880).ljust(0x26, b"\0")
+    header += struct.pack("<I", len(packed))
+    program = b"MZ\x00\x02".ljust(0x203, b"\0") + header + packed
+    trailer = b"ARDI-(C)1991-1997-Daniel Valot\0".rjust(42, b"\0")
+    assert sxd.ardi_image(program + trailer) == disk
+    assert sxd.ardi_image(program + bytes(42)) is None
+    assert sxd.ardi_image(program + b"\0" + trailer) is None
+
+
 @pytest.mark.parametrize("spaces", (0, 3))
 @pytest.mark.parametrize("pc", ("", "PC", "NETVISTA"))
 def test_surepaths_lines_are_drawn_the_same_without_int_10h(spaces: int, pc: str) -> None:
@@ -684,6 +761,39 @@ def test_ibms_serial_and_parallel_ports_answer_where_their_registers_put_them() 
         aptiva.write(0x108, index)
         aptiva.write(0x109, value)
     assert aptiva.bases() == (0x378, 0x3F8, 0x2E8)
+
+
+def test_smcs_io_chips_are_opened_by_55h_twice() -> None:
+    chip = ibm_setup.Fdc37c665()
+    chip.write(0x3F0, 0x0D)
+    assert chip.read(0x3F1) == 0xFF  # (locked)
+    for value in (0x55, 0x55, 0x0D):
+        chip.write(0x3F0, value)
+    assert chip.read(0x3F1) == 0x65
+    for index, value in ((1, 0x06), (2, 0x4D)):
+        chip.write(0x3F0, index)
+        chip.write(0x3F1, value)
+    assert chip.bases() == (0x378, 0x2F8, 0x3F8)
+    chip.write(0x3F0, 0xAA)
+    assert chip.read(0x3F1) == 0xFF
+
+    pnp = ibm_setup.Fdc37c93x()
+    pnp.write(0x370, 0x55)
+    pnp.write(0x370, 0x55)
+    for index, value in (
+        (7, 3),
+        (0x60, 3),
+        (0x61, 0xBC),
+        (0x30, 1),
+        (7, 5),
+        (0x60, 2),
+        (0x61, 0xF8),
+    ):
+        pnp.write(0x370, index)
+        pnp.write(0x371, value)
+    assert pnp.bases() == (0x3BC, 0, 0)  # (the serial port has an address, but is off)
+    pnp.write(0x3BC, 0x5A)
+    assert (pnp.read(0x3BC), pnp.read(0x2F8)) == (0x5A, 0xFF)
 
 
 def test_a_valuepoints_image_has_its_halves_swapped() -> None:

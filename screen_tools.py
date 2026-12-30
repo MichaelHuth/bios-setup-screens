@@ -445,6 +445,9 @@ def _diskette_program(raw: bytes) -> bytes | None:
     # (Fujitsu-Siemens' "PC QS Service" diskette: Xpert 6xxx, Celsius 620)
     if (floppy := sxd.qs_image(raw)) is not None and (image := _from_disk(floppy)) is not None:
         return image
+    # (IBM's "ARDI" programs: Aptiva 2144/2168)
+    if (floppy := sxd.ardi_image(raw)) is not None and (image := _from_disk(floppy)) is not None:
+        return image
     # (an Inno Setup installer with a bootable CD: Packard Bell's, NEC's)
     if (floppy := inno.boot_diskette(raw)) is not None and (image := _from_disk(floppy)):
         return image
@@ -2964,6 +2967,14 @@ def _olivetti_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+SUREPATH_1993_NOTE = (
+    "Values are the defaults the setup loaded for an empty CMOS. The PC is emulated: processor and "
+    "its speed, caches, memory, drives and ports in the system summary are what POST found in the "
+    "emulator with that CMOS (ports can be missing there although the setup enables them). Of "
+    "longer lists only the start is shown. Images are attached."
+)
+
+
 def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(surepath_setup.SurePathSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -2991,6 +3002,22 @@ def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
                 else "the placeholders of IBM's update file"
             )
             + "; the errors in the first window are about the emulated PC, not the board."
+        )
+    elif surepath_setup.is_early(rom):
+        result["bios"] = (
+            "IBM SurePath BIOS of 1993-95 (PS/ValuePoint, PS/1) with the first version of its "
+            "setup, captured by running the ROM in an x86 emulator, which unpacks the setup itself"
+        )
+        result["note"] = SUREPATH_1993_NOTE
+    elif surepath_setup.is_aptiva(rom):
+        result["bios"] = (
+            "IBM Aptiva BIOS (2144 and 2168, 1995-98) with IBM SurePath Setup, captured by "
+            "running the ROM in an x86 emulator, which unpacks the setup itself"
+        )
+        result["note"] = SUREPATH_1993_NOTE + (
+            " Model and serial number are the placeholders of IBM's update file. IBM's update "
+            "diskette (odyflash.exe) holds the BIOS of two boards: from the whole program only "
+            "$IMAGEG2.USF is shown, $IMAGEO3.USF can be attached alone."
         )
     return result
 

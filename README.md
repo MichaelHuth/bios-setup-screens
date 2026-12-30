@@ -95,7 +95,8 @@ Run in the emulator (POST, then the setup):
   server's small ROM Based Setup Utility (1998).
 - **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, about 2003-04).
 - **IBM's** own BIOSes with IBM SurePath Setup (PC 300, PC 365, IntelliStation, NetVista
-  A21i, 1996-2002; Apricot Trent) and with its Configuration Utility (PS/1, Aptiva,
+  A21i, 1996-2002; Aptiva 2144/2168, 1995-98; Apricot Trent), with its first version
+  (PS/ValuePoint, PS/1, 1993-95) and with its Configuration Utility (PS/1, Aptiva,
   PS/ValuePoint, 1993-94).
 - The vendors' own BIOSes of **Acer**, **Chips and Technologies** (SCAT), **DTK**, **Mylex**,
   **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.

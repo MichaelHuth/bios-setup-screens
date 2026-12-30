@@ -102,6 +102,8 @@ from textscreen import FONTS, Screen
 
 VRAM = 0xB8000
 MDA_VRAM = 0xB0000  # (the text page in mode 7)
+PAGE_SIZE = 0x1000  # of a text page of 80x25
+PAGED_CALLS = (0x02, 0x03, 0x08, 0x09, 0x0A, 0x13)  # INT 10h functions with a page in BH
 # the ROM fonts as a VGA BIOS would have them (INT 10h AX=1130h): character height -> address
 FONT_ADDRS = {16: 0xC1000, 14: 0xC2000, 8: 0xC3000}
 FONT_PLANE = 0xA0000  # fonts loaded into plane 2: 32 bytes per character
@@ -2378,6 +2380,9 @@ class BiosEmulator:
         self.beeps, self.beep_from, self.refresh_reads = 0, 0, 0
         self.stopped_reason = ""
         self._init_bda()
+        # INT 10h's text pages, for a program that keeps its windows in them (IBM's SurePath
+        # Setup of 1993-94: a page for each open window); else all calls draw on page 0
+        self.text_pages, self.page = False, 0
         self._clear_screen(0x07)
         for height, addr in FONT_ADDRS.items():
             self.uc.mem_write(addr, FONTS[height])
@@ -2814,6 +2819,11 @@ class BiosEmulator:
         self.uc.hook_add(UC_HOOK_BLOCK, self._past_segment_end, None, 0x100000, 0xFFFEFFFF)
         self.uc.hook_add(UC_HOOK_INTR, self._intr)
         self.test_regs = [0] * 8  # 486 test registers TR3-TR7 (cache and TLB tests)
+        # (IBM's PS/1 2133 of 1994 writes its CPU speed loop to the cache and calls it there)
+        self.cached_code = False
+        # interrupts answered below that a driver leaves to the ROM instead (INT 12h of a BIOS
+        # that keeps 1 KB of the base memory for itself, and whose setup counts it)
+        self.rom_services: frozenset[int] = frozenset()
         # the cache lines they reach (tag, data) and their two buffers (_test_register)
         self.cache_lines: dict[int, tuple[int, list[int]]] = {}
         self.cache_fill, self.cache_read = [0] * 4, [0] * 4
@@ -5238,25 +5248,29 @@ class BiosEmulator:
     def _clear_screen(self, attr: int) -> None:
         self.uc.mem_write(VRAM, bytes([0x20, attr]) * (COLS * ROWS))
 
+    def _page_start(self) -> int:
+        return VRAM + self.page * PAGE_SIZE
+
     def _cursor(self) -> tuple[int, int]:
-        col, row = self.uc.mem_read(0x450, 2)
+        col, row = self.uc.mem_read(0x450 + 2 * self.page, 2)
         return col, row
 
     def _set_cursor(self, col: int, row: int) -> None:
-        self.uc.mem_write(0x450, bytes([col & 0xFF, row & 0xFF]))
+        self.uc.mem_write(0x450 + 2 * self.page, bytes([col & 0xFF, row & 0xFF]))
 
     def _put(self, col: int, row: int, ch: int, attr: int | None) -> None:
         if 0 <= col < COLS and 0 <= row < ROWS:
-            addr = VRAM + (row * COLS + col) * 2
+            addr = self._page_start() + (row * COLS + col) * 2
             self.uc.mem_write(addr, bytes([ch]) if attr is None else bytes([ch, attr]))
 
     def _scroll(
         self, lines: int, attr: int, top: int, left: int, bottom: int, right: int, up: bool
     ) -> None:
+        start = self._page_start()
         bottom, right = min(bottom, ROWS - 1), min(right, COLS - 1)
         height = bottom - top + 1
         rows = [
-            [self.uc.mem_read(VRAM + (r * COLS + left) * 2, (right - left + 1) * 2)]
+            [self.uc.mem_read(start + (r * COLS + left) * 2, (right - left + 1) * 2)]
             for r in range(top, bottom + 1)
         ]
         blank = bytes([0x20, attr]) * (right - left + 1)
@@ -5265,7 +5279,7 @@ class BiosEmulator:
             data = rows[src][0] if lines and 0 <= src < height else blank
             if lines == 0:
                 data = blank
-            self.uc.mem_write(VRAM + ((top + i) * COLS + left) * 2, bytes(data))
+            self.uc.mem_write(start + ((top + i) * COLS + left) * 2, bytes(data))
 
     def _teletype(self, ch: int, attr: int | None) -> None:
         col, row = self._cursor()
@@ -5332,7 +5346,7 @@ class BiosEmulator:
         if self.hw_keys_code is not None and self.hw_keys_code not in self.post_codes_seen:
             return
         if self.hw_keys_when:
-            text = bytes(self.uc.mem_read(VRAM, COLS * ROWS * 2))[0::2]
+            text = bytes(self.uc.mem_read(self._page_start(), COLS * ROWS * 2))[0::2]
             if self.hw_keys_when not in text:
                 return
         self._want_hook("irq_hook")
@@ -5575,6 +5589,8 @@ class BiosEmulator:
             raise Stop()
         if intno in (0x13, 0x14, 0x15, 0x17) and self._deliver(uc, intno):
             return
+        if intno in self.rom_services and self._deliver(uc, intno):
+            return
         # (the tick of the ROM's own INT 08h: ServerWorks' POST shows its logo from there)
         if intno == 0x1C and (self.timer_irq or self.tick_waits) and self._deliver(uc, intno):
             return
@@ -5591,7 +5607,7 @@ class BiosEmulator:
             self.stopped_reason = "booting (INT 19h)"
             raise Stop()
         if intno == 0x10:
-            self._int10(ah)
+            (self._int10_paged if self.text_pages else self._int10)(ah)
             self._start_typing()
         elif intno == 0x16 and self.bios_keyboard:
             self.key_gap = 0  # asking for a key: its INT 09h handler has finished
@@ -5699,6 +5715,25 @@ class BiosEmulator:
             self._deliver(uc, intno)
         # all other interrupts: ignored
 
+    def _int10_paged(self, ah: int) -> None:
+        """INT 10h with text_pages: some functions take a page in BH, the others use the one
+        shown, which a mode set (page 0) and AH = 05h choose."""
+        shown = self.page
+        if ah == 0x00:
+            shown = self.page = 0
+            if not self.uc.reg_read(UC_X86_REG_AL) & 0x80:
+                self.uc.mem_write(VRAM, b"\x20\x07" * (8 * PAGE_SIZE // 2))
+        elif ah == 0x05:
+            shown = self.uc.reg_read(UC_X86_REG_AL) & 7
+            self.uc.mem_write(0x44E, struct.pack("<H", shown * PAGE_SIZE))
+            self.uc.mem_write(0x462, bytes([shown]))
+        elif ah in PAGED_CALLS:
+            self.page = self.uc.reg_read(UC_X86_REG_BH) & 7
+        self._int10(ah)
+        self.page = shown
+        if ah == 0x0F:
+            self.uc.reg_write(UC_X86_REG_BH, shown)
+
     def _int10(self, ah: int) -> None:
         r, uc = self.uc.reg_read, self.uc
         if ah == 0x00:  # mode set: ROM font and palette, blinking on; AL bit 7 keeps the screen
@@ -5757,7 +5792,7 @@ class BiosEmulator:
             )
         elif ah == 0x08:
             col, row = self._cursor()
-            ch, attr = uc.mem_read(VRAM + (row * COLS + col) * 2, 2)
+            ch, attr = uc.mem_read(self._page_start() + (row * COLS + col) * 2, 2)
             uc.reg_write(UC_X86_REG_AX, attr << 8 | ch)
         elif ah in (0x09, 0x0A):
             col, row = self._cursor()
@@ -8299,7 +8334,8 @@ class BiosEmulator:
         test it (AMI WinBIOS 12/15/93, Award 3.04d): TR3 is a doubleword of the fill or read
         buffer, TR4 the tag, TR5 the set (bits 4-10), the entry or doubleword (bits 2-3) and
         the command (bits 0-1: 1 writes the line from the fill buffer, 2 reads it into the
-        read buffer, 3 flushes). The others keep what is written."""
+        read buffer, 3 flushes). The others keep what is written. With cached_code the CPU sees
+        a line it wrote this way at the address of its tag."""
         try:
             code = bytes(uc.mem_read(self._code_address(), 4))
         except UcError:
@@ -8320,6 +8356,10 @@ class BiosEmulator:
                 line = regs[5] >> 2 & 0x1FF
                 if regs[5] & 3 == 1:
                     self.cache_lines[line] = (regs[4], list(self.cache_fill))
+                    if self.cached_code and regs[4] & 0x400:  # (a valid line)
+                        address = regs[4] & 0xFFFFF800 | regs[5] & 0x7F0
+                        uc.mem_write(address, struct.pack("<4I", *self.cache_fill))
+                        uc.ctl_remove_cache(address, address + 16)
                 elif regs[5] & 3 == 2:
                     regs[4], data = self.cache_lines.get(line, (0, [0] * 4))
                     self.cache_read = list(data)
@@ -8862,7 +8902,7 @@ class BiosEmulator:
     def screen(self) -> Screen:
         if self.video_mode in PLANAR_MODES:
             return self._graphics_screen()
-        raw = self.uc.mem_read(VRAM, COLS * ROWS * 2)
+        raw = self.uc.mem_read(self._page_start(), COLS * ROWS * 2)
         if self.video_mode == 7 and not _has_text(raw):
             # (mode 7, monochrome: its page at B0000h - Gateway's AMIBIOS 6 on the 430TX,
             # 0AAES054, draws its setup there; the 286/386 BIOSes in mode 7 here write
