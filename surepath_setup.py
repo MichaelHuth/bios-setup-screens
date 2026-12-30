@@ -1,7 +1,7 @@
 """
 Capture the "IBM SurePath Setup" of Apricot's Trent (1998, "Apricot VT/GTB+ BIOS", IBM's core)
-and of IBM's own PCs of 1996-99 (PC 300, PC 365, IntelliStation: "IBM PC Co. BIOS") by running
-the whole ROM in the x86 emulator.
+and of IBM's own PCs of 1996-2002 (PC 300, PC 365, IntelliStation, NetVista A21i: "IBM PC Co.
+BIOS") by running the whole ROM in the x86 emulator.
 
 Worked out on Trent BIOS 7.08:
 - the image is the flash's contents: per board variant 256 KB, whose upper 128 KB only start the
@@ -15,6 +15,8 @@ Worked out on Trent BIOS 7.08:
   82440LX with the PIIX4 at device 2 and the memory modules' SPD EEPROMs on its SMBus, or an
   82440FX and a flash whose upper address line is bit 4 of port 78h, one of them with the
   EEPROMs on two pins at ports 7Ch/7Dh;
+- the NetVista A21i (512 KB, reset vector at the end): an 82810E whose shadow RAM register is
+  51h, with the ICH2. Its boot block has its stack in the CPU's cache until the memory works;
 - setup is a stack of windows: Enter opens the window of a line with a marker in front of it, Esc
   closes it; a CMOS it did not write itself brings windows with error messages first.
 """
@@ -64,6 +66,13 @@ DRAW_LINE_PC_DIRECT = DRAW_LINE_DIRECT.replace(
     bytes.fromhex("8b7604ac0ac07404ab4aebf7"),
     bytes.fromhex("8b76041e6800301fac0ac07404ab4aebf71f"),  # push ds; ds = 3000h; ...; pop ds
 )
+# and in the NetVista: the strings' segment is a variable, at 0105h
+DRAW_LINE_NETVISTA = DRAW_LINE_PC.replace(
+    bytes.fromhex("50b800308ed858"), bytes.fromhex("678e1d05010000")
+)
+DRAW_LINE_NETVISTA_DIRECT = DRAW_LINE_PC_DIRECT.replace(
+    bytes.fromhex("6800301f"), bytes.fromhex("678e1d05010000")
+)
 MAX_LINES, MAX_DIALOGS = 40, 6
 Window = tuple[int, int, int, int]  # left, top, right, bottom
 # IBM's PCs: what stands before the reset vector, and the vector
@@ -72,6 +81,13 @@ PIIX4_DEVICE_2 = bytes.fromhex("66bb40130080")  # mov ebx,80001340h (its power m
 FLASH_HALF = re.compile(rb"\xe4\x78\x0c[\x10\x1f]\xe6\x78")  # in al,78h ; or al,10h ; out 78h,al
 MODULE_BUS = bytes.fromhex("e47c0c02e67c")  # in al,7Ch ; or al,2 (the clock) ; out 7Ch,al
 FIRST_SOCKET = 0x50
+# the NetVista: the reset vector, the 8 digits behind it, and IBM's filler somewhere in the ROM
+NETVISTA_CORE = re.compile(rb"\xea\x60\xff\x00\xf0BOOT[0-9A-Z]{5}\x00", re.DOTALL)
+NETVISTA_SIZE, FILLER = 0x80000, b"IBM PC Co. BIOS "
+# the end of its routine that turns the cache into RAM: "rep lodsd" fills it, then CR0 bit 30 is
+# set (no more lines are taken up); the INVD that ends it stands a little further on
+CACHE_FILLED = bytes.fromhex("f366ad0f20c0660d000000400f22c0")
+INVD, CACHE_CODE = b"\x0f\x08", 0x60
 # Unicorn crashes in the PC 365's memory test when it runs 100,000 instructions or more at once
 PC_TIMER_SLICE = 20_000
 
@@ -136,8 +152,59 @@ def pc_image(rom: bytes) -> bytes | None:
     return None
 
 
+def is_netvista(rom: bytes) -> bool:
+    return (
+        len(rom) == NETVISTA_SIZE
+        and NETVISTA_CORE.match(rom, NETVISTA_SIZE - 0x10) is not None
+        and FILLER in rom
+        and CACHE_FILLED in rom
+    )
+
+
+def is_ibm_pc(rom: bytes) -> bool:
+    return pc_image(rom) is not None or is_netvista(rom)
+
+
 def is_surepath(rom: bytes) -> bool:
-    return board_image(rom) is not None or pc_image(rom) is not None
+    return board_image(rom) is not None or is_ibm_pc(rom)
+
+
+def _invd_addresses(rom: bytes) -> list[int]:
+    """Where the INVD of each copy of the cache routine runs: the ROM's last 128 KB are
+    E0000-FFFFF."""
+    found = []
+    for match in re.finditer(re.escape(CACHE_FILLED), rom):
+        at = rom.find(INVD, match.end(), match.end() + CACHE_CODE)
+        if at >= len(rom) - HALF:
+            found.append(at - len(rom) + 0x100000)
+    return found
+
+
+def netvista_board(rom: bytes) -> bios_emu.BiosEmulator:
+    """The emulator with the NetVista A21i's chipset; the ROM names no PCI ID."""
+    pci = bios_emu.pci_config
+    emu = bios_emu.BiosEmulator(
+        rom,
+        cmos=ami_setup.bad_cmos(),
+        max_instructions=3_000_000_000,
+        devices={
+            (0, 0): pci(0x8086, 0x7124, 0x060000, 3),
+            (1, 0): pci(0x8086, 0x7125, 0x030000, 3),
+            (30, 0): pci(0x8086, 0x244E, 0x060400, 2, 0x01),
+            (31, 0): pci(0x8086, 0x2440, 0x060100, 2, 0x80),
+            (31, 1): pci(0x8086, 0x244B, 0x010180),
+            (31, 2): pci(0x8086, 0x2442, 0x0C0300),
+            (31, 3): pci(0x8086, 0x2443, 0x0C0500),
+            (31, 4): pci(0x8086, 0x2444, 0x0C0300),
+            (31, 5): pci(0x8086, 0x2445, 0x040100),
+        },
+        timer_irq=True,
+        ram_mb=64,
+    )
+    emu.fdc_drives = 1
+    emu.cf9_resets_in_place = 4
+    emu.cache_as_ram(_invd_addresses(rom))
+    return emu
 
 
 def _pc_devices(image: bytes) -> dict[tuple[int, int], bytearray]:
@@ -242,6 +309,8 @@ class SurePathSetup:
             emu = _trent_board(image)
         elif (image := pc_image(rom)) is not None:
             emu = pc_board(image)
+        elif is_netvista(rom):
+            emu = netvista_board(rom)
         else:
             raise ValueError("not a BIOS with IBM SurePath Setup")
         emu.kbc_reset_in_place = True
@@ -268,6 +337,7 @@ class SurePathSetup:
         for loops, direct in (
             (DRAW_LINE, DRAW_LINE_DIRECT),
             (DRAW_LINE_PC, DRAW_LINE_PC_DIRECT),
+            (DRAW_LINE_NETVISTA, DRAW_LINE_NETVISTA_DIRECT),
         ):
             if (at := setup.find(loops)) >= 0:
                 code = direct.ljust(len(loops), b"\x90")
