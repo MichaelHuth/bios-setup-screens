@@ -656,10 +656,6 @@ def test_a_damaged_rbsu_is_not_read() -> None:
     assert not rbsu_setup.is_rbsu(bytes(image))
 
 
-def test_intels_own_workstation_firmware_is_named() -> None:
-    assert "OR840" in screen_tools._unsupported_family(b"\0CDB_FMM_OBJECT\0" + bytes(100))
-
-
 def test_icl_is_told_by_its_first_bytes() -> None:
     assert icl_setup.is_icl(image_of(0x20000, start=ICL))
     assert not icl_setup.is_icl(image_of(0x20000, mark=ICL))

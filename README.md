@@ -98,6 +98,8 @@ Run in the emulator (POST, then the setup):
   **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
 - Simple one-screen setups offered at a POST error (AST, Philips, Schneider Euro XT, TriGem)
   and **Wang's** security options.
+- **Intel's workstation boards** with Intel's own firmware (OR840): the BIOS Configuration
+  Manager, a setup for the mouse, unpacked and run as the program it is.
 
 The emulator models what these BIOSes need from a PC of their time:
 - the PIT, PIC, 8042 keyboard controller, DMA, CMOS/RTC and a floppy controller;

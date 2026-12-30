@@ -80,6 +80,7 @@ import inno
 import installshield
 import dxp
 import intel_setup
+import intel_cm_setup
 import ibm_setup
 import icl_setup
 import surepath_setup
@@ -2069,6 +2070,8 @@ def _setup_screens(
                 return _texas_micro_screens(path, raw, pages)
             if prompt_setup.family(raw) is not None:  # a prompt, a key and a screen
                 return _prompt_screens(path, raw, pages)
+            if intel_cm_setup.is_intel_cm(raw):  # Intel's own firmware (OR840, 2000)
+                return _intel_cm_screens(path, raw, pages)
             if wang_setup.is_wang(raw):  # Wang's security options (Wang Exec, 1991)
                 return _wang_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
@@ -2213,11 +2216,6 @@ UNSUPPORTED_FAMILIES = [
         # 1000/3000, PC 365)
         "an IBM PC Company BIOS (IBM's own core, about 1996-2001; its body, setup "
         "included, is packed by IBM's boot block)",
-    ),
-    (
-        b"CDB_FMM_OBJECT",  # (OR840, 2000)
-        "Intel's own 32-bit firmware of its workstation boards (OR840, about 2000; no AMI, Award "
-        "or Phoenix code): its setup is in the ROM, but packed in a way this reader cannot unpack",
     ),
     (
         b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
@@ -3087,6 +3085,29 @@ def _prompt_screens(path: Path, rom: bytes, pages: str | None) -> dict:
             "French, by the country chosen in its first field. The PC is emulated, without serial "
             "and parallel ports. Images are attached."
         )
+    return result
+
+
+def _intel_cm_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    def capture() -> list:
+        setup = intel_cm_setup.IntelCm(rom)
+        return [(setup.version, *screen) for screen in setup.screens()]
+
+    screens = _cached_screens(rom, capture)
+    result = _gui_screens(path, [screen[1:] for screen in screens], pages, "Intel", "")
+    result["bios"] = (
+        f"Intel's own 32-bit firmware of its workstation boards, {screens[0][0]}: its BIOS "
+        "Configuration Manager, a program for the mouse, unpacked from the flash image and run in "
+        "an x86 emulator on the firmware's own services and configuration database (Enter Setup "
+        "clicked on the start screen, then every tab with the right arrow)"
+    )
+    result["note"] = (
+        "The pictures are what the program draws, in its own fonts and colors. Values are those "
+        "of the configuration database in the ROM; what POST would enter there (CPU, memory, "
+        "drives, SMBIOS version) is empty or unknown, and the clock stands at noon on 2000-01-01. "
+        "In the texts [x] is a check box that is set, and the choices of a list are in brackets. "
+        "Images are attached."
+    )
     return result
 
 
