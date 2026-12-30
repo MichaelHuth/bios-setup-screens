@@ -519,10 +519,15 @@ class PhoenixTextSetup(PhoenixSetup):
             hint = (
                 ""
                 if emu.pci_devices
-                else (f"; the board's chipset is not emulated " f"({bios_emu.EMULATED})")
+                else f". The board's chipset is not emulated ({bios_emu.EMULATED})"
             )
+            if len(rom) <= 0x10000:  # (lcbios, and F000.ROM of a UM8810 board)
+                hint += (
+                    f". This file has {len(rom) // 1024} KB: if the board's chip is larger, "
+                    "the setup is in the part that is missing here; attach a dump of the whole chip"
+                )
             raise ValueError(
-                f"PhoenixBIOS setup did not start (stopped: {emu.stopped_reason}" f"{hint})"
+                f"PhoenixBIOS setup did not start (stopped: {emu.stopped_reason})" f"{hint}"
             )
         emu.max_instructions = 100_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen

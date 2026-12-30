@@ -1390,3 +1390,10 @@ def test_a_bios_that_only_asks_for_setup_has_none() -> None:
     assert "program on a diskette" in screen_tools._unsupported_family(asks)
     own = b"Battery bad, RUN SETUP. ESC leaves SETUP".ljust(0x7FF0, b"\0") + reset
     assert "program on a diskette" not in screen_tools._unsupported_family(own)
+
+
+def test_the_upper_half_of_an_amibios_lacks_the_setup() -> None:
+    half = (screen_tools.AMI_1991 + b"07/07/91").ljust(0x8000, b"\0")
+    assert "lower half" in screen_tools._unsupported_family(half)
+    whole = b"SETUP PROGRAM".ljust(0x8000, b"\0") + half
+    assert "lower half" not in screen_tools._unsupported_family(whole)

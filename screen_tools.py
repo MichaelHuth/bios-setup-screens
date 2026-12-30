@@ -1036,8 +1036,11 @@ def _without_boot_block(blocks: dict) -> bytes | None:
     return best
 
 
+# (answers of _unsupported_family that say all there is to say)
+FINAL = "no setup program", "only the end of the BIOS", "attach a dump of", "Attach a ZIP archive"
 # every second byte of the reset vector EA 5B E0 00 F0: an EPROM with the even ones only
 ONE_CHIP = b"\xea\xe0\xf0"
+AMI_1991 = b"AAAAMMMMIIII Date:-"  # (every letter four times, for 32-bit ROMs too)
 PAIR_NAMES = [
     ("EVEN", "ODD"),
     ("LOW", "HIGH"),
@@ -2140,7 +2143,7 @@ def _setup_screens(
             family = _unsupported_family(raw)
             if family and uefi_failure is not None:
                 family = f"{family}: {uefi_failure}"
-            if "no setup program" in family or "only the end of the BIOS" in family:
+            if any(words in family for words in FINAL):
                 raise ValueError(f"this is {family}.") from award_error
             raise ValueError(
                 (
@@ -2363,6 +2366,11 @@ def _unsupported_family(raw: bytes) -> str:
         return (
             "an early AT-class BIOS with no setup program in the ROM: POST only asks to run "
             "SETUP, which was a program on a diskette"
+        )
+    if len(raw) == 0x8000 and AMI_1991 in raw and b"SETUP" not in raw.upper():
+        return (  # (486-A, AA2038887)
+            "the upper 32 KB of an AMIBIOS of 64 KB: they hold POST, and the setup program is in "
+            "the lower half, which this file does not have; attach a dump of the whole chip"
         )
     if len(raw) <= 0x10000 and raw[-8:-5] == ONE_CHIP:
         return (  # (AM27C256 "U12")
