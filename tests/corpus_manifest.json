@@ -754,8 +754,10 @@
   "text": "f80e4fd8a6e4185e"
  },
  "0683b1e9401313e221b68dd059aa2a5bdc86bf2a90374ede944cebe9f851a3db": {
+  "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mq96510j-86a-1754-eb-677addc6a02a2171111408.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "d14a54eae3f0b828"
  },
  "0684607547bc5e7fbcbb58b5e7b61478173d35650780d462e45b8bf63cd77210": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -1094,8 +1096,10 @@
   "text": "cd2da7edb88f2f2e"
  },
  "093054718d260c725d452528c424e72504dfea98b256cc2f03991779ef3182a8": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "bgx24005-69b863c60b4a1703114304.exe.bin",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "7773bb014608d4b7"
  },
  "093855038d5f8eef82ca8d15caf53debc4ca38c17705a5260a3dd46e7cc2c52d": {
   "name": "compaq-dumped-flash-694b9fc721f29974292943",
@@ -1123,7 +1127,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "swq6710h-86a-0060-bi-6824886a6d224130533517.zip",
   "screens": 9,
-  "text": "1b934dd046a16edb"
+  "text": "c7f418bfe2a5972d"
  },
  "09901cdab1130b2206290de2528bc53b6898224884f28981fc45d58722abb21f": {
   "bios": "UEFI firmware (AMI Aptio, ASUS), setup pages read from the i",
@@ -1283,7 +1287,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "ang4110h-86a-0018-eb-62c5f72531ee2806581868.exe.bin",
   "screens": 9,
-  "text": "c0bae02b0df7c4d3"
+  "text": "bf71d461aa689bc0"
  },
  "0b1aefc50ba5edc142da8f50000f231cc14b9f49bc2d15f604d798f409d8e53d": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -1615,7 +1619,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "inspiron-3670-2-3-3-0-6aba72205125b413369016.zip",
   "screens": 9,
-  "text": "cbd37b7c0d48c588"
+  "text": "fdb25aff0c5d2988"
  },
  "0de190d4476a835011aff5c5e6e117ea12856009eb2e3698a532da0062a5e1c9": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -2012,8 +2016,10 @@
   "text": "8959ef42d689d145"
  },
  "10a3139bc7c84c3cbbb961f70a7a8027d056af095593ca892deffeeec8b2bfcf": {
+  "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "express-bios-5561-68168d13c11d1138000114.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "f687cb5024356ac6"
  },
  "10b5cc3e79b2a40b349e793f53e8bd53cd5e4f18e8875dc8edd809a6a05ed76e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -2722,8 +2728,10 @@
   "text": "d1957c2e627419cc"
  },
  "16aee771aee0c1f9aeb4956418add67a4bdea7b54c2d9dd02e2233fea33ee268": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "r71116-65913f9f002cd236601159.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "b669e30803892a47"
  },
  "16c796473e419f66078cf4ededac45ecbf4867798918c6f9a9de030c6372f6cf": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -3930,8 +3938,10 @@
   "text": "a052f643e77c84a2"
  },
  "21315b6a143b95d99e10a0875c1c35224793f4a389ce01465fa9aadbee1160ae": {
+  "bios": "Wang's BIOS (a Phoenix ROM BIOS PLUS, 1991) with its securit",
   "name": "wang-exec-67fc3d64d81b8787699909.rom",
-  "result": "unsupported"
+  "screens": 3,
+  "text": "cd026d4500eb7631"
  },
  "2141e3c1dc2082c290f76b28016f18f3114be01325f090e20fd8d96cc168f0eb": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -4085,7 +4095,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "sn0108p-6492f2c19a25a572671928.zip",
   "screens": 9,
-  "text": "57ce4d805278b456"
+  "text": "db1b45a4d3540c77"
  },
  "2213642152481e8db1461da79b3ea73e531287346322330ccbaa67fe7f4a019e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -4232,8 +4242,10 @@
   "text": "78b8763b0b8f4d9d"
  },
  "235a9d0d93127672762abb5af24b31205b712af217a3d1ee759e60b7d5c469e8": {
+  "bios": "AMIBIOS of the Dell Dimension XPS P60 (1993) with Dell's own",
   "name": "dell-batman-ok-64ec51f6c0617024492314.zip",
-  "result": "unsupported"
+  "screens": 3,
+  "text": "cbf8a2e058eb3866"
  },
  "2363177f36d6b4560e7cc16217b9c4005f95bf75046008111e46af5cf9626605": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -5709,7 +5721,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "nm94510j-86a-0159-ib-6509b3f6768fb949786187.exe.bin",
   "screens": 9,
-  "text": "4b88492094ef06d7"
+  "text": "52c779f369fd34fd"
  },
  "2fcd6813d5986e74dbf6703fd11755030acb6bdd49b3bf8f712586619ec2531a": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -5812,8 +5824,10 @@
   "text": "2c7c52460262060b"
  },
  "30710dcabf9f34fc3583a9f21e7ee28a6ca499bbcaca62a4fedf7b2fa60264a5": {
+  "bios": "IBM SurePath BIOS of 1993-95 (PS/ValuePoint, PS/1) with the ",
   "name": "3246-5fa2819a96b67074231532.bin",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "f70811adb7b98226"
  },
  "307cdc0a59812ca09f83043f2337ec7ea02941118c871595a21514a1f3078321": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -6342,8 +6356,10 @@
   "text": "d7425e78649095f5"
  },
  "3430f6a0096738218b2229a97fb5ffb252b116662e955faea9b00b4d04c78eb8": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp18790-62e2f833c5914798555757.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "f2b5f589aa569f67"
  },
  "344663fe50352f805449cb9ec5862aa9ea8f237fe4f445df805759be37e994d7": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -8145,7 +8161,7 @@
   "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "gx270a07-681297dfdc8ef854376340.exe.bin",
   "screens": 10,
-  "text": "43937b524e0b0c36"
+  "text": "ef33b99b9522a33c"
  },
  "432240b729019748773a5caa27f3b3ff239b465a94e50126fb5d297b795cf33f": {
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
@@ -8277,7 +8293,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "iflash-bios-1143-62c5e0307f4f8526417346.zip",
   "screens": 9,
-  "text": "299e0ea26f576bbc"
+  "text": "4618160b42c03446"
  },
  "4422b4c0df4c130cb74a79d9abd7307339926f19f6c5729157c7c9646d89623e": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -8479,7 +8495,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "rkg4310h-86a-0070-bi-651522bddc747468214368.zip",
   "screens": 9,
-  "text": "f78d608a845a9692"
+  "text": "038054340ff14b96"
  },
  "4537e49495d38f7eb102fcf49d8551a2b7260b482c18b9ee289a725250f4731b": {
   "bios": "AMI WinBIOS (95 generation), captured by running the whole R",
@@ -9483,7 +9499,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "ecg3510m-86a-0118-bi-650d5673b99ec350115266.zip",
   "screens": 9,
-  "text": "7b68a327c92b3e2a"
+  "text": "0c2c520c8c79980f"
  },
  "4d28b41db3930cad6bdeb4783a375486adb885d4043d6902d5ddd61256c83ac3": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -9845,7 +9861,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "cl94510j-86a-0014-bi-650961231e247339970692.zip",
   "screens": 9,
-  "text": "c6cbf0e58e11aaa5"
+  "text": "4565c8e6a39a9923"
  },
  "50202242385a8c0a31ed9d44ad6cd084bffff098a42a60b96893baeefb414626": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -9947,7 +9963,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "wbibx10j-86a-0336-eb-6a92baf0226bb543588166.EXE.bin",
   "screens": 9,
-  "text": "14a02cdc7a0a9607"
+  "text": "24083068be483f04"
  },
  "50f1befe0e6d1a1f955fedce9c0d66e44728a14d4fe9583b7516891f80ee27db": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -9998,8 +10014,10 @@
   "text": "f8fcc8098a722bad"
  },
  "514e09a096e1fed71040cf8193e1cb7c64f0c6fbbd84de7442d604895c5b035c": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp11738-69274b126bef5493701147",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "1d6218fced83d16c"
  },
  "516bc8160eb4cf1b24ddd68351a12e8801ae040c56469e87a01bc772a3024434": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -10238,8 +10256,10 @@
   "text": "eaafa7e1dc6b86f1"
  },
  "535087e43bc41e386e503681a4e221ecfbeaa982ed23ff444238ca01343f442a": {
+  "bios": "Award 4.51PG with its menus in the extension module (awardex",
   "name": "ax5t192-60e2e64b6b6e6340075520.zip",
-  "result": "unsupported"
+  "screens": 7,
+  "text": "83ae381ae79af96f"
  },
  "53535e58ea88241640bc8d10774a712184307a8a13cad689abb082f8da6b1361": {
   "bios": "Award 4.5x setup code in file",
@@ -10248,8 +10268,10 @@
   "text": "ccf628e404d4e88a"
  },
  "536e6b1aa71a3e10d7aec68cf45c4c7c69b9828221d4c68105d85f5a12d5b622": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "d8200a09h-670e44cf12a39069293829-6a47962a25394682581975.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "4bf2bd941b0500b4"
  },
  "53acb1b25c0fe43fc76c4d0c5ed5cc20fb50eaf025d0ad83f977842097d0cd0e": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -10698,8 +10720,10 @@
   "text": "3e78c40662acd69b"
  },
  "57aab45ae2426839ceef5d93e4fb658043c90e9405480943bedc952091a6e964": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp10911-622e4431aa9e7911625177.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "cae31d6848daa3c5"
  },
  "57b2be013d9c541bf1a9f4c65a57a2d61f91b12716e3afdb1556a34eec4c5553": {
   "bios": "Quadtel BIOS with its System SETUP, captured by running the ",
@@ -11556,8 +11580,10 @@
   "text": "da56e9973475a28f"
  },
  "5eeaabdc92a2a49b131e9c85ff9dbbedacfe9d9c66df830dbf6a33ae91926b64": {
+  "bios": "Acer BIOS with its BIOS Utility, captured by running the who",
   "name": "r105-65ca95d36d364739146878.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "9555a6c26752a763"
  },
  "5f0324c2d31d0b5c008d826d18886c390b733e5acc2ccdeb66c7bddc288adfed": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -11651,7 +11677,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "nt94510j-86a-4131-ib-650858de75212708455102.zip",
   "screens": 9,
-  "text": "3a9b2d7b1bd459de"
+  "text": "ac085c208cd38708"
  },
  "6021cb1f0f78276b950158e585932253fecb663bf1718311c7c10c3d4f63c855": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -12205,7 +12231,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "mq96510j-86a-1761-bi-6452744f4a4bb474968367.zip",
   "screens": 9,
-  "text": "c867ba36f5c39f69"
+  "text": "29f8586fae1097c8"
  },
  "656068336d95e8cea7416791533766782b48b6fb81c51e57deaf674a69eb3668": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -12480,8 +12506,10 @@
   "text": "44b79c5a06ee3bec"
  },
  "678c7608f27ed02ba1f5cd1d075a72a9677ccb228c0ceb82ed70cc868c5e26a6": {
+  "bios": "Compaq portable BIOS (1991-92) with SETUP (F10) in its ROM, ",
   "name": "compaq-5ea6db44a8fc9894939596.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "a4bb4596946d353f"
  },
  "67b125ebf0a50ab3bafda563b2b7981288cbd119ee7849d7b0c723cc2e36cc44": {
   "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
@@ -12825,7 +12853,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "six7910j-86a-0380-bi-6929bf2bd970b016191625.zip",
   "screens": 9,
-  "text": "a3895d5507a86c7d"
+  "text": "e27b4affd73ca7c3"
  },
  "6a24fd20bd246315d6a0421766cbf2ada670da3be53f33b0b6a0b3be5da4894a": {
   "bios": "UEFI firmware (AMI Aptio, Sapphire), setup pages read from t",
@@ -12846,8 +12874,10 @@
   "text": "28461afc7f52a1e6"
  },
  "6a3c1fe3e7d72610f98f10336ec14e70ea391ea84ca65836f128ee5c002596cb": {
+  "bios": "IBM Aptiva BIOS (2144 and 2168, 1995-98) with IBM SurePath S",
   "name": "odyflash-688f338b52b1f521440015.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "9f053fcd297f4b9e"
  },
  "6a44443999cfd8d2bf8f769fd7d7cbcb37f8117b5ffd9ec9488ff9d9a0760bef": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -13310,8 +13340,10 @@
   "text": "dd3ec5104d00f1a8"
  },
  "6e7215a33be617d5e798fc680f1f51413979fe9c967f7293170b41be6d36134f": {
+  "bios": "Compaq server BIOS (1998) with its small ROM Based Setup Uti",
   "name": "sp8434-661ed8f239a88329419591.exe.bin",
-  "result": "unsupported"
+  "screens": 2,
+  "text": "4a564f845c4599fc"
  },
  "6e77333251acf8faca308ecc3b9b73f3e8f75e53359d9db4f6cdb5a1a64c4530": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -13542,8 +13574,10 @@
   "text": "61005f408320505f"
  },
  "7025c4bb13c9e15d57ddae09c71102f3eafed0b0edfbd37a1da68906c0e3dde8": {
+  "bios": "Schneider's EURO XT BIOS with its SETUP, captured by running",
   "name": "schneider-euro-xt-bios-v107k-6770a520b04a1376894320.bin",
-  "result": "unsupported"
+  "screens": 2,
+  "text": "c2b2d06c4e5e40a2"
  },
  "70315e8d068087d6fcb4044e63c76a1e11df767e75489b9c2923b08609b9cf5c": {
   "name": "unitron-8088-1-1-nm27c64q-699f5547d26e8492287076.BIN",
@@ -13785,7 +13819,7 @@
   "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "d3000a03-63232af10ee5b679911530.exe.bin",
   "screens": 10,
-  "text": "54a9ac4339539e49"
+  "text": "bec4cbb164222d64"
  },
  "71f0eeaf6826c28bde9a06dc0e29afb04b7022e2607e8be721de309e3be6f26c": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -14043,7 +14077,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "0180-68af347f70286987030852.zip",
   "screens": 9,
-  "text": "650a7aca74fa48a2"
+  "text": "40ada9c42b66ee27"
  },
  "74217a430244be1cef3e43844cbc7e6a077e8a33224f513437d67c83ef862c8c": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -14340,8 +14374,10 @@
   "text": "18af897fe8c38fb8"
  },
  "76d1330ea6cda35e95c4b013fb83558829b04edae31caa2221b909b24822f261": {
+  "bios": "Compaq portable BIOS (1991-92) with SETUP (F10) in its ROM, ",
   "name": "roadrunner-6682601aec746842674626.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "f42f1f359eb6bb4e"
  },
  "76d25268de73556001cffaa1e23b7d813f0136c7a3d44e27342a52bacef9dfd0": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -14683,7 +14719,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "big4110h-86a-0018-bi-650d88ecc3082098439459.zip",
   "screens": 9,
-  "text": "2bb71bbebfdac7b6"
+  "text": "a8af7d4faa1f701b"
  },
  "793507056daba3af0f04cac79be26ae6f2486e01e7cbfc1c95501e1efe886848": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -14984,8 +15020,10 @@
   "text": "0a825385334237be"
  },
  "7b3724df47059559459af2b661ddc2cf8554c09bcde2c12c76b22c8a91c921f9": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "dxp061-020503-67d05ea31063e493478090.exe.bin",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "6a9968fe5d919f7d"
  },
  "7b49b416076986daf3a2b5ba4d251e5343773e504b41b30d9affb297dff76906": {
   "bios": "Award Medallion BIOS 6.0: items from the system BIOS, texts ",
@@ -15122,8 +15160,10 @@
   "text": "3263f3c70f450222"
  },
  "7c6840bc83f0e94e7c8f118d55ff4ad74fe239b79296089482b8232b4b53eef3": {
+  "bios": "AST's own BIOS (Bravo MS and LC, 1997-98) with its System Se",
   "name": "05606038-69d83df9ddd48844502081.exe.bin",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "6f269915c513b3e0"
  },
  "7c76af1127c143bb1aaadfb2bac5f1867cfa4ee5bfdf29b0c4dbac023ad84a44": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -15138,12 +15178,16 @@
   "text": "df2ca1235559d22b"
  },
  "7c892b888d0c76ba93304d6e731f47d2eb8d6f937d70b34f376cf4d49a7e4095": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "hendrix-v3-08-681e5a572854c126913977.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "06de7e24d1ee894d"
  },
  "7c936b26dbcb217923f7856b99fc9755a2d914d6fd8a75590916d4d6303169eb": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "ws350a02-6a784527874e3627336459.EXE.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "6860c40c4af826f6"
  },
  "7c976f45d46b80d31f73405252ed3eca2db3bff180e78d54768e694f59e5f5e1": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -15173,7 +15217,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "mq96510j-86a-1754-bi-6511520e9fefb057621089.zip",
   "screens": 9,
-  "text": "c867ba36f5c39f69"
+  "text": "29f8586fae1097c8"
  },
  "7cd797240b05540f339858dd03e7d3bb0feb72125042e7f118294af80ca53fea": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -16935,7 +16979,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mjg4110h-86a-0008-eb-62c687277e9b2309405282.exe.bin",
   "screens": 9,
-  "text": "31e031c7bc2a29ec"
+  "text": "2036f7d9c57f50aa"
  },
  "8b69b55e3c2e43260e15de1e57429c39ac2d26f9eb3b5e19d149aff99f0466a4": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -18617,7 +18661,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "btx3810j-86a-1997-bi-68c9e2faa727d702406597.zip",
   "screens": 9,
-  "text": "67d9b1147cc7bea6"
+  "text": "f064586c22aa4939"
  },
  "990b3890bc5c161f1d62a5873313da39b68ecd773df382f191f6a4448619e825": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -18804,8 +18848,10 @@
   "text": "bc04ba256b672d53"
  },
  "9a83d9170024e8738b7dedce45127642f25f0e60bf754ccc925b1fda98967273": {
+  "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "5cjt77a-652401736e2b8406198372.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "951bbac7370acdaa"
  },
  "9a9b8b18451c6597b04eaf08561e4a102ea687123cba64d0387898f29547d349": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -19980,8 +20026,10 @@
   "text": "4ba478f393c9e4f4"
  },
  "a3d567a3ab8e7c674eedc8e087db923ea481a1f1557d266b601c5923d2aca1b0": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "d4550a08-680a6724c9c71277015598.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "6d2f84855fd9dca8"
  },
  "a3e995750168d2a5f47c407b4844420a8b5e9483dc0524b68971652905e5376a": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -20038,8 +20086,10 @@
   "text": "0f2b805cd94255a3"
  },
  "a42dd067ff2c6917db80f6c54bf2708aa4b6347fbf182439240d2e080323fa21": {
+  "bios": "Intel's own 32-bit firmware of its workstation boards, OR840",
   "name": "bios255-61b8a3df635b4930525029.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "7c8be452ec0b8956"
  },
  "a4453e20ef8c02292ed0f74037a8550d19a203f1279afa57a76e0f9b4251c096": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -20237,7 +20287,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "9537406-65030c448ba2c483154097.exe.bin",
   "screens": 9,
-  "text": "3e54deb5f9df55a1"
+  "text": "49f14c8f806449e8"
  },
  "a6054ef435a7eb24306f71b09243626a00c314baa8d45ccb883a7b3b3d02158e": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -20663,7 +20713,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "cbq4510h-86a-0133-ib-6512f65d495f4595167146.zip",
   "screens": 9,
-  "text": "1b42d0cf11647eb8"
+  "text": "3c223bd76a3c9166"
  },
  "a90dea3200f93ff3421e15b42c9f172daac21fc9edf1bd9c238fb163fe73016a": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -22016,8 +22066,10 @@
   "text": "1065d990fb01f6ac"
  },
  "b451c6aa1c26138794eeef1bad87ffe238b3bba8e4136c53a14147f887728793": {
+  "bios": "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's o",
   "name": "d5000a07-64cb8a9f73535660386270.exe.bin",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "b7e72e409e3ff88d"
  },
  "b454caed0155ff3548084fcc40a743598ee1fcfd1f351bdfc43a4535e312ce31": {
   "bios": "Award 4.5x setup code in LHA module '2a59gpa9.BIN'",
@@ -22513,7 +22565,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "bk95510j-86a-2049-ib-6509eab619ec7471681301.exe.bin",
   "screens": 9,
-  "text": "3ba8a32c9ef8e7a8"
+  "text": "4e16c33d2eda3d05"
  },
  "b8b8458d997ea07d7f422bbc7d1e3290246354ce265503d91f041f495fff0d6f": {
   "bios": "Award 4.5x setup code in LHA module '2a69km4k.BIN'",
@@ -23047,7 +23099,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "1487-6742d79e0a958622651330.zip",
   "screens": 9,
-  "text": "b2b183eb95d48a14"
+  "text": "ecee2046df5fe95d"
  },
  "bc811e4e535834a346164966828854b60311211f364a07dcad5665867e11bd97": {
   "bios": "AMI WinBIOS (94 generation), captured by running the whole R",
@@ -23131,7 +23183,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "pb94510j0218-6504517616e0a898211955.exe.bin",
   "screens": 9,
-  "text": "4c85b6452013bacc"
+  "text": "62ae09782bdd4fc7"
  },
  "bd2cb7b9864397ead72e6f229141597b426fb274e6735752feb7a4f8d55ee511": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -23158,8 +23210,10 @@
   "text": "52dead3bc65cb193"
  },
  "bd597ab31762e1af3f048ce200f6f4928b1de329bcfdb2c95b13a0412e996491": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp14131-6304a92be60ba620416829.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "cbdb3b00b271651c"
  },
  "bd5b1bd395987c66e1896d5879cad20da6f313f54a20636b93757ce1a25803a0": {
   "bios": "classic AMIBIOS setup, captured by running the ROM's setup c",
@@ -23284,8 +23338,10 @@
   "text": "c1752396ecea1cc1"
  },
  "be34d5a582b6d1429e14ea75e54518b7b8be5140500d061bbd62f9e96e0330b0": {
+  "bios": "IBM SurePath BIOS of 1993-95 (PS/ValuePoint, PS/1) with the ",
   "name": "cobalt-2-3-bin-685acd3281a9d250403193.zip",
-  "result": "unsupported"
+  "screens": 10,
+  "text": "9522b6d9ef5a45fe"
  },
  "be394b7911ee93bef9d34ffee8ab45c6708d75fa7b9448179796406c0f664c55": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -24328,8 +24384,10 @@
   "text": "9862f8d7901817ba"
  },
  "c6abb465bf9fe2434d658b97e205cf4a34324e6e2ec963ee957cbbce8acb1066": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp55415-629083e15d135480795424.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "9e71ca7cab5214e1"
  },
  "c6ade9c82ec6c028aa6a8b0139db21e8dda8bfd1a9346b4662d936d8ce8fe7c8": {
   "bios": "AMIBIOS with the Simple/Hi-Flex text-mode setup, captured by",
@@ -25026,8 +25084,10 @@
   "text": "0bd6b55d288bc982"
  },
  "cc3c8dd0ac3e2efdf54cb3f0a8ea1034730bb9b767d07283fe34ab1a9f02f38a": {
+  "bios": "PhoenixBIOS 4.0, setup read from the image without running i",
   "name": "7502875-64fca039d04c2091814343.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "aabcd1ba8afd70ab"
  },
  "cc3fc82ee7a744f80153feb8ee69cb98f541d6ce6fdcef3cc7c652b232cbc7c4": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -25210,8 +25270,10 @@
   "text": "18b7a896cd611140"
  },
  "cda00339eb4c5d09b553f44c85cc50259422154968cb07fed77ff22749ced82d": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp53611-645519773e8f9987514687.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "ed2ffc043f1da85b"
  },
  "cda06bbf596bdc1cbf080dcdcd41da9e47cd34d16a809e4c20ba5198babb480f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -26079,7 +26141,7 @@
   "bios": "Intel desktop-board EFI firmware (about 2006-2013), setup pa",
   "name": "dk94510m-86a-0014-bi-6509b0621ca11309861765.zip",
   "screens": 9,
-  "text": "2cb38b6609ee8611"
+  "text": "3e44e6a76af24ea0"
  },
  "d4e71899471289568d356acf44ea78f97df3785a69486bfa2754b1ebef76b3d2": {
   "bios": "Award 4.5x setup code in LHA module '2a5letgb.BIN'",
@@ -26553,7 +26615,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "sox5820j-86a-0920-bi-6929b351cf4cc236415477.zip",
   "screens": 9,
-  "text": "e56a9b6f6e596f12"
+  "text": "da10acc961c1d48f"
  },
  "d8cd85044d582bac6fbe46b0d35c5c7e60cfbddb1fea96b76bbf953a4d989d05": {
   "bios": "AMIBIOS 8, setup pages read from the ROM without running it ",
@@ -27243,7 +27305,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "tcibx10h-86a-0048-bi-68247b60df284756077356.zip",
   "screens": 9,
-  "text": "468181b29e688cd0"
+  "text": "969b7de566471e69"
  },
  "deee803dafce90c685a6f4ec8b7e9c9b9da56498afea44f9037baa502ddea007": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27316,8 +27378,10 @@
   "text": "c7b360464745cd44"
  },
  "df8cde6710f6c4b571939b145d4d3833b71c01a48ad24c2c0d8067ba7f58c42b": {
+  "bios": "PhoenixBIOS 4.0x (1994-96, text-mode menu-bar setup), captur",
   "name": "pe21-a06-61d3fbe1e93a2633964402.exe.bin",
-  "result": "unsupported"
+  "screens": 6,
+  "text": "c57297885e421b71"
  },
  "df9c677cf34230f1c7b0da4e27aa50f1a84b742f0a6fadb0b87ddbfe855d90ee": {
   "bios": "Award 4.5x setup code in LHA module 'original.tmp'",
@@ -27446,8 +27510,10 @@
   "text": "b081c7977ea8f47b"
  },
  "e082191a920a46cb9d60584a94ecdc46e4e828aa6908657fc94f80e1d4a771ef": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp59218-6462015fec118701634110.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "ac31f55b9f626421"
  },
  "e0926ddc68999706a9f1901bc3a6f5fd651f8eea7ae5a8546bcbf2d4041aaf0b": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -27909,7 +27975,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mopnv10n-86a-0542-65c25c5d7c1c5281702993.zip",
   "screens": 9,
-  "text": "c2ed711f02e8da9d"
+  "text": "ac8e5dbea53a953f"
  },
  "e4fd56c4feaa0b531a4aeba25ddfafbad86dbb52bfbb48df59d074d144d05ab9": {
   "bios": "Phoenix-AwardBIOS 6.00PG with an OEM menu built by its code ",
@@ -28401,7 +28467,7 @@
   "bios": "UEFI firmware (AMI Aptio, ASUS), setup pages read from the i",
   "name": "em50am11-69e69f9144380068325205.zip",
   "screens": 9,
-  "text": "5598c4546553f390"
+  "text": "2b3d8ab11b7b05a8"
  },
  "e8338fef89d5545be8ba2bf108a39cc9ede579f9d65c66fa229dd1838613c185": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -28619,7 +28685,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "jgibx10j-86a-0663-bi-6824488745856551536098.zip",
   "screens": 9,
-  "text": "4df4dbe8beae1902"
+  "text": "ad5737f219e3d46d"
  },
  "e9eb943ff1c1c50cda190b81f58b6b99b8bd322fe5dd6c1cf9b48a68bad1ec11": {
   "name": "STLTH64V_C000.ROM",
@@ -28832,8 +28898,10 @@
   "text": "4c4518b864dcd9eb"
  },
  "ebfa1954713b6dd295170bfa09b658bd862bc43f2106e73dbacccb9995233301": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp12234-6a156c96be6cd675581179.zip",
-  "result": "unsupported"
+  "screens": 6,
+  "text": "d912d3968b98fab2"
  },
  "ebfa5d1b44e3c5c7b4b03a1360116310b6a5e4848cb51a38d68dd8b4434d2b80": {
   "bios": "Award 4.5x setup code in LHA module '2a59id4a.BIN'",
@@ -29069,7 +29137,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "jt94510h-86a-0045-bi-650976568e4aa750457396.zip",
   "screens": 9,
-  "text": "fdc2a644e22b1c6d"
+  "text": "e5b2b54ee7a4eded"
  },
  "edf322dbb5ae0b67ff48d51673aeff6ef3b5194087d7069d4fbb9d5aa44e729c": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -30323,7 +30391,7 @@
   "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "kgibx10j-86a-5936-bi-69b857178b841337961863.ZIP",
   "screens": 9,
-  "text": "cc22cae8346833d3"
+  "text": "e8bdb67938175fd4"
  },
  "f78bc7289d3100b035d927031397153ded74b19663587d3d31c9567b13ff1928": {
   "bios": "UEFI firmware (AMI Aptio, Gigabyte), setup pages read from t",
@@ -30332,8 +30400,10 @@
   "text": "ac6631bb182654d4"
  },
  "f79aadf43bf899a4b88ec8b0b59e0c756ffe77e1afc951a51f57f8ab53691685": {
+  "bios": "UEFI firmware (AMI Aptio and others), setup pages read from ",
   "name": "mq1754p-64a07b44a2244624785544.zip",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "d14a54eae3f0b828"
  },
  "f79be3405dce179aa6adca16e43fd7f8e8717ea0e1ae66ed4844f13b866b565d": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
@@ -30400,8 +30470,10 @@
   "result": "unsupported"
  },
  "f7fa415ea52702b3ce241ca67731ec98504b2524104c9ff2cdfbffecbb93d023": {
+  "bios": "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the ",
   "name": "sp73578-677a86ba7093d217374443.exe.bin",
-  "result": "unsupported"
+  "screens": 9,
+  "text": "95b82003adb37ccd"
  },
  "f804601a2ef191b0e9664f84b9eb71ca8efcdde4b70bd719d50c311a4973f25f": {
   "bios": "Award 6.00PG: frames and help texts from the awardext module",
