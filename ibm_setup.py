@@ -30,6 +30,7 @@ from unicorn.x86_const import (
 
 import ami_setup
 import bios_emu
+import smsc
 from textscreen import Screen
 from winbios_setup import SCANCODES
 
@@ -152,6 +153,71 @@ class AptivaIo(IoPorts):
             (0x3F8 if first & 2 else 0x3E8) if on & 2 else 0,
             (0x2F8 if first & 4 else 0x2E8) if on & 4 else 0,
         )
+
+
+class Fdc37c665(IoPorts):
+    """SMC's FDC37C665 (PS/ValuePoint 3246, PS/1 2133 of 1994): opened by 55h twice and closed by
+    AAh at the index port; register 0Dh is its ID. Register 1 has the parallel port (bits 0-1 its
+    address, bit 2 on), register 2 the serial ones, 4 bits each (bits 0-1 the address, 2 on)."""
+
+    INDEX, OPEN, CLOSE = 0x3F0, 0x55, 0xAA
+    ID = 0x65
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.registers[0x0D] = self.ID
+        self.keys = 0  # (how many of the two opening bytes were written)
+
+    def bases(self) -> tuple[int, int, int]:
+        parallel, serial = self.registers[1], self.registers[2]
+        return (
+            (0, 0x3BC, 0x378, 0x278)[parallel & 3] if parallel & 4 else 0,
+            self.SERIAL[serial & 3] if serial & 4 else 0,
+            self.SERIAL[serial >> 4 & 3] if serial & 0x40 else 0,
+        )
+
+    def read(self, port: int) -> int:
+        configuration = port in (self.INDEX, self.INDEX + 1)
+        return 0xFF if configuration and self.keys < 2 else super().read(port)
+
+    def write(self, port: int, value: int) -> None:
+        if port not in (self.INDEX, self.INDEX + 1):
+            super().write(port, value)
+        elif self.keys < 2:
+            self.keys = self.keys + 1 if port == self.INDEX and value == self.OPEN else 0
+        elif port == self.INDEX and value == self.CLOSE:
+            self.keys = 0
+        elif port == self.INDEX or self.index != 0x0D:
+            super().write(port, value)
+
+
+class Fdc37c93x(IoPorts):
+    """SMSC's FDC37C93x at 370h (Aptiva with IBM SurePath Setup): logical device 3 is the parallel
+    port, 4 and 5 the serial ones; registers 60h and 61h their address, 30h switches them on."""
+
+    INDEX = 0x370
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.chip = smsc.SuperIO()
+
+    def bases(self) -> tuple[int, int, int]:
+        def base(device: int) -> int:
+            on, high, low = (self.chip.regs.get((device, reg), 0) for reg in (0x30, 0x60, 0x61))
+            return high << 8 | low if on & 1 else 0
+
+        return base(3), base(4), base(5)
+
+    def read(self, port: int) -> int:
+        if port in (self.INDEX, self.INDEX + 1):
+            return self.chip.read(port)
+        return super().read(port)
+
+    def write(self, port: int, value: int) -> None:
+        if port in (self.INDEX, self.INDEX + 1):
+            self.chip.write(port, value)
+        else:
+            super().write(port, value)
 
 
 class ValuePointIo(IoPorts):

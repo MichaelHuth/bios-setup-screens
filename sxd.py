@@ -17,11 +17,17 @@ Fujitsu-Siemens' (Siemens Nixdorf) "PC QS Service" diskettes use the same LZHUF:
 "Siemens Nixdorf (PC QS Service)" and the diskette's descriptions (space-filled text), then the
 unpacked size (32 bit) and one LZHUF stream of the whole diskette (Xpert 6xxx, Celsius 620: in
 the overlay of an LZEXE-packed writer program).
+
+IBM's "ARDI" programs ("AutoRestoreDisketteImage"; Aptiva 2144/2168, odyflash.exe): behind the DOS
+and OS/2 program a header of 2Ah bytes, which starts like the boot sector's parameter block and
+ends with the packed length, one raw DEFLATE stream (some messages, then the diskette's used
+sectors up to its last one), and a trailer with the program's name.
 """
 
 from __future__ import annotations
 
 import struct
+import zlib
 
 N, F, THRESHOLD = 4096, 60, 2
 N_CHAR = 256 - THRESHOLD + F
@@ -223,4 +229,27 @@ def qs_image(raw: bytes) -> bytes | None:
                 return lzhuf(raw[p + 4 :], size)
             except (ValueError, IndexError):
                 return None
+    return None
+
+
+ARDI_MARK, ARDI_TRAILER, ARDI_HEADER = b"ARDI-(C)", 42, 0x2A
+
+
+def ardi_image(raw: bytes) -> bytes | None:
+    """The diskette image of an IBM "ARDI" program, or None."""
+    end = len(raw) - ARDI_TRAILER
+    if end < 0 or ARDI_MARK not in raw[end:]:
+        return None
+    sector = b"\x00\x02"  # (512 bytes: the header's first word)
+    start = raw.find(sector)
+    while 0 <= start <= end - ARDI_HEADER:
+        size = struct.unpack_from("<H", raw, start + 8)[0] * 512
+        data = start + ARDI_HEADER
+        if size in FLOPPY_SIZES and data + struct.unpack_from("<I", raw, data - 4)[0] == end:
+            try:
+                image = zlib.decompressobj(-15).decompress(raw[data:end], 2 * size)
+            except zlib.error:
+                return None
+            return image[-size:] if len(image) >= size else None
+        start = raw.find(sector, start + 1)
     return None

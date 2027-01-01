@@ -549,6 +549,17 @@ def test_uefi_form_on_two_paths_is_shown_on_the_shortest() -> None:
     ]
 
 
+def test_uefi_texts_have_no_language_code_and_signs_the_text_screen_can_show() -> None:
+    setup = object.__new__(uefi_setup.UefiSetup)
+    setup.S = {0: "eng", 1: "Intel\xae VT", 2: "Main"}
+    setup.title = setup.copyright = ""
+    setup.forms = {10: ("", [{"kind": "text", "prompt": 1, "help": 0, "text2": 0}])}
+    setup.tabs = [("Main", 10)]
+    assert setup.str(1) == "Intel\xae VT"  # (a graphical setup's font has it)
+    ((_, screen, _),) = setup.screens()
+    assert "Intel(R) VT" in screen.text() and "eng" not in screen.text()
+
+
 def test_uefi_tabs_in_modules_of_their_own_are_joined() -> None:
     # the setup module has Advanced only; Main and Exit are form sets of two other modules,
     # each with its own string ids (1, 2 ... again) and form ids (1 again)
@@ -938,12 +949,13 @@ def test_an_ibm_surepath_bios_is_named() -> None:
     assert "IBM PC Company BIOS" in screen_tools._unsupported_family(bytes(raw))
 
 
-def test_a_dell_image_short_of_its_boot_block_is_named_as_one() -> None:
+def test_a_dell_image_whose_board_is_not_known_names_the_machine() -> None:
     raw = bytearray(0x70000)  # 448 KB of a 512 KB chip
-    raw[0x1000:0x100B] = b"Dell System"
-    assert "without its boot block (448 KB" in screen_tools._unsupported_family(bytes(raw))
+    raw[0x1000:0x1011] = b"Dell System 9999\0"
+    message = screen_tools._unsupported_family(bytes(raw))
+    assert '"Dell System 9999"' in message and "memory controller" in message
     raw += bytes(0x10000)  # (the whole chip: not this case)
-    assert "boot block" not in screen_tools._unsupported_family(bytes(raw))
+    assert "memory controller" not in screen_tools._unsupported_family(bytes(raw))
 
 
 def test_winbios_entry_is_the_longest_run_of_calls_before_the_setup_loader() -> None:
@@ -1355,3 +1367,45 @@ def test_acers_first_setup_menu_is_read_from_its_frame() -> None:
     assert acer_setup.has_menu(menu.text())
     assert acer_setup.menu_entries(menu) == ["System Configuration Setup", "System Security Setup"]
     assert not acer_setup.has_menu("── Setup Utility ──")
+
+
+def zipped(files: dict[str, bytes]) -> zipfile.ZipFile:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return zipfile.ZipFile(buffer)
+
+
+def test_the_two_chips_are_found_among_other_files() -> None:
+    image = bytes(0x7FF0) + b"\xea\x5b\xe0\x00\xf005/15/87\xfc\x00\x00"
+    even, odd = image[::2], image[1::2]
+    photo, video = bytes(0x9001), b"\x55\xaa".ljust(0x8000, b"\1")
+    files = {"PBU7.BIN": odd, "PBU7.jpg": photo, "PBU6.BIN": even, "vga.bin": video}
+    assert screen_tools._rom_pair(zipped(files)) == image * 2
+    files["PBU6.BIN"] = bytes(0x4000)
+    assert screen_tools._rom_pair(zipped(files)) is None
+    # two chips of a card
+    assert screen_tools._rom_pair(zipped({"1": video, "2": bytes(0x8000)})) == video
+
+
+def test_one_of_two_chips_is_told() -> None:
+    image = bytes(0xFFF0) + b"\xea\x5b\xe0\x00\xf004/30/90\x00\xfc\x00"
+    assert screen_tools._paired_halves(image[::2]) == image[::2]
+    assert "every second byte" in screen_tools._unsupported_family(image[::2])
+    assert screen_tools._paired_halves(image[1::2] + image[::2]) == image
+
+
+def test_a_bios_that_only_asks_for_setup_has_none() -> None:
+    reset = b"\xea\x5b\xe0\x00\xf0".ljust(16, b"\xfc")
+    asks = b"Battery bad, RUN SETUP.".ljust(0x7FF0, b"\0") + reset
+    assert "program on a diskette" in screen_tools._unsupported_family(asks)
+    own = b"Battery bad, RUN SETUP. ESC leaves SETUP".ljust(0x7FF0, b"\0") + reset
+    assert "program on a diskette" not in screen_tools._unsupported_family(own)
+
+
+def test_the_upper_half_of_an_amibios_lacks_the_setup() -> None:
+    half = (screen_tools.AMI_1991 + b"07/07/91").ljust(0x8000, b"\0")
+    assert "lower half" in screen_tools._unsupported_family(half)
+    whole = b"SETUP PROGRAM".ljust(0x8000, b"\0") + half
+    assert "lower half" not in screen_tools._unsupported_family(whole)

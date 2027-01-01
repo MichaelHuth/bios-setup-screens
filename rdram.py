@@ -25,6 +25,8 @@ class Rdram:
     def __init__(self, host: int) -> None:
         self.channels = 2 if host == 0x2530 else 1
         self.count = TOTAL_MB // DEVICE_MB // self.channels  # on each channel
+        # tRCD in clocks: 10 with the 8 of the column access make 45 ns, 8 make a PC800-40
+        self.row_to_column = 0x0A
         self.devices: list[dict[int, int]] = [{INIT: 0} for _ in range(self.count)]
 
     def spd(self) -> bytes:
@@ -32,6 +34,7 @@ class Rdram:
         specification 1.1 of its 128 Mbit module family)."""
         data = bytearray(256)
         data[0:19] = bytes.fromhex("0208010196C50520020508140A0808131E59AA")
+        data[12] = self.row_to_column
         data[31:63] = bytes.fromhex(
             "048D322811059000646496400A66555D0000000190249C6952475043331F0000"
         )

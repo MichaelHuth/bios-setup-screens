@@ -90,13 +90,22 @@ Run in the emulator (POST, then the setup):
 - **PhoenixBIOS before 4.0** (ROM BIOS PLUS, Phoenix SETUP Utility), **early PhoenixBIOS 4.0x**
   (NuBIOS, DragonBIOS and OEM setups) and **PhoenixBIOS 4.0 Release 6** (the graphical setup).
 - **MR BIOS** (Microid Research).
-- **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, about 2003-04).
+- **Compaq's and HP's** Computer Setup (F10) of business PCs and Presarios (about 1998-2015;
+  the program is run without POST), Compaq's portables with SETUP in the ROM (1991-92) and a
+  server's small ROM Based Setup Utility (1998).
+- **Dell's** Phoenix ROM BIOS PLUS 1.10 setup (Dimension, OptiPlex, Precision, PowerEdge, about
+  1996-2008; the graphical one of the Dimension 5000 and XPS as well), the Dimension XPS P60's
+  and the PowerEdge 2100's.
 - **IBM's** own BIOSes with IBM SurePath Setup (PC 300, PC 365, IntelliStation, NetVista
-  A21i, 1996-2002; Apricot Trent) and with its Configuration Utility (PS/1, Aptiva,
+  A21i, 1996-2002; Aptiva 2144/2168, 1995-98; Apricot Trent), with its first version
+  (PS/ValuePoint, PS/1, 1993-95) and with its Configuration Utility (PS/1, Aptiva,
   PS/ValuePoint, 1993-94).
-- The vendors' own BIOSes of **Acer**, **Chips and Technologies** (SCAT), **DTK**, **Mylex**,
-  **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
-- Simple one-screen setups offered at a POST error.
+- The vendors' own BIOSes of **Acer**, **AST** (Bravo), **Chips and Technologies** (SCAT),
+  **DTK**, **Mylex**, **NCR**, **Novell** ATterminal, **Quadtel**, **Tandon** and **Texas Micro**.
+- Simple one-screen setups offered at a POST error (AST, Philips, Schneider Euro XT, TriGem)
+  and **Wang's** security options.
+- **Intel's workstation boards** with Intel's own firmware (OR840): the BIOS Configuration
+  Manager, a setup for the mouse, unpacked and run as the program it is.
 
 The emulator models what these BIOSes need from a PC of their time:
 - the PIT, PIC, 8042 keyboard controller, DMA, CMOS/RTC and a floppy controller;
@@ -105,8 +114,8 @@ The emulator models what these BIOSes need from a PC of their time:
 - SMBus with SPD EEPROMs;
 - VGA text and 16-colour graphics, read back as text with the setup's own font.
 
-Recognised but not rebuilt: XT-class BIOSes, Compaq (setup not in the ROM), coreboot, U-Boot
-and the NeXT ROM Monitor. Values on the pages are the defaults stored in the ROM; a real PC
+Recognised but not rebuilt: XT-class BIOSes, Compaqs whose setup is not in the ROM, coreboot,
+U-Boot and the NeXT ROM Monitor. Values on the pages are the defaults stored in the ROM; a real PC
 shows what its CMOS holds.
 
 ## Installation

@@ -1,5 +1,5 @@
 """
-Capture the setup screens of Dell's Phoenix "ROM BIOS PLUS Version 1.10" of about 2003-04
+Capture the setup screens of Dell's Phoenix "ROM BIOS PLUS Version 1.10" of about 1998-2008
 (Dimension 3000, OptiPlex GX270: a Pentium 4 with an ICH5; Dell's own text-mode System Setup)
 by running the whole image in the x86 emulator.
 
@@ -11,6 +11,10 @@ Worked out on the Dimension 3000 (A03):
 - the memory test polls the keyboard; F2 pressed there starts setup once POST is done;
 - the setup is one list ("↑↓ to select") in a frame that scrolls with Down; an entry
   showing <ENTER> opens a box of its own, Esc closes it;
+- the 448 KB images (Dimension 4550, 5000, 8200 and XPS, Precision 340 and 350, OptiPlex GX240)
+  have their setup packed: only POST's boot block, once the memory works, unpacks it;
+- the Dimension 5000 and XPS have a graphical setup with a tree of groups (+ opens one) at the
+  left and the selected entry's page at the right;
 - the PowerEdges 1600SC and 840/860 have the same setup in a single frame (dell_server);
 - the OptiPlex GX270 stops with "Chipset heat sink not detected" unless port C50h (a Super
   I/O input) reads 0.
@@ -19,6 +23,8 @@ Worked out on the Dimension 3000 (A03):
 from __future__ import annotations
 
 import re
+import struct
+from typing import NamedTuple
 
 import ami_setup
 import bios_emu
@@ -26,18 +32,41 @@ import dell_server
 from textscreen import Screen
 
 SPACE = [0x39, 0xB9]
+F1 = [0x3B, 0xBB]
 F2 = [0x3C, 0xBC]
+PLUS = [0x4E, 0xCE]
+UP = [0xE0, 0x48, 0xE0, 0xC8]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 ENTER = [0x1C, 0x9C]
 IN_SETUP = "to select"
+IN_TREE = "expand or collapse a group"  # (the graphical setup)
 ERROR_PROMPT = "F2 to run the setup utility"
 WAITING = ("waiting for a key", "polling the keyboard")
 SCROLLBAR = "▲▼█░"
 MAX_ENTRIES = 60
+TREE, TREE_COLUMN, TREE_END = range(2, 32), 4, 21  # rows and columns of 16 and 8 pixels
 HOST_440FX = 0x1237
 CTRL_ALT_ENTER = [0x1D, 0x38, 0x1C, 0x9C, 0xB8, 0x9D]
 ALT_P = [0x38, 0x19, 0x99, 0xB8]
 PAGED_PROMPT = "for System Setup"
+CHIPSET_HEAT_SINK = 0xC50  # an input of the Super I/O, low with the heat sink fitted (GX270)
+
+
+class Board(NamedTuple):
+    """What the ROM does not tell of a board (its code is packed): Intel's host bridge and ISA
+    bridge (none: the emulator takes an 845 or 850 with the ICH2), the smallest DIMM POST has a
+    row size for, and the input of the heat sink."""
+
+    chips: tuple[int, ...] = ()
+    ram_mb: int = 64
+    heat_sink: int = CHIPSET_HEAT_SINK
+
+
+# by the name in the boot block
+BOARDS = {
+    b"Dell System 4550\0": Board(chips=(0x2560, 0x24C0)),  # Dimension: 845PE, ICH4
+    b"Dell System GX240\0": Board(ram_mb=32, heat_sink=0xC62),  # OptiPlex: 845 with SDRAM
+}
 ALT_P_HELP = b"Alt-P next"  # in the paged setup's help line, where it is not packed
 ALT_P_PACKED = b"Alt-P nex"  # and as the packer leaves it in the PowerEdge 2300 (1998-2003)
 PAGES = re.compile(r"Page 1 of (\d+)")
@@ -48,9 +77,57 @@ def is_dell_phoenix(rom: bytes) -> bool:
     OptiPlex E1 of 1998 has Dell's mark packed too, not its system name)"""
     if dell_server.devices(rom) is not None:  # (its version string is packed)
         return True
+    # (the Pentium 4 boards of 2001-03 have the version string packed; their main BIOS starts
+    # with its length and the copyright)
+    packed = len(rom) == 0x70000 and rom[4:14] == b"Copyright "
     whole = b"Phoenix ROM BIOS PLUS Version 1.10" in rom or bios_emu.BX_BOOT_ACCESS in rom
+    whole = whole or packed
     dell = bios_emu.DELL_MARK in rom or b"Dell System " in rom
     return whole and dell and ALT_P_PACKED not in rom
+
+
+def system_name(rom: bytes) -> str:
+    """The boot block's name of the machine ("Dell System 5000"), or ""."""
+    found = re.search(rb"Dell System [\x20-\x7e]{2,30}(?=\0)", rom)
+    return found.group().decode("ascii") if found else ""
+
+
+def packed_setup(rom: bytes) -> str:
+    return (
+        f'Dell\'s Phoenix ROM BIOS PLUS 1.10 of the "{system_name(rom)}": its System Setup is '
+        "packed and unpacked only after the boot block has set up and trained the memory "
+        "controller, which this emulator does not know"
+    )
+
+
+def board_of(rom: bytes) -> Board:
+    return next((board for name, board in BOARDS.items() if name in rom), Board())
+
+
+def board_devices(board: Board) -> dict[tuple[int, int], bytearray] | None:
+    """The board's PCI devices, or None (as the emulator finds them)."""
+    named = b"".join(struct.pack("<HH", 0x8086, chip) for chip in board.chips)
+    return bios_emu._pci_devices(named) if named else None
+
+
+def in_setup(screen: Screen) -> bool:
+    text = screen.text()
+    return IN_SETUP in text or IN_TREE in text
+
+
+def selected_row(screen: Screen) -> int:
+    """The row of the tree whose entry has another background than the others; -1: none."""
+    image = screen.image
+    if image is None:
+        return -1
+    rows = range(TREE.start, TREE.stop)
+    backs = [image.getpixel((TREE_COLUMN * 8, row * 16)) for row in rows]
+    common = max(set(backs), key=backs.count)
+    return next((row for row, back in zip(rows, backs) if back != common), -1)
+
+
+def tree_entry(screen: Screen, row: int) -> str:
+    return screen.text().split("\n")[row][TREE_COLUMN:TREE_END].strip()
 
 
 def list_rows(screen: Screen) -> list[str]:
@@ -71,6 +148,12 @@ def list_rows(screen: Screen) -> list[str]:
             break
         rows.append(line.strip("║│ ").rstrip(SCROLLBAR).strip())
     return rows
+
+
+def is_dell_p60(rom: bytes) -> bool:
+    """The Dimension XPS P60 (AMIBIOS 11/11/92 on Intel's 430LX board "Batman"): the chip's upper
+    half is the recovery block, which only boots a diskette; the BIOS is in the lower one."""
+    return len(rom) == 0x20000 and rom[0xFFF0] == 0xEA and ALT_P_HELP in rom[:0x10000]
 
 
 def is_dell_paged(rom: bytes) -> bool:
@@ -136,18 +219,41 @@ class DellPagedSetup:
         return out
 
 
+class DellP60Setup(DellPagedSetup):
+    """The same setup in the P60's AMIBIOS, started with F1 at POST's error."""
+
+    def __init__(self, rom: bytes):
+        emu = bios_emu.BiosEmulator(
+            rom[0x10000:] + rom[:0x10000],
+            cmos=ami_setup.default_cmos(),
+            max_instructions=600_000_000,
+            timer_irq=True,
+            ram_mb=16,
+        )
+        emu.max_seconds = 200
+        screen = emu.run(0xF000, 0xFFF0)
+        if "<F1> for Setup" in screen.text():
+            emu.press_keys(F1, paced=True)
+            screen = emu.resume()
+        if (pages := PAGES.search(screen.text())) is None:
+            raise ValueError(f"the Dell P60's setup did not start (stopped: {emu.stopped_reason})")
+        self.emu, self.main, self.pages = emu, screen, int(pages[1])
+
+
 class DellSetup:
     def __init__(self, rom: bytes):
         if not is_dell_phoenix(rom):
             raise ValueError("not Dell's Phoenix ROM BIOS PLUS 1.10")
-        server = dell_server.devices(rom)
+        if len(rom) > 0x100000:  # (OptiPlex 780, Precision T5500)
+            raise ValueError(packed_setup(rom))
+        server, board = dell_server.devices(rom), board_of(rom)
         emu = bios_emu.BiosEmulator(
             rom,
             cmos=ami_setup.default_cmos(),
             max_instructions=900_000_000,
             timer_irq=True,
-            ram_mb=dell_server.ram_mb(server),
-            devices=server,
+            ram_mb=dell_server.ram_mb(server) if server else board.ram_mb,
+            devices=server or board_devices(board),
         )
         if server is not None:
             dell_server.fit(emu)
@@ -157,24 +263,37 @@ class DellSetup:
         # when it is not the reason of the power-up
         emu.pm_regs[1] |= 0x01
         emu.dell_nvram = True  # (the service and asset tags: empty)
+        emu.delay_84 = True
+        if emu.rdram is not None:  # (Precision 350: "replace with RDRAM PC800-40ns or faster")
+            emu.rdram.row_to_column = 0x08
+            emu.spd[0x50] = emu.rdram.spd()
+        if (lpc := emu.pci_devices.get((31, 0))) is not None:
+            lpc[0xD5] = 0x0F  # the ICH's processor clock straps: not set (safe mode)
+        if emu.pci_devices.get((0, 0), b"").startswith(b"\x86\x80"):
+            # (not ServerWorks': the PowerEdge 1600SC's bridge keeps its setting over the reset)
+            emu.power_on_pci = {slot: bytes(cfg) for slot, cfg in emu.pci_devices.items()}
         # a Pentium 4 board looks the processor up by its signature and its L2 cache by
         # CPUID 2: a Northwood (Unicorn's own: "Intel Unknown Processor", "unknown")
         if emu.cpu_brand is not None and "Pentium(R) 4" in emu.cpu_brand:
             emu.cpu_p4_signature = emu.msr_patches = True
-        emu.io_reads[0xC50] = 0x00  # the chipset heat sink is fitted (OptiPlex GX270)
-        emu.max_seconds = 150 if server is None else 300
+            # the first start after a power loss: these boards' boot block then writes the
+            # defaults to the CMOS (Dimension 8200: else at every reset, which clears POST's
+            # shutdown code)
+            emu.rtc_valid = 0x00
+        emu.io_reads[board.heat_sink] = 0x00  # (the chipset's is fitted)
+        emu.max_seconds = 300  # (the 845PE's and 865's POST takes two minutes)
         screen = emu.run(0xF000, 0xFFF0)
         if server is None:
             emu.press_keys(F2)
         else:  # (Space skips the rest of the memory test, a minute or more)
             emu.press_keys(F2 + SPACE, paced=True)
         for _ in range(40):
-            if emu.stopped_reason not in WAITING or IN_SETUP in screen.text():
+            if emu.stopped_reason not in WAITING or in_setup(screen):
                 break
             if ERROR_PROMPT in screen.text() and emu.stopped_reason == WAITING[0]:
                 emu.press_keys(F2)
             screen = emu.resume()
-        if IN_SETUP not in screen.text():
+        if not in_setup(screen):
             raise ValueError(f"the Dell System Setup did not start (stopped: {emu.stopped_reason})")
         emu.max_instructions = 60_000_000
         # (its System Time line ticks on every page: a clock running through INT 1Ah made
@@ -217,8 +336,30 @@ class DellSetup:
             pages.append(screen)  # the list's end
         return pages, rows
 
+    def _tree(self) -> list[tuple[str, Screen, str]]:
+        """The graphical setup's pages: one for each entry of the tree on the left, its groups
+        opened with + on the way down."""
+        out: list[tuple[str, Screen, str]] = []
+        last, row = "", -1
+        # (the Dimension XPS begins at its missing service tag)
+        while (now := selected_row(self._keys([UP]))) != row:
+            row = now
+        for _ in range(MAX_ENTRIES):
+            screen = self._keys([PLUS])
+            row = selected_row(screen)
+            tree = f"{row}" + "".join(line[:TREE_END] for line in screen.text().split("\n"))
+            if tree == last:
+                break  # (the last entry; a long tree scrolls under the same row)
+            last, title = tree, tree_entry(screen, row)
+            if screen.text() not in [page.text() for _, page, _ in out]:
+                out.append((title, screen, self.emu.stopped_reason))
+            self._keys([DOWN])
+        return out
+
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(title, screen, stop reason)]: the list's pages, then each <ENTER> entry's box."""
+        if IN_TREE in self.main.text():
+            return self._tree()
         pages, rows = self._scroll()
         out = [
             (f"System Setup ({n}/{len(pages)})" if len(pages) > 1 else "System Setup", page, "")

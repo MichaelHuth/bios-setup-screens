@@ -22,6 +22,8 @@ import struct
 import zipfile
 from collections.abc import Iterator
 
+import intel_x86split
+
 BIO_MAGIC = bytes.fromhex("bd86663b760d3040b70eb5519e2fc5a0")  # the .BIO's first 16 bytes
 EOCD = b"PK\x05\x06"
 FVH = b"_FVH"
@@ -80,6 +82,16 @@ def _embedded_zip(data: bytes) -> int:
     return off
 
 
+def is_filtered(update: bytes) -> bool:
+    """Whether the .BIO's packed image went through Intel's x86 filter (its length, twice, the
+    second time with 0 in the top byte, then LZMA's header)."""
+    try:
+        bio = _find_bio(update)
+    except ValueError:
+        return False
+    return re.search(rb"(...\0)\x02\1\x5d\0\0\x80\0", bio, re.S) is not None
+
+
 def _find_bio(data: bytes) -> bytes:
     """The .BIO inside the update: the member that starts with the .BIO header GUID, or the input
     itself when it already is one."""
@@ -95,6 +107,19 @@ def _find_bio(data: bytes) -> bytes:
         raise ValueError("no Intel EFI firmware part (.BIO) in the update")
     cands.sort(key=lambda c: (c[0], -len(c[2])))
     return cands[0][2]
+
+
+def embedded(program: bytes) -> bytes | None:
+    """The .BIO stored as a resource of a Windows update program (DX58SO, "EBv.EXE" of 2010),
+    or None. The program names the header's GUID in its code too: a real header (UEFI's capsule
+    header) gives its own length at 10h, flags at 14h and the length of the whole at 18h."""
+    at = program.find(BIO_MAGIC)
+    while at >= 0:
+        size = struct.unpack_from("<I", program, at + 0x18)[0] if at + 0x300 < len(program) else 0
+        if program[at + 0x10 : at + 0x14] == b"\x50\0\0\0" and 0x10000 < size <= len(program) - at:
+            return program[at : at + size]
+        at = program.find(BIO_MAGIC, at + 1)
+    return None
 
 
 # --- the firmware volumes inside the .BIO ------------------------------------------------------
@@ -209,7 +234,7 @@ def _unpacked(d: bytes, p: int, size: int) -> bytes | None:
     for skip in (0, 4):  # (AMI puts the LZMA header first, Intel's own EFI a 4-byte size)
         if payload[skip : skip + 1] == b"]":
             try:
-                return _lzma(payload[skip:])
+                return intel_x86split.undone(payload[:skip], _lzma(payload[skip:]))
             except (lzma.LZMAError, ValueError, IndexError, struct.error, EOFError):
                 return None
     return None

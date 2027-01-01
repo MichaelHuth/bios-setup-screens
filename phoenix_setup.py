@@ -29,6 +29,7 @@ from collections.abc import Callable
 
 import ami_setup
 import bios_emu
+import dell_2100
 import phoenix
 from textscreen import Screen
 
@@ -407,8 +408,8 @@ def _box_entries(text: str) -> list[str]:
 
 def _setup_heading(text: str) -> bool:
     """The setup's screen: its title, or the help column of a setup without one (a
-    PhoenixBIOS 4.05 with only Main, Advanced and Exit, PR11)."""
-    return "PhoenixBIOS Setup" in text or "Item Specific Help" in text
+    PhoenixBIOS 4.05 with only Main, Advanced and Exit, PR11; Dell's has a hyphen in it)."""
+    return "PhoenixBIOS Setup" in text or re.search("Item[ -]Specific Help", text) is not None
 
 
 TEXT_POST_SECONDS = 240  # (ALR 9200's POST takes 50 s alone, more on a busy PC)
@@ -444,7 +445,11 @@ class PhoenixTextSetup(PhoenixSetup):
 
     @staticmethod
     def _emulator(rom: bytes, protect_e000: bool) -> bios_emu.BiosEmulator:
-        emu = bios_emu.BiosEmulator(rom, cmos=ami_setup.bad_cmos(), max_instructions=300_000_000)
+        cmos = ami_setup.bad_cmos()
+        if dell_2100.is_poweredge_2100(rom):
+            emu = dell_2100.emulator(rom, cmos)
+        else:
+            emu = bios_emu.BiosEmulator(rom, cmos=cmos, max_instructions=300_000_000)
         emu.protect_e000 = protect_e000
         emu._protect()
         emu.max_seconds = TEXT_POST_SECONDS
@@ -519,10 +524,15 @@ class PhoenixTextSetup(PhoenixSetup):
             hint = (
                 ""
                 if emu.pci_devices
-                else (f"; the board's chipset is not emulated " f"({bios_emu.EMULATED})")
+                else f". The board's chipset is not emulated ({bios_emu.EMULATED})"
             )
+            if len(rom) <= 0x10000:  # (lcbios, and F000.ROM of a UM8810 board)
+                hint += (
+                    f". This file has {len(rom) // 1024} KB: if the board's chip is larger, "
+                    "the setup is in the part that is missing here; attach a dump of the whole chip"
+                )
             raise ValueError(
-                f"PhoenixBIOS setup did not start (stopped: {emu.stopped_reason}" f"{hint})"
+                f"PhoenixBIOS setup did not start (stopped: {emu.stopped_reason})" f"{hint}"
             )
         emu.max_instructions = 100_000_000
         self.emu, self.start, self.main = emu, emu.snapshot(), screen

@@ -2675,6 +2675,53 @@ def test_the_486s_test_registers_reach_its_cache_lines() -> None:
     assert struct.unpack("<2I", memory(emu, OUT, 8)) == (0x12345678, 0x400)
 
 
+def test_code_in_the_486s_cache_lines_can_run() -> None:
+    def mov(tr: int) -> bytes:  # mov TRn,eax
+        return bytes((0x66, 0x0F, 0x26, 0xC0 | tr << 3))
+
+    def load(value: int) -> bytes:
+        return b"\x66\xb8" + struct.pack("<I", value)
+
+    code = DS0
+    for offset in (0, 4, 8, 12):  # the fill buffer: inc bx, three times nop
+        code += load(offset) + mov(5) + load(0x90909043) + mov(3)
+    code += load(0x80000 | 0x400) + mov(4) + load(0x21) + mov(5)  # line 80020h, valid
+    code += b"\x31\xdb\xb8\x00\x80\x8e\xc0\x26\xc6\x06\x30\x00\xcb"  # bx = 0 ; its end: retf
+    code += b"\x9a\x20\x00\x00\x80\x89\x1e" + struct.pack("<H", OUT) + HALT  # call 8000:0020
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.cached_code = True
+    emu.run(0xF000, 0xFFF0)
+    assert (emu.stopped_reason, memory(emu, OUT, 2)) == ("halted", b"\x04\x00")
+
+
+@pytest.mark.parametrize("paged, shown", ((True, " B"), (False, "AB")))
+def test_text_pages_are_kept_apart(paged: bool, shown: str) -> None:
+    def put(page: int, col: int, char: bytes) -> bytes:  # cursor, then the character in white
+        code = b"\xb7" + bytes((page,)) + b"\xba" + bytes((col, 1)) + b"\xb4\x02\xcd\x10"
+        return code + b"\xb3\x0f\xb9\x01\x00\xb0" + char + b"\xb4\x09\xcd\x10"
+
+    code = DS0 + b"\xb8\x03\x00\xcd\x10" + put(0, 0, b"A") + put(1, 1, b"B")
+    code += b"\xb8\x01\x05\xcd\x10"  # show page 1
+    code += b"\xb4\x0f\xcd\x10\x88\x3e" + struct.pack("<H", OUT) + HALT
+    emu = bios_emu.BiosEmulator(rom(code))
+    emu.text_pages = paged
+    screen = emu.run(0xF000, 0xFFF0)
+    assert screen.text().split("\n")[1][:2] == shown
+    assert memory(emu, OUT)[0] == paged
+
+
+@pytest.mark.parametrize("own", (True, False))
+def test_a_roms_own_memory_size_service_can_answer(own: bool) -> None:
+    handler = CODE_AT + 0x80
+    code = DS0 + b"\xc7\x06\x48\x00" + struct.pack("<H", handler)  # the vector of INT 12h
+    code += b"\xc7\x06\x4a\x00\x00\xf0\xcd\x12\xa3" + struct.pack("<H", OUT) + HALT
+    emu = bios_emu.BiosEmulator(rom(code.ljust(0x80, b"\x90") + b"\xb8\x34\x12\xcf"))
+    if own:
+        emu.rom_services = frozenset((0x12,))
+    emu.run(0xF000, 0xFFF0)
+    assert (memory(emu, OUT, 2) == b"\x34\x12") == own
+
+
 def test_the_read_back_command_gives_status_and_count_of_channel_0() -> None:
     emu = bios_emu.BiosEmulator(rom(HALT))
     emu._out(emu.uc, 0x43, 1, 0x36, None)  # channel 0: both bytes, mode 3

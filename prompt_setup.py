@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import ami_setup
 import bios_emu
+import schneider
 from textscreen import Screen
 
 CTRL_ALT_ESC = [0x1D, 0x38, 0x01, 0x81, 0xB8, 0x9D]
@@ -30,6 +31,7 @@ class Family(NamedTuple):
     # after an error stops at "MEMORY SIZE ERROR", with the CMOS values kept
     ram_mb: int = 4
     first: tuple[list[int], ...] = ()  # keys in the setup before its first page is taken
+    board: type[schneider.EuroXt] | None = None  # its own chips; such a board has no PCI
 
 
 PGDN, UP, PLUS = [0x51, 0xD1], [0x48, 0xC8], [0x4E, 0xCE]
@@ -60,6 +62,14 @@ FAMILIES = (
         [0x3C, 0xBC],
         True,
     ),
+    Family(
+        "Schneider's EURO XT BIOS with its SETUP",
+        b"EURO XT BIOS V",
+        "[Alt-Ctrl-Esc] to run SETUP",
+        CTRL_ALT_ESC,
+        "SETUP Ver ",
+        board=schneider.EuroXt,
+    ),
 )
 
 
@@ -75,6 +85,7 @@ class PromptSetup:
         rom = bios_emu.without_own_vga(rom)
         emu = bios_emu.BiosEmulator(
             rom,
+            devices={} if found.board else None,
             cmos=ami_setup.default_cmos(),
             max_instructions=1_500_000_000,
             timer_irq=True,
@@ -82,6 +93,8 @@ class PromptSetup:
         )
         emu.kbc_reset_in_place = True
         emu.max_seconds = 240
+        if found.board:
+            found.board().connect(emu)
         if found.during:
             emu.press_keys(found.key, when_text=found.prompt)
         screen = emu.run(0xF000, 0xFFF0)

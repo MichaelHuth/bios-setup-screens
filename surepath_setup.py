@@ -17,6 +17,13 @@ Worked out on Trent BIOS 7.08:
   EEPROMs on two pins at ports 7Ch/7Dh;
 - the NetVista A21i (512 KB, reset vector at the end): an 82810E whose shadow RAM register is
   51h, with the ICH2. Its boot block has its stack in the CPU's cache until the memory works;
+- the PS/ValuePoint 3246 and the PS/1 2133 of 1994 ("SurePath(tm) BIOS Version 1.2", 128 KB) have
+  its first version, "SurePath BIOS Setup", packed at 08000h of the image. It draws each window
+  on a text page of its own. The PS/1's POST looks the processor up by its signature at reset
+  (its table has no end) and runs a speed loop in the 486's cache;
+- the Aptiva 2144/2168 of 1995-98 ("BG2US0M", "BO3US0I", 128 KB) have "IBM SurePath Setup Utility"
+  at 7000:0, with the first version's drawing code and text pages. POST starts it when the CMOS is
+  empty. BG2 is a board for a Pentium with PCI, BO3 one for a 486 (its POST names no PCI);
 - setup is a stack of windows: Enter opens the window of a line with a marker in front of it, Esc
   closes it; a CMOS it did not write itself brings windows with error messages first.
 """
@@ -24,9 +31,11 @@ Worked out on Trent BIOS 7.08:
 from __future__ import annotations
 
 import re
+from itertools import product
 
 import ami_setup
 import bios_emu
+import ibm_setup
 import icl_setup
 from textscreen import Screen
 
@@ -34,11 +43,14 @@ F1 = [0x3B, 0xBB]
 ENTER = [0x1C, 0x9C]
 DOWN = [0xE0, 0x50, 0xE0, 0xD0]
 RECOVERY = b"@(#)Apricot Trent Recovery Code"
-TITLE, MAIN = "IBM SurePath Setup", "Configuration/Setup Utility"
+MAIN = "Configuration/Setup Utility"
 CONTINUE, RECONFIGURE = "Continue.", "Automatically reconfigure system"
 BOARD, HALF = 0x40000, 0x20000
 WHITE = 0x0F
 LAST_ROW = 22  # the last row of windows, below are the key hints
+# a window's corners (top left and right, bottom left and right), double or single lines
+CORNERS = ((0xC9, 0xBB, 0xC8, 0xBC), (0xDA, 0xBF, 0xC0, 0xD9))
+SIDES = (0xBA, 0xC7, 0xB3, 0xC3)  # its left side, and where a line starts there
 MARKERS = (0x07, 0x10)  # opens a window; the same with a value setup corrected
 # setup's routine for a line of text (CX spaces, the string at [bp+4], spaces up to the width in
 # [bp+8]; row and column in DX, color in BL) calls INT 10h twice per character, about 100,000 times
@@ -73,6 +85,35 @@ DRAW_LINE_NETVISTA = DRAW_LINE_PC.replace(
 DRAW_LINE_NETVISTA_DIRECT = DRAW_LINE_PC_DIRECT.replace(
     bytes.fromhex("6800301f"), bytes.fromhex("678e1d05010000")
 )
+# in the first version of 1993-94: page in BH, color in BL, row and column in DX, width in DI
+DRAW_LINE_1993 = bytes.fromhex(
+    "aceb0e50b402cd1058b409cd10fec24fac0ac075eeeb0db402cd10b409b020cd10fec24f83ff0077ee"
+)
+DRAW_LINE_1993_DIRECT = bytes.fromhex(
+    "068ae732c00500b88ec0"  # push es; es = B800h + 100h * page
+    "8bcfb050f6e632f603c2d1e08bf8"  # cx = the width; di = (dh * 80 + dl) * 2
+    "8ae3ac0ac07404ab49ebf7"  # the string in the color
+    "b020f3ab07"  # spaces up to the width; pop es
+)
+DRAW_LINES = (
+    (DRAW_LINE, DRAW_LINE_DIRECT),
+    (DRAW_LINE_PC, DRAW_LINE_PC_DIRECT),
+    (DRAW_LINE_NETVISTA, DRAW_LINE_NETVISTA_DIRECT),
+)
+DRAW_LINES_PAGED = ((DRAW_LINE_1993, DRAW_LINE_1993_DIRECT),)  # (also a part of the first one)
+EARLY_TITLE, EARLY_MAIN = b"SurePath BIOS Setup", "Main Menu"
+EARLY_SIZE, EARLY_AT = 0x20000, 0x8000  # where its packed setup is
+EARLY_PROMPT = b"F2 to run the setup utility"
+# the Aptiva's: its level (BG2US0M), IBM's copyright, and the reset vector at the end
+APTIVA_CORE = re.compile(
+    rb"[A-Z0-9]{7} \(C\) COPYRIGHT IBM CORPORATION .{65482}\xea\x54\x00\x00\xf0", re.DOTALL
+)
+APTIVA_TITLE, APTIVA_SETUP_AT = b"IBM SurePath Setup Utility", 0x70000
+PNP_IO = bytes.fromhex("ba7003b055eeee")  # mov dx,370h ; mov al,55h ; out dx,al (twice)
+# its signature, and the speed in units of 33 MHz at which the loop POST measures the clock with
+# gives a value its table has for 133 MHz (a loop turn takes fewer cycles here than there)
+PENTIUM_133 = 0x052C, 2.1
+I486DX2 = 0x0435  # (its signature; at 66 MHz: the PS/1's setup shows the half as the clock)
 MAX_LINES, MAX_DIALOGS = 40, 6
 Window = tuple[int, int, int, int]  # left, top, right, bottom
 # IBM's PCs: what stands before the reset vector, and the vector
@@ -115,6 +156,23 @@ class ModuleBus(icl_setup.MemoryBus):
         level = self.latch | ~self.outputs
         clock, data = icl_setup.CLOCK, icl_setup.DATA
         super().write(icl_setup.GPIO, (level >> 1 & 1) * clock | (level & 1) * data)
+
+
+class BusClock:
+    """Ports EAh/EBh of the Aptiva for a Pentium: bits 0-1 of register 2 are the jumpers for the
+    bus clock (0: 66 MHz, 2: 60 MHz, 3: 50 MHz); without them setup shows a speed of 0 MHz."""
+
+    PORTS = (0xEA, 0xEB)
+
+    def __init__(self) -> None:
+        self.index = 0
+
+    def read(self, port: int) -> int:
+        return 0xFC if port == 0xEB and self.index == 2 else 0xFF
+
+    def write(self, port: int, value: int) -> None:
+        if port == 0xEA:
+            self.index = value
 
 
 class FlashHalf:
@@ -165,8 +223,24 @@ def is_ibm_pc(rom: bytes) -> bool:
     return pc_image(rom) is not None or is_netvista(rom)
 
 
+def is_early(rom: bytes) -> bool:
+    """IBM's BIOS of 1993-94 with the first version of the setup."""
+    return (
+        len(rom) == EARLY_SIZE
+        and ibm_setup.VALUEPOINT in rom[EARLY_SIZE // 2 :]
+        and b"SurePath" in rom
+        and EARLY_PROMPT in rom
+        and rom[EARLY_AT : EARLY_AT + 2] == b"\x04\x00"  # (the block's data follow its size)
+    )
+
+
+def is_aptiva(rom: bytes) -> bool:
+    """The BIOS of an Aptiva 2144 or 2168 with IBM SurePath Setup (1995-98)."""
+    return len(rom) == EARLY_SIZE and APTIVA_CORE.match(rom, EARLY_SIZE // 2) is not None
+
+
 def is_surepath(rom: bytes) -> bool:
-    return board_image(rom) is not None or is_ibm_pc(rom)
+    return board_image(rom) is not None or is_ibm_pc(rom) or is_early(rom) or is_aptiva(rom)
 
 
 def _invd_addresses(rom: bytes) -> list[int]:
@@ -254,6 +328,34 @@ def pc_board(image: bytes) -> bios_emu.BiosEmulator:
     return emu
 
 
+def early_board(rom: bytes) -> bios_emu.BiosEmulator:
+    emu = bios_emu.BiosEmulator(
+        rom,
+        cmos=ami_setup.bad_cmos(),
+        max_instructions=3_000_000_000,
+        devices={},
+        timer_irq=True,
+        ram_mb=ibm_setup.RAM_MB,
+    )
+    emu.timer_slice, emu.fdc_drives = ibm_setup.TICK, 1
+    emu.max_seconds = 240  # (POST takes most of a minute on an idle machine)
+    emu.text_pages = emu.cached_code = True
+    emu.rom_services = frozenset((0x11, 0x12))
+    if is_aptiva(rom):  # (its POST writes to the ROM before it adds up its checksum)
+        emu.protect_socket = emu.protect_e000 = True
+        emu._protect()  # pylint: disable=protected-access
+    if PNP_IO in rom:  # (the Aptiva's board for a Pentium)
+        ibm_setup.Fdc37c93x().connect(emu)
+        emu.board_chips.update(dict.fromkeys(BusClock.PORTS, BusClock()))
+        signature, speed = PENTIUM_133
+    else:
+        ibm_setup.Fdc37c665().connect(emu)
+        signature, speed = I486DX2, 2.0
+    emu.use_processor((signature, False))
+    emu.pit_ticks_per_cycle = bios_emu.PIT_TICKS_PER_CYCLE / speed
+    return emu
+
+
 def _trent_board(image: bytes) -> bios_emu.BiosEmulator:
     return bios_emu.BiosEmulator(
         image, cmos=ami_setup.default_cmos(), max_instructions=3_000_000_000, ram_mb=8
@@ -272,6 +374,32 @@ def opened(before: Screen, after: Screen) -> Window | None:
         return None
     cols, rows = [c for c, _ in cells], [r for _, r in cells]
     return min(cols), min(rows), max(cols), max(rows)
+
+
+def frames(screen: Screen) -> dict[Window, bytes]:
+    """The windows whose frame is whole, with their title lines."""
+    chars, found = screen.chars, {}
+    for top in range(1, LAST_ROW):
+        for left, corners in product(range(screen.cols), CORNERS):
+            if chars[top][left] != corners[0]:
+                continue
+            right = next((c for c in range(left, screen.cols) if chars[top][c] == corners[1]), 0)
+            bottom = next((r for r in range(top, LAST_ROW + 1) if chars[r][left] == corners[2]), 0)
+            if (
+                right
+                and bottom
+                and chars[bottom][right] == corners[3]
+                and all(chars[r][left] in SIDES for r in range(top + 1, bottom))
+            ):
+                found[left, top, right, bottom] = bytes(chars[top + 1][left:right])
+    return found
+
+
+def framed(before: Screen, after: Screen) -> Window | None:
+    """The new window on a screen that shows only the open ones (text_pages)."""
+    old = frames(before)
+    new = [window for window, title in frames(after).items() if old.get(window) != title]
+    return new[0] if new else None
 
 
 def selected(screen: Screen, window: Window) -> int | None:
@@ -311,18 +439,25 @@ class SurePathSetup:
             emu = pc_board(image)
         elif is_netvista(rom):
             emu = netvista_board(rom)
+        elif is_early(rom) or is_aptiva(rom):
+            emu = early_board(rom)
         else:
             raise ValueError("not a BIOS with IBM SurePath Setup")
         emu.kbc_reset_in_place = True
         self.emu = emu
+        self.setup_at = APTIVA_SETUP_AT if is_aptiva(rom) else SETUP_AT
+        self.opened, self.main_title = (framed, EARLY_MAIN) if emu.text_pages else (opened, MAIN)
         screen = emu.run(0xF000, 0xFFF0)
         before = Screen()
-        for keys in [F1] + [ENTER] * MAX_DIALOGS:
+        heading = bytes(screen.chars[0])  # (the PS/1's and Aptiva's POST: without a key)
+        entered = EARLY_TITLE in heading or APTIVA_TITLE in heading
+        self._draw_directly()
+        for keys in [F1] * (not entered) + [ENTER] * MAX_DIALOGS:
             if keys == ENTER and exit_selected(screen):
                 # (the PC 365's setup goes one line down with its first key, whatever it is)
                 screen = self._press(DOWN)
             before, screen = screen, self._press(keys)
-            if MAIN in screen.text():
+            if self._in_main_menu(screen):
                 break
             self._draw_directly()
         else:
@@ -330,24 +465,26 @@ class SurePathSetup:
         self.before, self.main = before, screen
         self._draw_directly()  # (when F1 opened the main menu at once)
 
+    def _in_main_menu(self, screen: Screen) -> bool:
+        if not self.emu.text_pages:
+            return self.main_title in screen.text()
+        # (the Aptiva's message about the CMOS names the menu in its text)
+        return any(EARLY_MAIN.encode() in title for title in frames(screen).values())
+
     def _draw_directly(self) -> None:
         """Put the direct code in the place of setup's own loops, filled up with NOPs."""
         uc = self.emu.uc
-        setup = bytes(uc.mem_read(SETUP_AT, 0x1000))
-        for loops, direct in (
-            (DRAW_LINE, DRAW_LINE_DIRECT),
-            (DRAW_LINE_PC, DRAW_LINE_PC_DIRECT),
-            (DRAW_LINE_NETVISTA, DRAW_LINE_NETVISTA_DIRECT),
-        ):
+        setup = bytes(uc.mem_read(self.setup_at, 0x1000))
+        for loops, direct in DRAW_LINES_PAGED if self.emu.text_pages else DRAW_LINES:
             if (at := setup.find(loops)) >= 0:
                 code = direct.ljust(len(loops), b"\x90")
-                uc.mem_write(SETUP_AT + at, code)
-                uc.ctl_remove_cache(SETUP_AT + at, SETUP_AT + at + len(code))
+                uc.mem_write(self.setup_at + at, code)
+                uc.ctl_remove_cache(self.setup_at + at, self.setup_at + at + len(code))
 
     def screens(self) -> list[tuple[str, Screen, str]]:
         """[(title, screen, stop reason)]: the main menu and all windows below it."""
-        out = [(MAIN, self.main, self.emu.stopped_reason)]
-        window = opened(self.before, self.main)
+        out = [(self.main_title, self.main, self.emu.stopped_reason)]
+        window = self.opened(self.before, self.main)
         if window is not None:
             self._walk(self.main, window, "", out)
         return out
@@ -366,7 +503,7 @@ class SurePathSetup:
                 left.remove(text)
                 state = self.emu.snapshot()
                 inner = self._press(ENTER)
-                new = opened(screen, inner)
+                new = self.opened(screen, inner)
                 if new is not None:
                     out.append((f"{path}{text}", inner, self.emu.stopped_reason))
                     self._walk(inner, new, f"{path}{text} - ", out)

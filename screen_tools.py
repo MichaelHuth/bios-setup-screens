@@ -33,6 +33,7 @@ import ami
 import ami7_setup
 import asrock_gui
 import asus_gui
+import ast_setup
 import evga_gui
 import gigabyte_gui
 import msi_gui
@@ -47,11 +48,13 @@ import hfjump_setup
 import ami_setup
 import award6_setup
 import award_emu_setup
+import award_ext_setup
 import award_post
 import award_medallion_setup
 import award_menubar_setup
 import award_setup
 import bios_emu
+import dell_2100
 import dell_setup
 import dtk_setup
 import intelbio
@@ -65,10 +68,13 @@ import prompt_setup
 import pulldown_setup
 import quadtel_setup
 import rbsu_setup
+import schneider
 import ami_qa_setup
 import uefi_setup
 import acer_setup
 import chips_setup
+import compaq_portable
+import compaq_setup
 import tandon_setup
 import texasmicro_setup
 import lzh
@@ -79,6 +85,7 @@ import inno
 import installshield
 import dxp
 import intel_setup
+import intel_cm_setup
 import ibm_setup
 import icl_setup
 import surepath_setup
@@ -92,6 +99,7 @@ import phoenix_old_setup
 import phoenix_setup
 import phoenix_tc_setup
 import phoenix
+import wang_setup
 import whizpro_setup
 import winbios_setup
 import workspace
@@ -439,6 +447,9 @@ def _diskette_program(raw: bytes) -> bytes | None:
         return image
     # (Fujitsu-Siemens' "PC QS Service" diskette: Xpert 6xxx, Celsius 620)
     if (floppy := sxd.qs_image(raw)) is not None and (image := _from_disk(floppy)) is not None:
+        return image
+    # (IBM's "ARDI" programs: Aptiva 2144/2168)
+    if (floppy := sxd.ardi_image(raw)) is not None and (image := _from_disk(floppy)) is not None:
         return image
     # (an Inno Setup installer with a bootable CD: Packard Bell's, NEC's)
     if (floppy := inno.boot_diskette(raw)) is not None and (image := _from_disk(floppy)):
@@ -991,6 +1002,15 @@ def _intel_split(parts: list[bytes]) -> bytes | None:
         # in the parts' headers say
         end = 1 << (len(low) + len(blocks[top]) - 1).bit_length()
         layouts.append(low + blocks[top].rjust(end - len(low), b"\xff"))
+    if len(blocks) % 2 == 0 and top == len(blocks) - 2 and len(low) == top * 0x10000:
+        # a flash whose address line A16 is inverted (its small blocks are at the bottom), in
+        # its own order, so each pair of 64 KB blocks changed over (Intel's P15 of 1998)
+        image = b"".join(blocks[n ^ 1].ljust(0x10000, b"\xff") for n in sorted(blocks))
+        try:
+            if not any("error" in m for m in phoenix.extract(image)[1]):
+                return image
+        except (ValueError, IndexError, struct.error):
+            pass
     best, found = None, -1
     for image in layouts:
         size = 1 << (len(image) - 1).bit_length()
@@ -1034,6 +1054,11 @@ def _without_boot_block(blocks: dict) -> bytes | None:
     return best
 
 
+# (answers of _unsupported_family that say all there is to say)
+FINAL = "no setup program", "only the end of the BIOS", "attach a dump of", "Attach a ZIP archive"
+# every second byte of the reset vector EA 5B E0 00 F0: an EPROM with the even ones only
+ONE_CHIP = b"\xea\xe0\xf0"
+AMI_1991 = b"AAAAMMMMIIII Date:-"  # (every letter four times, for 32-bit ROMs too)
 PAIR_NAMES = [
     ("EVEN", "ODD"),
     ("LOW", "HIGH"),
@@ -1097,9 +1122,12 @@ def _rom_pair(archive: zipfile.ZipFile, named: bool = False) -> bytes | None:
         return re.search(rf"(?<![A-Z]){w}(?![A-Z])", name.upper()) is not None
 
     if len(members) > 2:  # (the pair beside a merged copy: Protech Suntac's bios_low,
-        members = [  # bios_high and bios_merged_for_test)
+        by_name = [  # bios_high and bios_merged_for_test)
             i for i in members if any(word(i.filename, w) for p in PAIR_NAMES for w in p)
         ]
+        # (or beside other files: Olivetti M28 with a photo and the same as hex, Amstrad PC1640
+        # with its video ROM)
+        members = by_name if len(by_name) == 2 else _twins(archive, members)
     if len(members) != 2 or members[0].file_size != members[1].file_size:
         return None
 
@@ -1127,9 +1155,28 @@ def _rom_pair(archive: zipfile.ZipFile, named: bool = False) -> bytes | None:
     if named and not any(d[-16] == 0xEA for d in images):
         return None
     data = next((d for d in images if d[-16] == 0xEA), images[0])
+    if data[-16] != 0xEA and (card := _card_rom(archive)) is not None:
+        return card
     if len(data) < 0x10000:
         data *= 0x10000 // len(data)
     return data
+
+
+def _twins(archive: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> list[zipfile.ZipInfo]:
+    """The two EPROMs among an archive's files: the only two of one chip's size, with the reset
+    vector's far jump in place when they are interleaved."""
+    sizes = collections.Counter(i.file_size for i in members)
+    for size in (s for s, count in sizes.items() if count == 2 and not s & (s - 1)):
+        pair = [i for i in members if i.file_size == size]
+        if {archive.read(i)[-8] for i in pair} == {0xEA, 0x5B}:
+            return pair
+    return []
+
+
+def _card_rom(archive: zipfile.ZipFile) -> bytes | None:
+    """An expansion card's ROM among an archive's small files (Acer 1116SX's VGA)."""
+    small = (i for i in archive.infolist() if 0x2000 <= i.file_size < 0x10000)
+    return next((d for i in small if (d := archive.read(i))[:2] == b"\x55\xaa"), None)
 
 
 # a word in quotes next to "password", or after "password is" / "password:"
@@ -1372,6 +1419,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
                     "carry the OpenBoot firmware in such a program), not a PC BIOS: OpenBoot "
                     "has no setup program of the kind rebuilt here"
                 )
+            if not images and (card := _card_rom(archive)) is not None:
+                return card
             if not images:
                 raise ValueError(
                     "this ZIP archive holds no file of a flash chip's size (a "
@@ -1389,6 +1438,8 @@ def _unzipped(raw: bytes, nested: int = 2) -> bytes:
         return _paired_halves(data)
     if program and (plain := _xored_zip(raw)) is not None:
         return _unzipped(plain, nested=nested)
+    if program and (bio_part := intelbio.embedded(raw)) is not None:
+        return intelbio.image(bio_part)
     if program and (image := _dell_lzexe_image(raw)) is not None:
         return image
     if program and (image := _biofile_image(raw)) is not None:
@@ -1560,6 +1611,8 @@ def _fat_files(img: bytes) -> dict[str, bytes]:
 def _from_disk(img: bytes) -> bytes | None:
     """The flash image on a BIOS update diskette (an image of it, .IMA/.IMG): the largest file
     of a flash chip's size, else what an archive or program on it holds."""
+    if (image := ast_setup.flash_image(img[_floppy_header(len(img)) or 0 :])) is not None:
+        return image
     try:
         files = _fat_files(img[_floppy_header(len(img)) or 0 :])
     except (ValueError, struct.error):
@@ -1643,6 +1696,8 @@ def _dell_lzexe_image(raw: bytes) -> bytes | None:
     for m in re.finditer(rb"\xea\x5b\xe0\x00\xf0\d\d/\d\d/\d\d", data):
         image = data[m.start() + 16 - 0x20000 : m.start() + 16]
         if len(image) == 0x20000 and not sum(image) & 0xFF:
+            if dell_2100.COPY_TO_RAM in image and m.start() + 16 >= 0x60000:
+                return dell_2100.whole_flash(data, m.start() + 16)
             return image
     return None
 
@@ -1849,6 +1904,8 @@ def _paired_halves(raw: bytes) -> bytes:
     if not 0x8000 <= len(raw) <= 0x40000 or len(raw) & (len(raw) - 1) or raw[-16] in (0xEA, 0xE9):
         return raw
     half = len(raw) // 2
+    if raw[-8:-5] == ONE_CHIP and len(set(raw[half - 8 : half])) == 1:
+        return raw  # (one of two chips; the other one's part of the reset vector is not here)
     for low, high in ((raw[:half], raw[half:]), (raw[half:], raw[:half])):
         image = bytearray(len(raw))
         image[0::2], image[1::2] = low, high
@@ -2016,6 +2073,8 @@ def _setup_screens(
                 ) from award_error
             if award_emu_setup.is_early_award(raw):  # Award before the screen scripts
                 return _award_emu_screens(path, raw, pages)
+            if ast_setup.is_ast(raw):  # AST's own BIOS of 1997-98 (Bravo MS and LC)
+                return _ast_screens(path, raw, pages)
             if dtk_setup.is_dtk(raw):  # DTK's own BIOS
                 return _dtk_screens(path, raw, pages)
             if mylex_setup.is_mylex(raw):  # Mylex's own BIOS (MVI486, 1993)
@@ -2028,6 +2087,8 @@ def _setup_screens(
                 return _ncr_screens(path, raw, pages)
             if dell_setup.is_dell_phoenix(raw):  # Dell's Phoenix 1.10 of about 2003-04
                 return _dell_screens(path, raw, pages)
+            if dell_setup.is_dell_p60(raw):  # Dell's setup in the AMIBIOS of 1993
+                return _dell_p60_screens(path, raw, pages)
             if dell_setup.is_dell_paged(raw):  # the same BIOS of about 1997
                 return _dell_paged_screens(path, raw, pages)
             if novell_setup.is_novell(raw):  # the ATterminal's ROM SETUP (1987-88)
@@ -2036,6 +2097,10 @@ def _setup_screens(
                 return _texas_micro_screens(path, raw, pages)
             if prompt_setup.family(raw) is not None:  # a prompt, a key and a screen
                 return _prompt_screens(path, raw, pages)
+            if intel_cm_setup.is_intel_cm(raw):  # Intel's own firmware (OR840, 2000)
+                return _intel_cm_screens(path, raw, pages)
+            if wang_setup.is_wang(raw):  # Wang's security options (Wang Exec, 1991)
+                return _wang_screens(path, raw, pages)
             if pulldown_setup.is_pulldown(raw):  # a menu bar of pull-down lists (1998)
                 return _pulldown_screens(path, raw, pages)
             if surepath_setup.is_surepath(raw):  # IBM's PCs of 1996-2002, Apricot's Trent
@@ -2054,6 +2119,10 @@ def _setup_screens(
                 return _insyde_scu_screens(path, raw, pages)
             if rbsu_setup.is_rbsu(raw):  # HP's RBSU (ProLiant servers), from the ROM
                 return _rbsu_screens(path, raw, pages)
+            if compaq_setup.is_compaq(raw):  # Compaq's and HP's business PCs, from about 1998
+                return _compaq_screens(path, raw, pages)
+            if compaq_portable.is_portable(raw):  # Compaq's portables of 1991-92
+                return _compaq_portable_screens(path, raw, pages)
             # IBM's own (PS/1, Aptiva, PS/ValuePoint; 1993-94)
             if ibm_setup.is_ibm(raw) or ibm_setup.valuepoint_image(raw) is not None:
                 return _ibm_screens(path, raw, pages)
@@ -2069,6 +2138,14 @@ def _setup_screens(
                 return _phoenix_old_screens(path, raw, pages)
             uefi_failure = None
             if uefi_setup.is_uefi(raw):  # UEFI firmware: its HII forms, read statically
+                if intelbio.is_filtered(archive):  # (Intel, 2007: the image has the same
+                    # forms, but in the linker's order; the .ITK part in the menu bar's)
+                    part = intel_itk.itk_part(archive)
+                    if part is not None:
+                        try:
+                            return _itk_screens(path, part, pages)
+                        except ValueError:
+                            pass
                 try:
                     return _uefi_screens(path, raw, pages)
                 except ValueError as e:
@@ -2108,7 +2185,7 @@ def _setup_screens(
             family = _unsupported_family(raw)
             if family and uefi_failure is not None:
                 family = f"{family}: {uefi_failure}"
-            if "no setup program" in family or "only the end of the BIOS" in family:
+            if any(words in family for words in FINAL):
                 raise ValueError(f"this is {family}.") from award_error
             raise ValueError(
                 (
@@ -2159,13 +2236,13 @@ UNSUPPORTED_FAMILIES = [
     ),
     (
         b"03COMPAQ",
-        "a Compaq BIOS, which has no setup program in the ROM: Compaq's Computer "
-        "Setup (F10) runs from the hard disk's system partition or a diskette",
+        "a Compaq BIOS; no setup program was found in this ROM (before about 1998 Compaq's "
+        "Computer Setup, F10, mostly ran from the hard disk's system partition or a diskette)",
     ),
     (
         b"01COMPAQ",  # (the earlier Compaq Deskpro ROMs: "Insert COMPAQ MS-DOS diskette")
-        "a Compaq BIOS, which has no setup program in the ROM: Compaq's setup runs "
-        "from the diagnostics/setup diskette",
+        "a Compaq BIOS; no setup program was found in this ROM (Compaq's setup of the time ran "
+        "from the diagnostics/setup diskette)",
     ),
     (
         b"AMIBIOS SIMPLE SETUP UTILITY",
@@ -2178,11 +2255,6 @@ UNSUPPORTED_FAMILIES = [
         # 1000/3000, PC 365)
         "an IBM PC Company BIOS (IBM's own core, about 1996-2001; its body, setup "
         "included, is packed by IBM's boot block)",
-    ),
-    (
-        b"CDB_FMM_OBJECT",  # (OR840, 2000)
-        "Intel's own 32-bit firmware of its workstation boards (OR840, about 2000; no AMI, Award "
-        "or Phoenix code): its setup is in the ROM, but packed in a way this reader cannot unpack",
     ),
     (
         b"SurePath",  # (IBM ValuePoint 3246, PS/1 2133 "cobalt": "SurePath(tm) BIOS 1.2")
@@ -2248,11 +2320,11 @@ def _unsupported_family(raw: bytes) -> str:
         pass
     for marker, description in UNSUPPORTED_FAMILIES:
         if marker == b"03COMPAQ" and len(raw) > 0x40000:
-            # (HP's later BIOSes keep the marker and do have Computer Setup in ROM)
+            # (HP's later BIOSes keep the marker and do have Computer Setup in the ROM)
             if any(marker in blob for blob in blobs):
                 return (
                     "an HP business-PC BIOS (of Compaq descent: its Computer Setup, F10, is "
-                    "in the ROM but is HP's own program, which this reader does not rebuild)"
+                    "in the ROM but is HP's own program, which was not found in this file)"
                 )
             continue
         if any(marker in blob for blob in blobs):
@@ -2293,13 +2365,8 @@ def _unsupported_family(raw: bytes) -> str:
             f'"Auto Setup" and copies it from the other half of the flash chip, and this '
             f"file of {len(raw) // 1024} KB holds only the half with POST"
         )
-    if b"Dell System" in raw and len(raw) in (0x70000, 0x1F0000):  # (Dimension 4550,
-        # Precision 350/T5500, OptiPlex 780: DELLXBIOS, PLUS)
-        return (
-            f"a Dell BIOS without its boot block ({len(raw) // 1024} KB, the part its update "
-            "writes: the flash chip's top 64 KB, which starts the machine, stays on the "
-            "board and is not in this file, so the BIOS cannot be run here)"
-        )
+    if dell_setup.system_name(raw) and len(raw) in (0x70000, 0x1F0000):
+        return dell_setup.packed_setup(raw)
     if (  # (PS/2 Model 70 and 55SX: model byte F8h, Micro Channel)
         raw[-16:-15] == b"\xea"
         and raw[-2] == 0xF8
@@ -2313,12 +2380,34 @@ def _unsupported_family(raw: bytes) -> str:
     if (  # (IBM 5160, Sanyo SPC-400D, Ericsson Portable, Corona PPC-400, Amstrad PC1640)
         len(raw) <= 0x10000
         and raw[-16:-15] == b"\xea"
-        and raw[-2] in (0xFB, 0xFE, 0xFF)  # the model byte of the PC and the XT
+        # the model byte of the PC, the XT and (Epson Equity Ie) the PS/2 Model 30 with its 8086
+        and raw[-2] in (0xFA, 0xFB, 0xFE, 0xFF)
         and not re.search(rb"(?i)setup", raw)
     ):
         return (
             "an XT-class BIOS (its model byte says PC or XT), which has no setup program "
             "at all: those machines are configured with DIP switches or a diskette"
+        )
+    calls = re.findall(rb"(?i)(run |)set-?up( by diag|)", raw)
+    if (  # (Copam PC-501, Olivetti M28, Mitsubishi 1.57F: AT-class, 1985-87)
+        len(raw) <= 0x10000
+        and raw[-16:-15] == b"\xea"
+        and calls
+        and all(before or after for before, after in calls)
+    ):
+        return (
+            "an early AT-class BIOS with no setup program in the ROM: POST only asks to run "
+            "SETUP, which was a program on a diskette"
+        )
+    if len(raw) == 0x8000 and AMI_1991 in raw and b"SETUP" not in raw.upper():
+        return (  # (486-A, AA2038887)
+            "the upper 32 KB of an AMIBIOS of 64 KB: they hold POST, and the setup program is in "
+            "the lower half, which this file does not have; attach a dump of the whole chip"
+        )
+    if len(raw) <= 0x10000 and raw[-8:-5] == ONE_CHIP:
+        return (  # (AM27C256 "U12")
+            "one of the two chips of a board with a 16-bit ROM: this file has only every second "
+            "byte of the BIOS. Attach a ZIP archive with the dumps of both chips"
         )
     if len(raw) <= 0x2000 and raw[-16:-15] == b"\xea":  # (Laser Turbo XT, Central Point 1987)
         return (
@@ -2786,6 +2875,22 @@ def _intelexp_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _ast_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(ast_setup.AstSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "AST's own BIOS (Bravo MS and LC, 1997-98) with its System Setup, from the update "
+        "diskette's flash image, captured by running it in an x86 emulator (Ctrl-Alt-Esc at "
+        "POST's error pause, then each entry of the Main Menu)"
+    )
+    result["note"] = (
+        "Values are the defaults the setup loaded for the empty CMOS. The PC is emulated: "
+        "processor, memory, cache and drives are the emulator's, and the board is taken to have "
+        "audio and LAN. Images are attached."
+    )
+    return result
+
+
 def _acer_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(acer_setup.AcerSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -2797,7 +2902,7 @@ def _acer_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "main menu and its pages with PgDn)"
     )
     result["note"] = (
-        "Values are Acer's setup defaults. The PC is emulated: memory (16 MB), "
+        "Values are Acer's setup defaults. The PC is emulated: memory, "
         "drives and devices are what POST found in the emulator. "
         "Images are attached."
     )
@@ -2903,6 +3008,14 @@ def _olivetti_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+SUREPATH_1993_NOTE = (
+    "Values are the defaults the setup loaded for an empty CMOS. The PC is emulated: processor and "
+    "its speed, caches, memory, drives and ports in the system summary are what POST found in the "
+    "emulator with that CMOS (ports can be missing there although the setup enables them). Of "
+    "longer lists only the start is shown. Images are attached."
+)
+
+
 def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(surepath_setup.SurePathSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
@@ -2931,6 +3044,22 @@ def _surepath_screens(path: Path, rom: bytes, pages: str | None) -> dict:
             )
             + "; the errors in the first window are about the emulated PC, not the board."
         )
+    elif surepath_setup.is_early(rom):
+        result["bios"] = (
+            "IBM SurePath BIOS of 1993-95 (PS/ValuePoint, PS/1) with the first version of its "
+            "setup, captured by running the ROM in an x86 emulator, which unpacks the setup itself"
+        )
+        result["note"] = SUREPATH_1993_NOTE
+    elif surepath_setup.is_aptiva(rom):
+        result["bios"] = (
+            "IBM Aptiva BIOS (2144 and 2168, 1995-98) with IBM SurePath Setup, captured by "
+            "running the ROM in an x86 emulator, which unpacks the setup itself"
+        )
+        result["note"] = SUREPATH_1993_NOTE + (
+            " Model and serial number are the placeholders of IBM's update file. IBM's update "
+            "diskette (odyflash.exe) holds the BIOS of two boards: from the whole program only "
+            "$IMAGEG2.USF is shown, $IMAGEO3.USF can be attached alone."
+        )
     return result
 
 
@@ -2946,6 +3075,58 @@ def _rbsu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "it offers, not with a setting. The layout is a plain list, not the utility's own "
         "drawing, and the order of the main menu is not from this ROM. Missing are the pages the "
         "utility fills in itself (PCI devices, boot orders, date and time). Images are attached."
+    )
+    return result
+
+
+def _compaq_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    kind = compaq_setup.is_compaq(rom)
+    if kind == "utility":
+        screens = _cached_screens(rom, lambda: compaq_portable.ServerUtility(rom).screens())
+    else:
+        screens = _cached_screens(rom, lambda: compaq_setup.ComputerSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    if kind == "utility":
+        result["bios"] = (
+            "Compaq server BIOS (1998) with its small ROM Based Setup Utility (F10), run in the "
+            "emulator without POST"
+        )
+        result["note"] = (
+            "The utility only offers actions, not settings with defaults. Missing is the list of "
+            "boot devices (Change BBS Priority), which POST finds. Images are attached."
+        )
+        return result
+    result["bios"] = (
+        "Compaq/HP PC BIOS with Computer Setup (F10) in its ROM, the program itself run in the "
+        "emulator without POST"
+    )
+    result["note"] = (
+        "Values are the BIOS's own defaults (as after 'Set Defaults'). POST did not run, so what "
+        "it finds is missing: system information, drives, passwords and tags are empty or 'Not "
+        "Installed', and the lists of boot devices, PCI devices and temperatures are left out, "
+        "as are the entries that act at once. The date is the emulator's. Images are attached."
+    )
+    program = compaq_setup.find_program(rom)
+    if program and compaq_setup.table_defaults(program.modules, bytes(0x100)) is not None:
+        result["note"] += (
+            " In this BIOS of 1998 the defaults are a table that POST applies; it leaves some "
+            "bytes of the CMOS RAM as they are, and an option in one of those is shown as an "
+            "empty CMOS RAM gives it."
+        )
+    return result
+
+
+def _compaq_portable_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: compaq_portable.PortableSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Compaq portable BIOS (1991-92) with SETUP (F10) in its ROM, the program itself run in "
+        "the emulator without POST"
+    )
+    result["note"] = (
+        "Values are the program's own defaults (its 'Set Default Configuration'). What it asks "
+        "the hardware for (memory, drives, switches, revisions of other chips) is left empty. "
+        "Images are attached."
     )
     return result
 
@@ -3023,6 +3204,52 @@ def _prompt_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "Values are what the setup showed for an empty CMOS. The PC is emulated: memory, "
         "drives and the display are what POST found in the emulator. Images are attached."
     )
+    if found is not None and found.board is schneider.EuroXt:
+        result["note"] = (
+            "This BIOS has no defaults: the setup shows what its clock chip's memory holds, "
+            "here an empty one, as after a change of the battery. It speaks German, English or "
+            "French, by the country chosen in its first field. The PC is emulated, without serial "
+            "and parallel ports. Images are attached."
+        )
+    return result
+
+
+def _intel_cm_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    def capture() -> list:
+        setup = intel_cm_setup.IntelCm(rom)
+        return [(setup.version, *screen) for screen in setup.screens()]
+
+    screens = _cached_screens(rom, capture)
+    result = _gui_screens(path, [screen[1:] for screen in screens], pages, "Intel", "")
+    result["bios"] = (
+        f"Intel's own 32-bit firmware of its workstation boards, {screens[0][0]}: its BIOS "
+        "Configuration Manager, a program for the mouse, unpacked from the flash image and run in "
+        "an x86 emulator on the firmware's own services and configuration database (Enter Setup "
+        "clicked on the start screen, then every tab with the right arrow)"
+    )
+    result["note"] = (
+        "The pictures are what the program draws, in its own fonts and colors. Values are those "
+        "of the configuration database in the ROM; what POST would enter there (CPU, memory, "
+        "drives, SMBIOS version) is empty or unknown, and the clock stands at noon on 2000-01-01. "
+        "In the texts [x] is a check box that is set, and the choices of a list are in brackets. "
+        "Images are attached."
+    )
+    return result
+
+
+def _wang_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(wang_setup.WangSetup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Wang's BIOS (a Phoenix ROM BIOS PLUS, 1991) with its security options, captured by "
+        "running the whole ROM in an x86 emulator (F3 for the administrator's and F4 for the "
+        "user's options, while POST waits for a moment before its error messages)"
+    )
+    result["note"] = (
+        "These two screens are all the setup in the ROM: drives, memory and date were set from "
+        "a setup diskette. Values are those of an empty security chip, without passwords. "
+        "Images are attached."
+    )
     return result
 
 
@@ -3092,14 +3319,33 @@ def _dell_paged_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
+def _dell_p60_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellP60Setup(rom)))
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "AMIBIOS of the Dell Dimension XPS P60 (1993) with Dell's own text-mode System Setup in "
+        "pages, captured by running the whole ROM in an x86 emulator (F1 at POST's error; "
+        "Alt-P for the next page)"
+    )
+    result["note"] = (
+        "Values are what the setup showed for an empty CMOS. The PC is emulated: CPU, "
+        "memory and drives are what POST found in the emulator. Images are attached."
+    )
+    return result
+
+
 def _dell_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     screens = _cached_screens(rom, lambda: _with_post(dell_setup.DellSetup(rom)))
     result = _mr_screens(path, rom, pages, screens)
+    if any(screen.image is not None for _, screen, _ in screens):  # (Dimension 5000, XPS)
+        kind, way = "graphical", "each group of the tree opened with + and each entry selected"
+    else:
+        kind, way = "text-mode", "the list scrolled with Down, each <ENTER> entry opened"
     result["bios"] = (
-        "Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's own text-mode System "
+        f"Dell's Phoenix ROM BIOS PLUS 1.10 (about 1998-2008, Dell's own {kind} System "
         "Setup), captured by running the whole image in an x86 emulator (POST with "
         "its CPU resets, the SMI it sends to itself left out; F2 during POST starts "
-        "setup; the list scrolled with Down, each <ENTER> entry opened)"
+        f"setup; {way})"
     )
     result["note"] = (
         "Values are what the setup showed for an empty CMOS. The PC is emulated: "
@@ -3193,6 +3439,23 @@ def _award_emu_screens(path: Path, rom: bytes, pages: str | None) -> dict:
         "Values are the BIOS's own defaults where it offers them. The PC is "
         "emulated: CPU type and clock, memory and drives are what POST found in the "
         "emulator. Images are attached."
+    )
+    return result
+
+
+def _award_ext_screens(path: Path, rom: bytes, pages: str | None) -> dict:
+    # (without the emulator's POST screen: its Energy Star logo is drawn with a font of its own)
+    screens = _cached_screens(rom, lambda: award_ext_setup.AwardExtSetup(rom).screens())
+    result = _mr_screens(path, rom, pages, screens)
+    result["bios"] = (
+        "Award 4.51PG with its menus in the extension module (awardext.rom), captured by "
+        "running the whole ROM in an x86 emulator (setup entered with DEL at POST's error "
+        "pause; LOAD SETUP DEFAULTS, then each entry of the main menu)"
+    )
+    result["note"] = (
+        "Values are the BIOS's own setup defaults, texts its English ones (F9 switches to the "
+        "others in the ROM). The PC is emulated: CPU, memory and drives are what POST found in "
+        "the emulator. Images are attached."
     )
     return result
 
@@ -3400,7 +3663,7 @@ def _uefi_screens(path: Path, rom: bytes, pages: str | None) -> dict:
     return result
 
 
-def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception) -> dict:
+def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception | None = None) -> dict:
     screens = _cached_screens(part, lambda: _with_post(intel_itk.ItkSetup(part)))
     result = _mr_screens(path, part, pages, screens)
     result["bios"] = (
@@ -3413,8 +3676,9 @@ def _itk_screens(path: Path, part: bytes, pages: str | None, why: Exception) -> 
         "Values are the defaults the forms name; values found only at run time (time, "
         "devices, versions) are left open. The title bar 'BIOS Setup Utility' is this "
         "reader's label (the part does not name the program), and the menu order is the "
-        "order the part stores them in. The image's own forms could not be reached: "
-        f"{why}. Images are attached."
+        "order the part stores them in. "
+        + (f"The image's own forms could not be reached: {why}. " if why else "")
+        + "Images are attached."
     )
     return result
 
@@ -3553,6 +3817,8 @@ def _award_screens(  # pylint: disable=too-many-arguments,too-many-positional-ar
         try:
             award_setup.main_menu(data)
         except ValueError:
+            if award_ext_setup.has_menus(image):
+                return _award_ext_screens(path, image, pages)
             raise ValueError(  # pylint: disable=raise-missing-from
                 "this Award BIOS has the setup screen interpreter, but no menu tables in a "
                 "supported layout in this file. Award 6.00PG keeps its setup menus in a "
